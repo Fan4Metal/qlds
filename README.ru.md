@@ -13,9 +13,10 @@
 | `ffa` | Classic Free-For-All | [ffa/](ffa/) | `ffa` (или `ffa_all`, `all`) |
 | `instagib_ffa_pql` | PQL Instagib FFA (кастомная фабрика) | [instagib_ffa_pql/](instagib_ffa_pql/) | `instagib` (или `ffa_all`, `all`) |
 | `duel` | Duel (сток, без модификаций геймплея) | [duel/](duel/) | `duel` (или `all`) |
+| `tdm` | Team Deathmatch (сток, без модификаций геймплея) | [tdm/](tdm/) | `tdm` (или `all`) |
 
 Все серверы описаны в [compose.yml](compose.yml) и закрыты профилями Compose:
-`ffa`, `instagib`, `duel` (по одному серверу), `ffa_all` (оба FFA-сервера) либо
+`ffa`, `instagib`, `duel`, `tdm` (по одному серверу), `ffa_all` (оба FFA-сервера) либо
 `all` (все сразу). Какие из них стартуют по умолчанию, задаётся через
 `COMPOSE_PROFILES` в [.env](.env) — по умолчанию `ffa` (см.
 [Запуск серверов](#запуск-серверов)).
@@ -32,6 +33,7 @@
 cp ffa/secret.cfg.example ffa/secret.cfg
 cp instagib_ffa_pql/secret.cfg.example instagib_ffa_pql/secret.cfg
 cp duel/secret.cfg.example duel/secret.cfg
+cp tdm/secret.cfg.example tdm/secret.cfg
 cp access.txt.example access.txt
 
 # 2. Отредактировать файлы secret.cfg -> пароли, SteamID64 (qlx_owner), имя сервера
@@ -48,7 +50,8 @@ docker compose logs -f ffa
 
 ### Запуск серверов
 
-У каждого игрового сервера свой **профиль** Compose — `ffa`, `instagib` и `duel`.
+У каждого игрового сервера свой **профиль** Compose — `ffa`, `instagib`, `duel` и
+`tdm`.
 Два FFA-сервера дополнительно входят в `ffa_all`, а все — в `all`. (`redis` и
 init-сервис `workshop` профиля не имеют и поднимаются всегда.) Выбор того, что
 запускать:
@@ -57,6 +60,7 @@ init-сервис `workshop` профиля не имеют и поднимаю�
 docker compose --profile ffa up -d          # только FFA
 docker compose --profile instagib up -d     # только инстагиб
 docker compose --profile duel up -d         # только duel
+docker compose --profile tdm up -d          # только TDM
 docker compose --profile ffa_all up -d      # оба FFA-сервера (ffa + instagib)
 docker compose --profile all up -d          # все серверы
 ```
@@ -78,7 +82,7 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 ## Структура конфигурации
 
 Конфиг каждого сервера лежит в своём каталоге ([ffa/](ffa/),
-[instagib_ffa_pql/](instagib_ffa_pql/), [duel/](duel/)) с одинаковой структурой
+[instagib_ffa_pql/](instagib_ffa_pql/), [duel/](duel/), [tdm/](tdm/)) с одинаковой структурой
 файлов; каталог [minqlx-plugins/](minqlx-plugins/), [workshop.txt](workshop.txt)
 и `access.txt` — общие. В таблице ниже — FFA-сервер; остальные устроены так же.
 
@@ -92,27 +96,28 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 | [ffa/secret.cfg.example](ffa/secret.cfg.example) | Шаблон для `secret.cfg` |
 | [ffa/mappool.txt](ffa/mappool.txt) | Пул карт ротации |
 | [workshop.txt](workshop.txt) | ID предметов Steam Workshop для загрузки, **общий для всех серверов** |
-| [minqlx-plugins/](minqlx-plugins/) | Python-плагины minqlx, **общие для всех серверов** (duel пропускает `weaponspawnfixer`, `uberstats`, `pummel`) |
+| [minqlx-plugins/](minqlx-plugins/) | Python-плагины minqlx, **общие для всех серверов** (duel и TDM пропускают `weaponspawnfixer`, `uberstats`, `pummel`) |
 | `access.txt` | Список admin / mod / ban (не в git; сервер правит его в рантайме), общий для всех серверов |
 | [access.txt.example](access.txt.example) | Шаблон для `access.txt` |
 
 У инстагиб-сервера есть один файл, которого нет у FFA, — кастомная игровая
 фабрика [instagib_ffa_pql/instagib_ffa_pql.factories](instagib_ffa_pql/instagib_ffa_pql.factories)
 (правила PQL Instagib). Она монтируется в `baseq3/scripts/`, откуда Quake Live
-грузит `*.factories`. Duel-серверу такой файл не нужен — он использует **стоковую
-фабрику `duel`** без геймплейных cvar'ов, поэтому играется как ванильный дуэль.
-По той же причине это единственный сервер с фиксированным списком плагинов:
-`qlx_plugins` в [duel/autoexec.cfg](duel/autoexec.cfg) загружает все общие
-плагины, *кроме* трёх, неуместных в стоковом 1v1: `weaponspawnfixer`
-(принудительно выставляет время респавна оружия по `g_weaponrespawn`, заданному
-значением `1` только на FFA-серверах, и перекрыл бы то, что определяет стоковая
-фабрика `duel`), `uberstats` (надписи о сериях по центру экрана и рассчитанные
-на FFA награды в конце матча) и `pummel` (дублирует звук humiliation и
-сообщение в чат, о которых игра сообщает сама). Плагин, добавленный позже в
-[minqlx-plugins/](minqlx-plugins/), требуется дописать и в этот список, иначе
-duel-сервер его не загрузит.
+грузит `*.factories`. Серверам duel и TDM такой файл не нужен — они используют
+**стоковые фабрики `duel` и `tdm`** без геймплейных cvar'ов, поэтому играются как
+ванильные. По той же причине у них фиксированный список плагинов:
+`qlx_plugins` в [duel/autoexec.cfg](duel/autoexec.cfg) и
+[tdm/autoexec.cfg](tdm/autoexec.cfg) загружает все общие плагины, *кроме* трёх,
+неуместных в стоковом режиме: `weaponspawnfixer` (принудительно выставляет время
+респавна оружия по `g_weaponrespawn`, заданному значением `1` только на
+FFA-серверах, и перекрыл бы то, что определяет стоковая фабрика), `uberstats`
+(надписи о сериях по центру экрана и рассчитанные на FFA награды в конце матча)
+и `pummel` (дублирует звук humiliation и сообщение в чат, о которых игра сообщает
+сама). Плагин, добавленный позже в [minqlx-plugins/](minqlx-plugins/), требуется
+дописать и в оба этих списка, иначе эти серверы его не загрузят.
 У каждого сервера своя логическая база Redis (`qlx_redisDatabase` = `0` для FFA,
-`1` для инстагиба, `2` для duel), поэтому баны и статистика изолированы.
+`1` для инстагиба, `2` для duel, `3` для TDM), поэтому баны и статистика
+изолированы.
 
 `autoexec.cfg` выполняется при старте и **последним шагом** запускает `secret.cfg`,
 поэтому значения оттуда перекрывают всё заданное ранее. Так все секреты и личные
@@ -123,7 +128,7 @@ duel-сервер его не загрузит.
 В репозиторий не попадает ничего чувствительного. Всё приватное лежит в
 git-ignored файлах, создаваемых из шаблонов `*.example`:
 
-**`ffa/secret.cfg`**, **`instagib_ffa_pql/secret.cfg`** и **`duel/secret.cfg`** (по одному на сервер)
+**`ffa/secret.cfg`**, **`instagib_ffa_pql/secret.cfg`**, **`duel/secret.cfg`** и **`tdm/secret.cfg`** (по одному на сервер)
 - `zmq_rcon_password` / `zmq_stats_password` — пароли API rcon и статистики
 - `sv_privatePassword` — пароль зарезервированных слотов
 - `qlx_owner` — SteamID64 владельца (без него minqlx не выполняет админ-команды)
@@ -151,6 +156,9 @@ SteamID64 можно узнать на [steamid.io](https://steamid.io/).
 | `duel` | 27962 | UDP | Игровой трафик |
 | `duel` | 27962 | TCP | Статистика ZMQ |
 | `duel` | 28962 | TCP | Rcon ZMQ |
+| `tdm` | 27963 | UDP | Игровой трафик |
+| `tdm` | 27963 | TCP | Статистика ZMQ |
+| `tdm` | 28963 | TCP | Rcon ZMQ |
 
 Маппинг портов настраивается в [compose.yml](compose.yml) — если нужны другие
 внешние порты.
@@ -226,7 +234,7 @@ SteamID64 можно узнать на [steamid.io](https://steamid.io/).
 
 Каждый сервер регистрируется отдельно, со своим `zmq_stats_password`:
 инстагиб-сервер использует **TCP 27961** (`instagib_ffa_pql/secret.cfg`), duel —
-**TCP 27962** (`duel/secret.cfg`).
+**TCP 27962** (`duel/secret.cfg`), TDM — **TCP 27963** (`tdm/secret.cfg`).
 
 ## Данные и персистентность
 

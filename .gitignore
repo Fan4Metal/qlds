@@ -3,6 +3,7 @@
 ffa/secret.cfg
 instagib_ffa_pql/secret.cfg
 duel/secret.cfg
+tdm/secret.cfg
 access.txt
 
 # --- Steam Workshop content --------------------------------------------------
@@ -12,6 +13,7 @@ access.txt
 ffa/steamapps/
 instagib_ffa_pql/steamapps/
 duel/steamapps/
+tdm/steamapps/
 
 # --- Redis backups -----------------------------------------------------------
 # Database snapshots from scripts/backup-redis.sh — may contain player data.
