@@ -52,8 +52,14 @@ UNIT_DIR=/etc/systemd/system
 PRIVATE4=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16)
 PRIVATE6=(::1/128 fc00::/7 fe80::/10)
 
-log()  { echo ">>> $*"; }
-warn() { echo "WARNING: $*" >&2; }
+# On a terminal, downloads show a progress line that log/warn clear first; the
+# systemd journal gets only the summaries.
+TTY=0
+[[ -t 1 ]] && TTY=1
+clear_line() { if (( TTY )); then printf '\r\033[K'; fi; }
+
+log()  { clear_line; echo ">>> $*"; }
+warn() { clear_line; echo "WARNING: $*" >&2; }
 die()  { echo "ERROR: $*" >&2; exit 1; }
 
 [[ -r $CONF ]] || die "settings file not found: $CONF"
@@ -90,34 +96,53 @@ zone_url() { # family country
 
 # Download one country list into the cache. A file that is not a plain list of
 # networks (an error page, say) is rejected and the cached copy kept.
-fetch_zone() { # family country
-    local dir="$CACHE_DIR/v$1" tmp
+fetch_zone() { # family country [cached]
+    local dir="$CACHE_DIR/v$1" tmp err attempt
     mkdir -p "$dir"
     tmp="$(mktemp "$dir/.$2.XXXXXX")"
-    if curl -fsS --retry 3 --max-time 60 -o "$tmp" "$(zone_url "$1" "$2")" \
-        && [[ -s $tmp ]] && ! grep -qvE '^[0-9a-fA-F:.]+/[0-9]+$' "$tmp"; then
-        mv "$tmp" "$dir/$2.zone"
-    else
-        rm -f "$tmp"
-        warn "could not download the IPv$1 list of '$2'${3:+ (keeping the cached one)}"
-        return 1
-    fi
+    # Own retry loop: curl's --retry skips errors such as the HTTP/2 stream
+    # resets ipdeny.com produces now and then, hence also --http1.1.
+    for attempt in 1 2 3; do
+        if err="$(curl -fsS --http1.1 --connect-timeout 15 --max-time 60 -o "$tmp" "$(zone_url "$1" "$2")" 2>&1)"; then
+            if [[ -s $tmp ]] && ! grep -qvE '^[0-9a-fA-F:.]+/[0-9]+$' "$tmp"; then
+                mv "$tmp" "$dir/$2.zone"
+                return 0
+            fi
+            err="not a list of networks"
+        fi
+        [[ $err == *"error: 404"* ]] && break       # no such list, retrying won't help
+        (( attempt < 3 )) && sleep 2
+    done
+    rm -f "$tmp"
+    warn "could not download the IPv$1 list of '$2'${3:+ (keeping the cached one)}: ${err#curl: }"
+    return 1
 }
 
 download() { # family [missing-only]
-    local cc failed=0
+    local cc todo=() n=0 ok=0 failed=0
     for cc in $GEOBLOCK_COUNTRIES; do
         if [[ ${2:-} == missing-only && -s $CACHE_DIR/v$1/$cc.zone ]]; then
             continue
         fi
+        todo+=("$cc")
+    done
+    (( ${#todo[@]} )) || return 0
+
+    for cc in "${todo[@]}"; do
+        if (( TTY )); then
+            printf '\r\033[K    IPv%s lists: %d/%d, downloading %s...' "$1" "$n" "${#todo[@]}" "$cc"
+        fi
         if fetch_zone "$1" "$cc" "$([[ -s $CACHE_DIR/v$1/$cc.zone ]] && echo cached)"; then
+            (( ++ok ))
             failed=0
         elif (( ++failed >= 3 )); then
             # Network or ipdeny.com down: don't spend minutes on every country.
             warn "three downloads failed in a row, giving up on the IPv$1 lists for now"
-            return
+            break
         fi
+        (( ++n ))
     done
+    log "IPv$1 lists: $ok of ${#todo[@]} downloaded"
 }
 
 # Print the country networks of one family from the cache.
@@ -284,6 +309,11 @@ cmd_status() {
 cmd_install() {
     need_root install
     need_cmds ipset iptables curl getent systemctl
+
+    # First run here, in the foreground, so the downloads show progress; the
+    # service started below then loads the cached lists in a moment.
+    cmd_apply
+    log "Installing the systemd units..."
 
     cat >"$UNIT_DIR/$UNIT.service" <<EOF
 [Unit]
