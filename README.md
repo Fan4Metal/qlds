@@ -193,8 +193,17 @@ sudo bash geoblock/geoblock.sh uninstall # take it all away
   e.g. your own address when abroad, then `sudo bash geoblock/geoblock.sh apply`.
   Private networks (LAN, Tailscale) and `qlstats.net` are always allowed.
 - Only connections **to** these ports are checked: the servers' own traffic to
-  Steam, the Workshop and qlstats is untouched, and the servers stay listed in
-  the master server (players outside Europe just cannot reach them).
+  Steam, the Workshop and qlstats is untouched.
+- **Server browsers:** Steam keeps one master list for the whole world, so the
+  servers stay registered there — it cannot be told to hide them by region. But
+  a browser only gets addresses from the master; name, map, players and ping it
+  queries from each server directly, on the very game port that is blocked. So
+  outside the allowed countries the servers do not answer: browsers there leave
+  them out or show them as unreachable, without details.
+- **Server-list sites** behave the same way depending on where their poller
+  runs. [ql.syncore.org](https://ql.syncore.org/) polls from outside Europe and
+  drops the servers; to keep them there, add its poller's address to
+  `geoblock/allow.txt`. Lists that poll from Europe keep showing them.
 - A failed download or a bad entry never leaves a half-built list: the previous
   rules stay in place.
 - After changing a port mapping in [compose.yml](compose.yml), update
