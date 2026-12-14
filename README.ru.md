@@ -99,6 +99,8 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 | [minqlx-plugins/](minqlx-plugins/) | Python-плагины minqlx, **общие для всех серверов** (duel и TDM пропускают `weaponspawnfixer`, `uberstats`, `pummel`) |
 | `access.txt` | Список admin / mod / ban (не в git; сервер правит его в рантайме), общий для всех серверов |
 | [access.txt.example](access.txt.example) | Шаблон для `access.txt` |
+| [geoblock/geoblock.conf](geoblock/geoblock.conf) | Разрешённые страны и защищаемые порты фаервола хоста (см. [Гео-блокировка](#гео-блокировка-фаервол-хоста)) |
+| `geoblock/allow.txt` | Адреса, которые фаервол пропускает всегда (в git не попадает; шаблон [geoblock/allow.txt.example](geoblock/allow.txt.example)) |
 
 У инстагиб-сервера есть один файл, которого нет у FFA, — кастомная игровая
 фабрика [instagib_ffa_pql/instagib_ffa_pql.factories](instagib_ffa_pql/instagib_ffa_pql.factories)
@@ -162,6 +164,41 @@ SteamID64 можно узнать на [steamid.io](https://steamid.io/).
 
 Маппинг портов настраивается в [compose.yml](compose.yml) — если нужны другие
 внешние порты.
+
+## Гео-блокировка (фаервол хоста)
+
+[geoblock/geoblock.sh](geoblock/geoblock.sh) отбрасывает трафик на порты серверов
+(игра, статистика и rcon: `27960-27963`, `28960-28963`, UDP и TCP) со всех
+адресов вне разрешённых стран — по умолчанию Европа вместе с Россией. Работает
+на Linux-хосте (VPS), не в контейнере; нужны `ipset`, `iptables` и `curl`
+(`apt install ipset iptables curl`).
+
+```bash
+sudo bash geoblock/geoblock.sh install   # правила сейчас, при каждой загрузке / старте Docker, списки раз в неделю
+sudo bash geoblock/geoblock.sh status    # загруженные сети, правила со счётчиками отброшенного, таймер
+sudo bash geoblock/geoblock.sh update    # скачать свежие списки и сразу применить
+sudo bash geoblock/geoblock.sh uninstall # убрать всё
+```
+
+- **Почему не ufw / INPUT:** Docker публикует порты через DNAT, их трафик идёт
+  через `FORWARD` и до ufw не доходит. Правила стоят в цепочке Docker
+  `DOCKER-USER` (а для IPv6, который доходит до контейнеров через
+  `docker-proxy`, — ещё и в `INPUT`).
+- **Страны, порты, всегда разрешённые хосты:** [geoblock/geoblock.conf](geoblock/geoblock.conf).
+  Списки стран берутся с [ipdeny.com](https://www.ipdeny.com/) и кэшируются в
+  `/var/lib/qlds-geoblock`, так что после перезагрузки сеть не нужна.
+- **Исключения:** скопируйте [geoblock/allow.txt.example](geoblock/allow.txt.example)
+  в `geoblock/allow.txt` (в git не попадает) и впишите IP/сети, которые надо
+  пропускать, например свой адрес в поездке, затем
+  `sudo bash geoblock/geoblock.sh apply`. Частные сети (LAN, Tailscale) и
+  `qlstats.net` разрешены всегда.
+- Проверяются только подключения **к** этим портам: исходящий трафик серверов в
+  Steam, Workshop и qlstats не затрагивается, в мастер-листе серверы остаются
+  (игроки вне Европы просто не могут к ним подключиться).
+- Неудачная загрузка или ошибочная запись не оставляют недособранный список:
+  остаются прежние правила.
+- После смены маппинга портов в [compose.yml](compose.yml) поправьте
+  `GEOBLOCK_PORTS` и примените заново.
 
 ## Карты и Steam Workshop
 

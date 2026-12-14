@@ -1,0 +1,10 @@
+# Extra addresses that geoblock.sh lets through whatever their country.
+# Copy this file to allow.txt (git-ignored) and add your own entries,
+# then run: sudo bash geoblock/geoblock.sh apply
+#
+# One IPv4 or IPv6 address or CIDR network per line; # starts a comment.
+# Private networks (LAN, Tailscale 100.64.0.0/10, IPv6 ULA) are always allowed
+# and need not be listed.
+#
+# 203.0.113.17        # me, travelling
+# 198.51.100.0/24     # a friend's ISP range

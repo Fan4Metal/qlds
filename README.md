@@ -101,6 +101,8 @@ the FFA server; the other servers mirror it.
 | [minqlx-plugins/](minqlx-plugins/) | minqlx Python plugins, **shared by all servers** (duel and TDM skip `weaponspawnfixer`, `uberstats`, `pummel`) |
 | `access.txt` | admin / mod / ban list (git-ignored; also modified by the server at runtime), shared by all servers |
 | [access.txt.example](access.txt.example) | Template for `access.txt` |
+| [geoblock/geoblock.conf](geoblock/geoblock.conf) | Allowed countries and protected ports of the host firewall (see [Geo-blocking](#geo-blocking-host-firewall)) |
+| `geoblock/allow.txt` | Addresses the firewall always lets through (git-ignored; template [geoblock/allow.txt.example](geoblock/allow.txt.example)) |
 
 The instagib server adds one file the FFA server does not need — a custom game
 factory, [instagib_ffa_pql/instagib_ffa_pql.factories](instagib_ffa_pql/instagib_ffa_pql.factories)
@@ -163,6 +165,40 @@ Find your SteamID64 at [steamid.io](https://steamid.io/).
 
 Adjust the mappings in [compose.yml](compose.yml) if you need different external
 ports.
+
+## Geo-blocking (host firewall)
+
+[geoblock/geoblock.sh](geoblock/geoblock.sh) drops traffic to the servers' ports
+(game, stats and rcon: `27960-27963`, `28960-28963`, UDP and TCP) from every
+address outside the allowed countries — Europe, Russia included, by default. It
+runs on the Linux host (VPS), not in a container, and needs `ipset`, `iptables`
+and `curl` (`apt install ipset iptables curl`).
+
+```bash
+sudo bash geoblock/geoblock.sh install   # rules now, at every boot / Docker start, lists refreshed weekly
+sudo bash geoblock/geoblock.sh status    # loaded networks, rules with drop counters, timer
+sudo bash geoblock/geoblock.sh update    # download fresh lists and re-apply right away
+sudo bash geoblock/geoblock.sh uninstall # take it all away
+```
+
+- **Why not ufw / INPUT:** Docker publishes ports by DNAT, so their traffic
+  goes through `FORWARD` and never reaches ufw. The rules live in Docker's own
+  `DOCKER-USER` chain (and in `INPUT` for IPv6, which reaches the containers
+  through `docker-proxy`).
+- **Countries, ports, always-allowed hosts:** [geoblock/geoblock.conf](geoblock/geoblock.conf).
+  Country lists come from [ipdeny.com](https://www.ipdeny.com/) and are cached
+  in `/var/lib/qlds-geoblock`, so a reboot works without network.
+- **Exceptions:** copy [geoblock/allow.txt.example](geoblock/allow.txt.example)
+  to `geoblock/allow.txt` (git-ignored) and list IPs/networks to let through,
+  e.g. your own address when abroad, then `sudo bash geoblock/geoblock.sh apply`.
+  Private networks (LAN, Tailscale) and `qlstats.net` are always allowed.
+- Only connections **to** these ports are checked: the servers' own traffic to
+  Steam, the Workshop and qlstats is untouched, and the servers stay listed in
+  the master server (players outside Europe just cannot reach them).
+- A failed download or a bad entry never leaves a half-built list: the previous
+  rules stay in place.
+- After changing a port mapping in [compose.yml](compose.yml), update
+  `GEOBLOCK_PORTS` and re-apply.
 
 ## Maps & Steam Workshop
 

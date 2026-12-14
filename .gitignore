@@ -5,6 +5,7 @@ instagib_ffa_pql/secret.cfg
 duel/secret.cfg
 tdm/secret.cfg
 access.txt
+geoblock/allow.txt
 
 # --- Steam Workshop content --------------------------------------------------
 # The server downloads Workshop items (IDs in workshop.txt) at startup into the
