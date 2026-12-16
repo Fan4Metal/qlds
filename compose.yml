@@ -23,6 +23,8 @@ services:
     environment:
       - NET_PORT=27960
     volumes:
+      # Launcher that clears the image's stale Steam CM cache first (see the script).
+      - ./scripts/run-server.sh:/home/steam/ql/run_server_x64_minqlx.sh:ro
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
       - ./ffa/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
       - ./ffa/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
@@ -64,6 +66,8 @@ services:
     environment:
       - NET_PORT=27961
     volumes:
+      # Launcher that clears the image's stale Steam CM cache first (see the script).
+      - ./scripts/run-server.sh:/home/steam/ql/run_server_x64_minqlx.sh:ro
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
       - ./instagib_ffa_pql/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
       - ./instagib_ffa_pql/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
@@ -95,6 +99,8 @@ services:
     environment:
       - NET_PORT=27962
     volumes:
+      # Launcher that clears the image's stale Steam CM cache first (see the script).
+      - ./scripts/run-server.sh:/home/steam/ql/run_server_x64_minqlx.sh:ro
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
       - ./duel/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
       - ./duel/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
@@ -123,6 +129,8 @@ services:
     environment:
       - NET_PORT=27963
     volumes:
+      # Launcher that clears the image's stale Steam CM cache first (see the script).
+      - ./scripts/run-server.sh:/home/steam/ql/run_server_x64_minqlx.sh:ro
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
       - ./tdm/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
       - ./tdm/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro

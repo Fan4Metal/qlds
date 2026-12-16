@@ -101,6 +101,7 @@ the FFA server; the other servers mirror it.
 | [minqlx-plugins/](minqlx-plugins/) | minqlx Python plugins, **shared by all servers** (duel and TDM skip `weaponspawnfixer`, `uberstats`, `pummel`) |
 | `access.txt` | admin / mod / ban list (git-ignored; also modified by the server at runtime), shared by all servers |
 | [access.txt.example](access.txt.example) | Template for `access.txt` |
+| [scripts/run-server.sh](scripts/run-server.sh) | Server launcher mounted into every server; clears the image's stale Steam CM cache (see [Steam connection](#steam-connection)) |
 | [geoblock/geoblock.conf](geoblock/geoblock.conf) | Allowed countries and protected ports of the host firewall (see [Geo-blocking](#geo-blocking-host-firewall)) |
 | `geoblock/allow.txt` | Addresses the firewall always lets through (git-ignored; template [geoblock/allow.txt.example](geoblock/allow.txt.example)) |
 
@@ -249,6 +250,23 @@ Use minqlx commands in-game (default prefix `!`). A few common ones:
 
 The server may rewrite `access.txt` on map exit/shutdown, so prefer managing
 access via in-game commands once it's running.
+
+### Steam connection
+
+A server shows up in server browsers only while it is logged on to Steam. If
+it drops out of the list although it still answers queries, look for
+`Failed to connect to Steam servers` in `docker compose logs`, and for the
+address it keeps retrying in `/home/steam/Steam/logs/connection_log_<port>.txt`
+inside the container.
+
+The image ships a Steam client config with a cached list of Steam's connection
+servers (CMs) from 2022. When its first entry, `155.133.250.139`, went dead in
+December 2026, the client retried only that address and never logged on again.
+[scripts/run-server.sh](scripts/run-server.sh), mounted over minqlx's
+`run_server_x64_minqlx.sh`, therefore deletes the cached list (the `"CM"` line
+of `config.vdf`) before every start, so the client asks Steam for current
+servers instead. The image's own command stays unchanged, for the stock image
+and the [custom build](#building-your-own-server-image-optional) alike.
 
 ## Stats & ELO (qlstats.net)
 
