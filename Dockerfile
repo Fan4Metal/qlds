@@ -1,69 +1,107 @@
 # syntax=docker/dockerfile:1
 #
-# Custom build of the Quake Live dedicated server (engine + minqlx + plugin
-# Python dependencies). Improves on the upstream quakeliveserverstandards/
-# ql-server image with:
-#   - pinned base image / minqlx / plugins versions for reproducible builds
-#   - slimmer layers (--no-install-recommends, cleaned apt lists, no source
-#     checkouts or pip cache left behind, no get-pip.py/wget)
-#   - exec-based CMD so the server receives SIGTERM directly (clean shutdown)
+# Quake Live dedicated server with minqlx, published as ghcr.io/fan4metal/qlds
+# by .github/workflows/image.yml. A slimmer, maintained replacement for the
+# quakeliveserverstandards/ql-server image (Debian 10, Python 3.7, built 2022):
 #
-# Opt-in build/run (see compose.build.yml):
-#   docker compose -f compose.yml -f compose.build.yml build
-#   docker compose -f compose.yml -f compose.build.yml up -d
+#   - multi-stage: steamcmd, the compiler and Python headers stay in the build
+#     stages, the final image holds only the server files and their runtime
+#     dependencies;
+#   - Debian 12 with its own packages of the minqlx Python dependencies
+#     (redis, hiredis, pyzmq, requests), no pip;
+#   - no Steam client state from the build (the stock image ships a 2022 Steam
+#     CM server list that stopped working), the server's bundled Steam client
+#     asks Steam for current servers on start;
+#   - `docker stop` ends the server at once: it catches SIGTERM and SIGINT
+#     but never exits on them, so Docker used to kill it after its 10 s timeout
+#     anyway; STOPSIGNAL sends that SIGKILL straight away.
 #
-# NOTE: a custom image must be rebuilt to pick up QL / minqlx updates, and the
-# version pins below should be verified against your mounted plugins. Build once
-# and test before relying on it.
+# The layout matches the stock image (user steam, uid 1000, server in
+# /home/steam/ql), so compose.yml mounts the same paths.
+#
+# Build locally:
+#   docker build -t qlds:local .
 
-# Pin the base by tag. For full reproducibility replace with a digest once you
-# have one: FROM cm2network/steamcmd:root@sha256:<digest>
-FROM cm2network/steamcmd:root
+ARG DEBIAN_RELEASE=bookworm
 
-# Versions to pin (override with --build-arg if needed).
+# --- Quake Live dedicated server, downloaded with steamcmd -------------------
+FROM cm2network/steamcmd:latest AS qlds
 ARG QL_APPID=349090
-ARG MINQLX_VERSION=v0.5.3
-ARG MINQLX_PLUGINS_REF=3fabae31247abf6ca48d59a943b64c76c39ea1f5
+RUN set -eux \
+    # steamcmd often fails the first app_update after updating itself
+    # ("Missing configuration", exit 8) and succeeds when run again.
+    && for attempt in 1 2 3; do \
+        "${STEAMCMDDIR}/steamcmd.sh" +force_install_dir /home/steam/qlds \
+            +login anonymous +app_update "${QL_APPID}" validate +quit \
+        && break; \
+        [ "$attempt" -lt 3 ] || exit 1; \
+        sleep 5; \
+    done \
+    && test -x /home/steam/qlds/qzeroded.x64 \
+    && cd /home/steam/qlds \
+    # Not needed by the x64 server: the 32-bit binary and launcher, steamcmd's
+    # bookkeeping (Workshop content comes from the `steamapps` volume).
+    && rm -rf qzeroded.x86 run_server_x86.sh steamapps
 
-# minqlx build + runtime deps. python3-dev is needed at build time to compile
-# minqlx and at runtime because minqlx embeds libpython.
+# --- minqlx, compiled against the runtime image's Python ---------------------
+FROM debian:${DEBIAN_RELEASE}-slim AS minqlx
+# Latest minqlx master (2023-08-13): has the Python 3.7+ C-API fixes and the
+# thread exception handling that the v0.5.3 tag (2020) lacks.
+ARG MINQLX_REF=fbdd915185337791d8e209dc4b686a1ee60d3721
+# Stock plugins shipped as a fallback when no plugins directory is mounted.
+ARG MINQLX_PLUGINS_REF=3fabae31247abf6ca48d59a943b64c76c39ea1f5
 RUN set -eux \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates git build-essential python3 python3-dev python3-pip \
+        ca-certificates git build-essential python3 python3-dev \
     && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN set -eux \
+    # Full clone: the version string comes from `git describe --tags`.
+    && git clone https://github.com/MinoMino/minqlx.git minqlx \
+    && git -C minqlx checkout --quiet "${MINQLX_REF}" \
+    && make -C minqlx \
+    && git clone https://github.com/MinoMino/minqlx-plugins.git minqlx-plugins \
+    && git -C minqlx-plugins checkout --quiet "${MINQLX_PLUGINS_REF}" \
+    && rm -rf minqlx-plugins/.git
+
+# --- Runtime -----------------------------------------------------------------
+FROM debian:${DEBIAN_RELEASE}-slim
+
+LABEL org.opencontainers.image.title="qlds" \
+      org.opencontainers.image.description="Quake Live dedicated server with minqlx" \
+      org.opencontainers.image.source="https://github.com/Fan4Metal/qlds"
+
+# libpython3 is embedded by minqlx.x64.so; python3 itself must be on PATH too,
+# minqlx's embedded interpreter derives its prefix from it. ca-certificates for
+# HTTPS from plugins (requests) and the Steam client.
+RUN set -eux \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates libpython3.11 python3 \
+        python3-redis python3-hiredis python3-zmq python3-requests \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 1000 --create-home --shell /bin/bash steam
+
+COPY --link --from=qlds --chown=1000:1000 /home/steam/qlds /home/steam/ql
+COPY --link --from=minqlx --chown=1000:1000 \
+    /src/minqlx/bin/minqlx.x64.so \
+    /src/minqlx/bin/minqlx.zip \
+    /src/minqlx/bin/run_server_x64_minqlx.sh \
+    /home/steam/ql/
+COPY --link --from=minqlx --chown=1000:1000 /src/minqlx-plugins /home/steam/ql/minqlx-plugins
 
 USER steam
 WORKDIR /home/steam
 
-# Install the Quake Live dedicated server.
-RUN set -eux \
-    && ./steamcmd/steamcmd.sh +login anonymous +app_update "${QL_APPID}" validate +quit \
-    && ln -s "Steam/steamapps/common/Quake Live Dedicated Server/" ql
+# See the header: the server has no clean shutdown on a signal.
+STOPSIGNAL SIGKILL
 
-# Build minqlx (pinned) and drop its binaries into the server directory, then
-# discard the source tree.
-RUN set -eux \
-    && git clone --depth 1 --branch "${MINQLX_VERSION}" https://github.com/MinoMino/minqlx.git \
-    && make -C minqlx \
-    && cp minqlx/bin/* ql/ \
-    && rm -rf minqlx
-
-# Fetch the stock plugins (pinned) as a fallback set and install the Python
-# requirements into the system interpreter (where minqlx's embedded Python looks
-# for them). --break-system-packages satisfies Debian's PEP 668 guard.
-RUN set -eux \
-    && git clone https://github.com/MinoMino/minqlx-plugins.git ql/minqlx-plugins \
-    && git -C ql/minqlx-plugins checkout --quiet "${MINQLX_PLUGINS_REF}" \
-    && rm -rf ql/minqlx-plugins/.git \
-    && python3 -m pip install --no-cache-dir --break-system-packages \
-        -r ql/minqlx-plugins/requirements.txt
-
-# Runtime cvars come from environment variables (see compose.yml); unset ones
-# fall back to sensible defaults. `exec` hands PID 1 to the server so it gets
-# SIGTERM directly on `docker stop`.
+# Runtime cvars come from environment variables, as in the stock image; unset
+# ones fall back to the same defaults. `exec` all the way down (here and in
+# run_server_x64_minqlx.sh) makes the server PID 1, the target of STOPSIGNAL.
 CMD set -eu \
-    && INSTALLED_QLX_PLUGINS="$(find ql/minqlx-plugins -name '*.py' ! -name '__init__.py' -exec basename {} .py \; | paste -sd, -)" \
+    && INSTALLED_QLX_PLUGINS="$(find ql/minqlx-plugins -maxdepth 1 -name '*.py' ! -name '__init__.py' -exec basename {} .py \; | sort | paste -sd, -)" \
     && export NET_PORT="${NET_PORT:-27960}" \
     && export ZMQ_STATS_PORT="${ZMQ_STATS_PORT:-$NET_PORT}" \
     && export ZMQ_RCON_PORT="${ZMQ_RCON_PORT:-$((NET_PORT + 1000))}" \
