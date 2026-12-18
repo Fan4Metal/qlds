@@ -177,6 +177,7 @@ and `curl` (`apt install ipset iptables curl`).
 
 ```bash
 sudo bash geoblock/geoblock.sh install   # rules now, at every boot / Docker start, lists refreshed weekly
+sudo bash geoblock/geoblock.sh apply     # apply an edit of geoblock.conf or allow.txt (downloads only new countries)
 sudo bash geoblock/geoblock.sh status    # loaded networks, rules with drop counters, timer
 sudo bash geoblock/geoblock.sh update    # download fresh lists and re-apply right away
 sudo bash geoblock/geoblock.sh uninstall # take it all away
@@ -189,6 +190,12 @@ sudo bash geoblock/geoblock.sh uninstall # take it all away
 - **Countries, ports, always-allowed hosts:** [geoblock/geoblock.conf](geoblock/geoblock.conf).
   Country lists come from [ipdeny.com](https://www.ipdeny.com/) and are cached
   in `/var/lib/qlds-geoblock`, so a reboot works without network.
+- **Changing the countries:** `GEOBLOCK_COUNTRIES` lists the *allowed*
+  countries (ISO 3166 two-letter codes, lower case, space separated): add a
+  code to let a country in, remove it to shut it out. Then, on every server
+  running geoblock, `git pull` and `sudo bash geoblock/geoblock.sh apply`: it
+  downloads the lists of new countries only, and removed ones drop out of the
+  rules at once.
 - **Exceptions:** copy [geoblock/allow.txt.example](geoblock/allow.txt.example)
   to `geoblock/allow.txt` (git-ignored) and list IPs/networks to let through,
   e.g. your own address when abroad, then `sudo bash geoblock/geoblock.sh apply`.

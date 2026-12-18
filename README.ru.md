@@ -177,6 +177,7 @@ SteamID64 можно узнать на [steamid.io](https://steamid.io/).
 
 ```bash
 sudo bash geoblock/geoblock.sh install   # правила сейчас, при каждой загрузке / старте Docker, списки раз в неделю
+sudo bash geoblock/geoblock.sh apply     # применить правку geoblock.conf или allow.txt (докачать только новые страны)
 sudo bash geoblock/geoblock.sh status    # загруженные сети, правила со счётчиками отброшенного, таймер
 sudo bash geoblock/geoblock.sh update    # скачать свежие списки и сразу применить
 sudo bash geoblock/geoblock.sh uninstall # убрать всё
@@ -189,6 +190,11 @@ sudo bash geoblock/geoblock.sh uninstall # убрать всё
 - **Страны, порты, всегда разрешённые хосты:** [geoblock/geoblock.conf](geoblock/geoblock.conf).
   Списки стран берутся с [ipdeny.com](https://www.ipdeny.com/) и кэшируются в
   `/var/lib/qlds-geoblock`, так что после перезагрузки сеть не нужна.
+- **Сменить страны:** `GEOBLOCK_COUNTRIES` — список *разрешённых* стран
+  (двухбуквенные коды ISO 3166 строчными, через пробел): добавьте код, чтобы
+  пустить страну, удалите — чтобы закрыть. Затем на каждом сервере с geoblock
+  `git pull` и `sudo bash geoblock/geoblock.sh apply`: он докачает списки только
+  новых стран, а удалённые сразу выпадут из правил.
 - **Исключения:** скопируйте [geoblock/allow.txt.example](geoblock/allow.txt.example)
   в `geoblock/allow.txt` (в git не попадает) и впишите IP/сети, которые надо
   пропускать, например свой адрес в поездке, затем
