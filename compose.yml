@@ -1,3 +1,7 @@
+# Image of every game server, built from ./Dockerfile and published by
+# .github/workflows/image.yml. Bump the tag here to update all servers at once.
+x-ql-image: &ql-image ghcr.io/fan4metal/qlds:1.0.0
+
 services:
   # One-shot init: download Workshop items from workshop.txt into the shared
   # `steamapps` volume with steamcmd. The QL server's own downloader is
@@ -13,7 +17,7 @@ services:
       - ./scripts/download-workshop.sh:/download-workshop.sh:ro
 
   ffa:
-    image: quakeliveserverstandards/ql-server
+    image: *ql-image
     profiles: ["ffa", "ffa_all", "all"]
     restart: always
     ports:
@@ -23,8 +27,6 @@ services:
     environment:
       - NET_PORT=27960
     volumes:
-      # Launcher that clears the image's stale Steam CM cache first (see the script).
-      - ./scripts/run-server.sh:/home/steam/ql/run_server_x64_minqlx.sh:ro
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
       - ./ffa/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
       - ./ffa/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
@@ -56,7 +58,7 @@ services:
   #   docker compose --profile all up -d        # every server
   # The default when no --profile is given comes from COMPOSE_PROFILES in .env.
   instagib_ffa_pql:
-    image: quakeliveserverstandards/ql-server
+    image: *ql-image
     profiles: ["instagib", "ffa_all", "all"]
     restart: always
     ports:
@@ -66,8 +68,6 @@ services:
     environment:
       - NET_PORT=27961
     volumes:
-      # Launcher that clears the image's stale Steam CM cache first (see the script).
-      - ./scripts/run-server.sh:/home/steam/ql/run_server_x64_minqlx.sh:ro
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
       - ./instagib_ffa_pql/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
       - ./instagib_ffa_pql/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
@@ -89,7 +89,7 @@ services:
   # Third game server: vanilla Duel. Stock `duel` factory, no custom .factories
   # and no gameplay cvars — plays exactly like default Quake Live duel.
   duel:
-    image: quakeliveserverstandards/ql-server
+    image: *ql-image
     profiles: ["duel", "all"]
     restart: always
     ports:
@@ -99,8 +99,6 @@ services:
     environment:
       - NET_PORT=27962
     volumes:
-      # Launcher that clears the image's stale Steam CM cache first (see the script).
-      - ./scripts/run-server.sh:/home/steam/ql/run_server_x64_minqlx.sh:ro
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
       - ./duel/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
       - ./duel/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
@@ -119,7 +117,7 @@ services:
   # Fourth game server: vanilla Team Deathmatch. Stock `tdm` factory, no custom
   # .factories and no gameplay cvars — plays exactly like default Quake Live TDM.
   tdm:
-    image: quakeliveserverstandards/ql-server
+    image: *ql-image
     profiles: ["tdm", "all"]
     restart: always
     ports:
@@ -129,8 +127,6 @@ services:
     environment:
       - NET_PORT=27963
     volumes:
-      # Launcher that clears the image's stale Steam CM cache first (see the script).
-      - ./scripts/run-server.sh:/home/steam/ql/run_server_x64_minqlx.sh:ro
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
       - ./tdm/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
       - ./tdm/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro

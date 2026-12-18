@@ -3,9 +3,10 @@
 [English](README.md) · **Русский**
 
 Выделенные серверы [Quake Live](https://store.steampowered.com/app/282440/Quake_Live/)
-в Docker. Собраны на базе образа
-[Quake Live Server Standards](https://github.com/quakelive-server-standards/quakelive-server-standards)
-с плагинами [minqlx](https://github.com/MinoMino/minqlx) и хранилищем Redis.
+в Docker с плагинами [minqlx](https://github.com/MinoMino/minqlx) и хранилищем
+Redis. Работают на собственном образе репозитория `ghcr.io/fan4metal/qlds`
+(см. [Образ сервера](#образ-сервера)), конфиги взяты из
+[Quake Live Server Standards](https://github.com/quakelive-server-standards/quakelive-server-standards).
 Предусмотрено несколько серверов с общими Redis и volume'ом Steam Workshop:
 
 | Сервер | Режим | Конфиг | Профиль |
@@ -99,7 +100,7 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 | [minqlx-plugins/](minqlx-plugins/) | Python-плагины minqlx, **общие для всех серверов** (duel и TDM пропускают `weaponspawnfixer`, `uberstats`, `pummel`) |
 | `access.txt` | Список admin / mod / ban (не в git; сервер правит его в рантайме), общий для всех серверов |
 | [access.txt.example](access.txt.example) | Шаблон для `access.txt` |
-| [scripts/run-server.sh](scripts/run-server.sh) | Запуск сервера, монтируется в каждый сервер; удаляет устаревший кэш CM-серверов Steam из образа (см. [Связь со Steam](#связь-со-steam)) |
+| [Dockerfile](Dockerfile) | Образ, на котором работают все игровые серверы (см. [Образ сервера](#образ-сервера)) |
 | [geoblock/geoblock.conf](geoblock/geoblock.conf) | Разрешённые страны и защищаемые порты фаервола хоста (см. [Гео-блокировка](#гео-блокировка-фаервол-хоста)) |
 | `geoblock/allow.txt` | Адреса, которые фаервол пропускает всегда (в git не попадает; шаблон [geoblock/allow.txt.example](geoblock/allow.txt.example)) |
 
@@ -260,14 +261,11 @@ sudo bash geoblock/geoblock.sh uninstall # убрать всё
 он раз за разом стучится, — в `/home/steam/Steam/logs/connection_log_<порт>.txt`
 внутри контейнера.
 
-В образе лежит конфиг Steam-клиента с закэшированным списком серверов
-подключения Steam (CM) от 2022 года. Когда в декабре 2026 года первый адрес в нём,
-`155.133.250.139`, перестал отвечать, клиент пробовал только его и больше не
-залогинивался. Поэтому [scripts/run-server.sh](scripts/run-server.sh), который
-монтируется поверх `run_server_x64_minqlx.sh` из minqlx, перед каждым запуском
-удаляет этот список (строку `"CM"` в `config.vdf`), и клиент берёт актуальные
-серверы у Steam. Команда самого образа не меняется — ни у стокового образа, ни у
-[своей сборки](#своя-сборка-образа-сервера-опционально).
+В образе нет состояния Steam-клиента, поэтому при каждом запуске клиент сервера
+берёт у Steam актуальный список серверов подключения (CM). В прежнем образе
+`quakeliveserverstandards/ql-server` лежал закэшированный список CM от 2022 года;
+когда в декабре 2026 года первый адрес в нём, `155.133.250.139`, перестал
+отвечать, клиент пробовал только его и больше не залогинивался.
 
 ## Статистика и ELO (qlstats.net)
 
@@ -327,30 +325,52 @@ bash scripts/restore-redis.sh <файл>    # останавливает сте�
 (создавая том при необходимости — работает и на новом сервере). Дампы
 (`backups/`, `*.rdb`) в git не попадают.
 
-## Своя сборка образа сервера (опционально)
+## Образ сервера
 
-По умолчанию `ffa` тянет готовый образ `quakeliveserverstandards/ql-server`.
-Для самостоятельной сборки движка + minqlx (пины версий, компактнее образ) есть
-[Dockerfile](Dockerfile) и opt-in override:
+Все игровые серверы работают на `ghcr.io/fan4metal/qlds`. Его собирает из
+[Dockerfile](Dockerfile) workflow [.github/workflows/image.yml](.github/workflows/image.yml)
+и публикует в GitHub Container Registry. Тег образа задаётся в одном месте —
+`x-ql-image` в начале [compose.yml](compose.yml).
+
+- **Состав:** выделенный сервер Quake Live, minqlx (закреплённый коммит),
+  стоковые плагины minqlx на случай, если каталог плагинов не смонтирован, и
+  Python-зависимости плагинов из пакетов Debian 12. Ни steamcmd, ни компилятора,
+  ни состояния Steam-клиента.
+- **Размер:** около 2,3 ГБ на диске и 1,05 ГБ на скачивание против 3,7 ГБ и
+  1,5 ГБ у заменённого образа `quakeliveserverstandards/ql-server`.
+- **Раскладка:** как у того образа (пользователь `steam`, сервер в
+  `/home/steam/ql`), те же переменные окружения (`NET_PORT`, `SV_HOSTNAME`,
+  `QLX_PLUGINS`, …; см. [ffa/autoexec.cfg](ffa/autoexec.cfg)).
+- **Остановка:** по SIGTERM сервер не завершается, поэтому образ сразу
+  останавливает его через SIGKILL; `docker compose stop` занимает меньше секунды.
+
+Обновить серверы на новый образ:
 
 ```bash
-docker compose -f compose.yml -f compose.build.yml build
-docker compose -f compose.yml -f compose.build.yml up -d
+git pull                     # приносит новый тег в compose.yml
+docker compose pull
+docker compose up -d
+docker image prune -f        # удалить предыдущий образ
 ```
 
-`compose.build.yml` лишь добавляет `build:` сервису `ffa` — redis, init-загрузка
-воркшопа и все монтирования берутся из [compose.yml](compose.yml) без изменений.
-Пины версий (базовый образ, minqlx, плагины) — вверху Dockerfile. Важно: свой
-образ нужно пересобирать под апдейты QL/minqlx, а перед боевым использованием
-сборку стоит протестировать.
+**Выпуск нового образа.** Измените [Dockerfile](Dockerfile) (пины версий — в
+начале каждой стадии) и запушьте тег `image-vX.Y.Z`; workflow опубликует теги
+`X.Y.Z`, `X.Y`, `X` и `latest`. Затем пропишите новый тег в `x-ql-image` и
+закоммитьте. Pull request, затрагивающий Dockerfile, собирает образ для проверки,
+не публикуя его.
 
-**Требования к диску.** Сборка качает полный сервер QL (~1.5 ГБ) и требует места
-на распаковку, компиляцию minqlx и слои образа. Минимально необходимо
-**~6 ГБ свободного места** на сборку; итоговый образ занимает ~2 ГБ. На маленькой
-VM (например, диск 8–9 ГБ, где уже лежит готовый образ) места не хватает, и
-steamcmd падает с обманчивой ошибкой `Missing configuration`. Текущий объём
-показывает `df -h`; освободить место можно через `docker builder prune -af`
-(но не `docker system prune --volumes` — это удалит том базы `qlds_redis`).
+**Локальная сборка** вместо скачивания, например чтобы попробовать изменение:
+
+```bash
+docker build -t ghcr.io/fan4metal/qlds:1.0.0 .   # тег, который указан в compose.yml
+docker compose up -d
+```
+
+Сборка качает полный сервер (~1 ГБ) и требует около 4 ГБ свободного места.
+steamcmd часто падает на первой загрузке после самообновления с ошибкой
+`Missing configuration`; Dockerfile повторяет загрузку. Освободить место после
+сборки можно через `docker builder prune -af` (но не
+`docker system prune --volumes` — это удалит том базы `qlds_redis`).
 
 ## Лицензия / благодарности
 

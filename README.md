@@ -3,10 +3,10 @@
 **English** · [Русский](README.ru.md)
 
 Dockerized [Quake Live](https://store.steampowered.com/app/282440/Quake_Live/)
-dedicated servers, built on the
-[Quake Live Server Standards](https://github.com/quakelive-server-standards/quakelive-server-standards)
-image with [minqlx](https://github.com/MinoMino/minqlx) plugins and a Redis
-backend. Multiple servers are provided, sharing one Redis and one Steam Workshop
+dedicated servers with [minqlx](https://github.com/MinoMino/minqlx) plugins and
+a Redis backend, on this repository's own image `ghcr.io/fan4metal/qlds` (see
+[Server image](#server-image)) and configs from the
+[Quake Live Server Standards](https://github.com/quakelive-server-standards/quakelive-server-standards). Multiple servers are provided, sharing one Redis and one Steam Workshop
 volume:
 
 | Server | Ruleset | Config | Profile |
@@ -101,7 +101,7 @@ the FFA server; the other servers mirror it.
 | [minqlx-plugins/](minqlx-plugins/) | minqlx Python plugins, **shared by all servers** (duel and TDM skip `weaponspawnfixer`, `uberstats`, `pummel`) |
 | `access.txt` | admin / mod / ban list (git-ignored; also modified by the server at runtime), shared by all servers |
 | [access.txt.example](access.txt.example) | Template for `access.txt` |
-| [scripts/run-server.sh](scripts/run-server.sh) | Server launcher mounted into every server; clears the image's stale Steam CM cache (see [Steam connection](#steam-connection)) |
+| [Dockerfile](Dockerfile) | The server image all game servers run (see [Server image](#server-image)) |
 | [geoblock/geoblock.conf](geoblock/geoblock.conf) | Allowed countries and protected ports of the host firewall (see [Geo-blocking](#geo-blocking-host-firewall)) |
 | `geoblock/allow.txt` | Addresses the firewall always lets through (git-ignored; template [geoblock/allow.txt.example](geoblock/allow.txt.example)) |
 
@@ -259,14 +259,11 @@ it drops out of the list although it still answers queries, look for
 address it keeps retrying in `/home/steam/Steam/logs/connection_log_<port>.txt`
 inside the container.
 
-The image ships a Steam client config with a cached list of Steam's connection
-servers (CMs) from 2022. When its first entry, `155.133.250.139`, went dead in
-December 2026, the client retried only that address and never logged on again.
-[scripts/run-server.sh](scripts/run-server.sh), mounted over minqlx's
-`run_server_x64_minqlx.sh`, therefore deletes the cached list (the `"CM"` line
-of `config.vdf`) before every start, so the client asks Steam for current
-servers instead. The image's own command stays unchanged, for the stock image
-and the [custom build](#building-your-own-server-image-optional) alike.
+The image carries no Steam client state, so on each start the server's Steam
+client asks Steam for its current connection servers (CMs). The
+`quakeliveserverstandards/ql-server` image used before shipped a cached CM list
+from 2022; when its first entry, `155.133.250.139`, went dead in December 2026,
+the client retried only that address and never logged on again.
 
 ## Stats & ELO (qlstats.net)
 
@@ -327,31 +324,52 @@ restore swaps the file directly into the `qlds_redis` volume while the stack is
 down (creating the volume first if needed, so it also works on a fresh server).
 Backups (`backups/`, `*.rdb`) are git-ignored.
 
-## Building your own server image (optional)
+## Server image
 
-By default `ffa` pulls the prebuilt `quakeliveserverstandards/ql-server` image.
-If you prefer to build the engine + minqlx yourself (pinned versions, slimmer
-image), a [Dockerfile](Dockerfile) and an opt-in override are provided:
+Every game server runs `ghcr.io/fan4metal/qlds`, built from the
+[Dockerfile](Dockerfile) by [.github/workflows/image.yml](.github/workflows/image.yml)
+and published on GitHub Container Registry. Its tag is set once, in
+`x-ql-image` at the top of [compose.yml](compose.yml).
+
+- **Contents:** the Quake Live dedicated server, minqlx (pinned commit), the
+  stock minqlx plugins as a fallback for when no plugins directory is mounted,
+  and the plugins' Python dependencies from Debian 12 packages. No steamcmd,
+  compiler or Steam client state.
+- **Size:** about 2.3 GB on disk, 1.05 GB to download, against 3.7 GB and
+  1.5 GB for the `quakeliveserverstandards/ql-server` image it replaced.
+- **Layout:** the same as that image (user `steam`, server in `/home/steam/ql`),
+  and the same environment variables (`NET_PORT`, `SV_HOSTNAME`,
+  `QLX_PLUGINS`, …; see [ffa/autoexec.cfg](ffa/autoexec.cfg)).
+- **Stopping:** the server never exits on SIGTERM, so the image stops it with
+  SIGKILL straight away; `docker compose stop` takes under a second.
+
+Update the servers to a new image:
 
 ```bash
-docker compose -f compose.yml -f compose.build.yml build
-docker compose -f compose.yml -f compose.build.yml up -d
+git pull                     # brings the new tag in compose.yml
+docker compose pull
+docker compose up -d
+docker image prune -f        # drop the previous image
 ```
 
-`compose.build.yml` only adds a `build:` to the `ffa` service — redis, the
-workshop init and all mounts stay as in [compose.yml](compose.yml). Version pins
-(base image, minqlx, plugins) live at the top of the Dockerfile. Note: a custom
-image must be rebuilt to pick up QL/minqlx updates, and you should test a build
-before relying on it.
+**Releasing a new image.** Change the [Dockerfile](Dockerfile) (version pins
+are at the top of each stage), then push a tag `image-vX.Y.Z`; the workflow
+publishes `X.Y.Z`, `X.Y`, `X` and `latest`. Then set the new tag in
+`x-ql-image` and commit. A pull request that touches the Dockerfile builds the
+image as a check without publishing it.
 
-**Disk requirements.** The build downloads the full QL dedicated server (~1.5 GB)
-and needs headroom to extract it, compile minqlx and store the image layers.
-Budget **at least ~6 GB free disk** for the build; the resulting image is ~2 GB.
-A small VM (e.g. an 8–9 GB disk already holding the prebuilt image) will run out
-of space and steamcmd fails with a misleading `Missing configuration` error.
-Check with `df -h` and reclaim space with `docker builder prune -af` if needed
-(never `docker system prune --volumes` — it would delete the `qlds_redis`
-database volume).
+**Building locally** instead of pulling, e.g. to try a change:
+
+```bash
+docker build -t ghcr.io/fan4metal/qlds:1.0.0 .   # the tag compose.yml names
+docker compose up -d
+```
+
+The build downloads the full server (~1 GB) and needs about 4 GB free. steamcmd
+often fails its first download after updating itself with `Missing
+configuration`; the Dockerfile retries it. Reclaim build space with
+`docker builder prune -af` (never `docker system prune --volumes` — it would
+delete the `qlds_redis` database volume).
 
 ## License / credits
 
