@@ -350,23 +350,60 @@ and published on GitHub Container Registry. Its tag is set once, in
 - **Stopping:** the server never exits on SIGTERM, so the image stops it with
   SIGKILL straight away; `docker compose stop` takes under a second.
 
-Update the servers to a new image:
+### How publishing works
+
+[.github/workflows/image.yml](.github/workflows/image.yml) runs on GitHub
+Actions; nothing is built on your machine or on the servers.
+
+| Event | Result |
+|-------|--------|
+| push of a tag `image-vX.Y.Z` | build and **publish** to GHCR |
+| pull request touching `Dockerfile`, `.dockerignore` or the workflow | build only, as a check |
+| any other push to master | nothing |
+
+- **Tags:** `image-v1.2.3` publishes `1.2.3`, `1.2`, `1` and `latest`.
+- **Credentials:** the workflow logs in to `ghcr.io` with the built-in
+  `GITHUB_TOKEN` (`packages: write`); no secrets to set up.
+- **Visibility:** the package is linked to this public repository (same name,
+  `org.opencontainers.image.source` label), so it is public: servers pull it
+  without `docker login`.
+- **No build cache** on purpose: every release downloads the current QLDS and
+  Debian packages instead of reusing old layers. A build takes 2–3 minutes.
+- Runs: the repository's Actions tab or `gh run list --workflow=image.yml`.
+  Published versions: <https://github.com/Fan4Metal/qlds/pkgs/container/qlds>.
+
+### Releasing a new image
 
 ```bash
+# 1. Change the Dockerfile (version pins are at the top of each stage), commit, push.
+#    To try it first, open a pull request: the workflow builds it without publishing.
+# 2. Tag and push the tag; Actions builds and publishes it.
+git tag -a image-v1.0.1 -m "Server image 1.0.1"
+git push origin image-v1.0.1
+gh run watch
+# 3. Move the servers to it: set the tag in x-ql-image at the top of compose.yml,
+#    commit and push.
+```
+
+### Updating the servers
+
+[compose.yml](compose.yml) pins an exact version, not `latest`, so the servers
+change only when the tag in `x-ql-image` changes. On each server:
+
+```bash
+cd ~/qlds
 git pull                     # brings the new tag in compose.yml
 docker compose pull
 docker compose up -d
-docker image prune -f        # drop the previous image
+docker image prune -f        # drop the previous image (matters on small disks)
 ```
 
-**Releasing a new image.** Change the [Dockerfile](Dockerfile) (version pins
-are at the top of each stage), then push a tag `image-vX.Y.Z`; the workflow
-publishes `X.Y.Z`, `X.Y`, `X` and `latest`. Then set the new tag in
-`x-ql-image` and commit. A pull request that touches the Dockerfile builds the
-image as a check without publishing it.
+To roll back, put the previous tag back in `x-ql-image` and run the same
+commands: old versions stay in GHCR.
 
-**Building locally** instead of pulling, e.g. to try a change:
+### Building locally
 
+Instead of pulling, e.g. to try a change:
 ```bash
 docker build -t ghcr.io/fan4metal/qlds:1.0.0 .   # the tag compose.yml names
 docker compose up -d
