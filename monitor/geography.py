@@ -150,6 +150,10 @@ class Geography:
             ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS checkpoint (ts INTEGER PRIMARY KEY);
         """)
+        # Databases made before the panel kept Steam IDs. A row gets its ID
+        # when the player comes back, until then the report shows the hash.
+        if "steam" not in {c[1] for c in self.db.execute("PRAGMA table_info(player_names)")}:
+            self.db.execute("ALTER TABLE player_names ADD COLUMN steam TEXT")
         key = self.db.execute("SELECT key FROM secret").fetchone()
         if not key:
             with self.db:
@@ -178,8 +182,9 @@ class Geography:
                 dt = t - prev if prev and 0 < t - prev <= 10 else 0
                 player = hashlib.blake2b(p["steam"].encode(), key=self.key, digest_size=16).digest()
                 name = (p.get("name") or "").strip()
-                if name and (player not in self.names or t > self.names[player][1]):
-                    self.names[player] = (name, t)
+                known, stamp, _ = self.names.get(player, ("", 0, None))
+                if t > stamp:
+                    self.names[player] = (name or known, t, p["steam"])
                 key = (int(t // 86400), player, *lookup(p["ip"]))
                 values = self.pending.setdefault(key, [0, 0, 0])
                 values[0] += dt
@@ -210,8 +215,9 @@ class Geography:
                     ping=ping+excluded.ping, measured=measured+excluded.measured
             """, [(*key, *v) for key, v in self.pending.items()])
             self.db.executemany("""
-                INSERT INTO player_names VALUES (?,?,?)
-                ON CONFLICT DO UPDATE SET name=excluded.name, seen=excluded.seen
+                INSERT INTO player_names(player, name, seen, steam) VALUES (?,?,?,?)
+                ON CONFLICT DO UPDATE SET name=coalesce(nullif(excluded.name,''), name),
+                    seen=excluded.seen, steam=excluded.steam
                 WHERE excluded.seen > seen
             """, [(player, *values) for player, values in self.names.items()])
             if ts != self.last:
@@ -246,9 +252,11 @@ class Geography:
         # records. A player's last known city may differ from earlier visits.
         # One query: the sampler may add a city between two of them.
         visits = db.execute("""
-            SELECT country, city, lat, lon, max(day), substr(hex(player),1,12),
+            SELECT country, city, lat, lon, max(day),
+                   coalesce(n.steam, substr(hex(player),1,12)),
                    count(*), sum(seconds), sum(ping), sum(measured)
-            FROM plays WHERE day >= ? AND lat IS NOT NULL
+            FROM plays LEFT JOIN player_names n USING(player)
+            WHERE day >= ? AND lat IS NOT NULL
             GROUP BY country, city, lat, lon, player
         """, (since,)).fetchall()
         marker = markers(v[:4] for v in sorted(visits, key=lambda v: (-v[4], v[2], v[3])))
@@ -275,7 +283,8 @@ class Geography:
                        sum(seconds) AS duration, sum(ping)/sum(measured) AS avg_ping
                 FROM plays WHERE day >= ? GROUP BY player
             )
-            SELECT substr(hex(t.player),1,12), n.name, t.days, t.duration,
+            SELECT coalesce(n.steam, substr(hex(t.player),1,12)), nullif(n.name,''),
+                   t.days, t.duration,
                    t.avg_ping, t.last_day,
                    (SELECT group_concat(place, ' / ') FROM (
                        SELECT DISTINCT CASE WHEN city = '' THEN country

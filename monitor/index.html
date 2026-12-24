@@ -85,7 +85,7 @@
     <div class="heading">
       <h2>Уникальные игроки <span id="uniqueCount"></span></h2>
       <select id="uniqueDays" aria-label="Период для уникальных игроков"></select>
-      <input type="search" id="uniqueSearch" placeholder="Ник, ID или город" aria-label="Поиск по нику, локальному ID или городу">
+      <input type="search" id="uniqueSearch" placeholder="Ник, Steam ID, город" aria-label="Поиск по нику, Steam ID или городу">
       <select id="uniqueSort" aria-label="Сортировка игроков">
         <option value="hours">По времени в игре</option>
         <option value="last">По последней игре</option>
@@ -94,11 +94,11 @@
       </select>
     </div>
     <div class="scroll"><table>
-      <thead><tr><th>#</th><th>Последний ник</th><th>Локальный ID</th><th>Город, страна</th><th>Дней в игре</th><th>Время в игре</th><th>Ср. пинг</th><th>Последняя игра · UTC</th></tr></thead>
+      <thead><tr><th>#</th><th>Последний ник</th><th>Steam ID</th><th>Город, страна</th><th>Дней в игре</th><th>Время в игре</th><th>Ср. пинг</th><th>Последняя игра · UTC</th></tr></thead>
       <tbody id="uniqueRows"></tbody>
     </table></div>
     <details><summary>Как считаются игроки</summary>
-      Одна строка на аккаунт Steam за выбранный период на всех серверах. Боты и зрители исключены. Период общий с картой.</details>
+      Одна строка на аккаунт Steam за выбранный период на всех серверах. Боты и зрители исключены. Период общий с картой. Короткий код вместо Steam ID стоит у тех, кто не заходил после обновления панели.</details>
   </section>
 </div>
 <div class="tab" id="tab-geography" hidden>
@@ -134,7 +134,7 @@
           <button id="clearCity">Все страны</button>
         </div>
         <div class="scroll"><table>
-          <thead><tr><th>Ник · локальный ID</th><th>Дней</th><th>Время</th><th>Ср. пинг</th></tr></thead>
+          <thead><tr><th>Ник · Steam ID</th><th>Дней</th><th>Время</th><th>Ср. пинг</th></tr></thead>
           <tbody id="cityRows"></tbody>
         </table></div>
         <small>Только игры из выбранного города за этот период.</small>

@@ -39,6 +39,17 @@
   let selected = "";
   const cityKey = city => JSON.stringify(city.slice(0,4));
 
+  // Players last seen before the panel kept Steam IDs have a short local code.
+  function account(id) {
+    if (!/^[0-9]{17}$/.test(id)) return id;
+    const link = node("a", id);
+    link.href = "https://steamcommunity.com/profiles/" + id;
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    link.title = "Профиль Steam";
+    return link;
+  }
+
   function renderCity() {
     const index = report ? report.cities.findIndex(city=>cityKey(city) === selected) : -1;
     const city = report?.cities[index];
@@ -55,7 +66,7 @@
       const nickname = row.insertCell();
       nickname.textContent = players.get(id) || "—";
       const code = document.createElement("small");
-      code.textContent = id;
+      code.append(account(id));
       nickname.append(code);
       row.insertCell().textContent = days;
       row.insertCell().textContent = duration(seconds);
@@ -264,9 +275,10 @@
     show("uniqueCount", term ? rows.length + " из " + report.players.length : rows.length);
     $("uniqueRows").replaceChildren();
     rows.forEach(([id,name,days,seconds,ping,last,place],i) => {
-      row("uniqueRows", [i+1,name || "—",id,place === "??" ? "—" : place,days,
+      const tr = row("uniqueRows", [i+1,name || "—","",place === "??" ? "—" : place,days,
         duration(seconds),fmt(ping,0," мс"),
         new Date(last*86400000).toLocaleDateString("ru-RU",{timeZone:"UTC"})]);
+      tr.cells[2].append(account(id));
     });
     if (!rows.length) row("uniqueRows",[term ? "Ничего не найдено" : "За период нет игроков"],true);
   }

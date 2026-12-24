@@ -467,6 +467,36 @@ class MonitorTests(unittest.TestCase):
         g.flush(now+731*86400, lambda ip: None)
         self.assertEqual(g.db.execute("SELECT count(*) FROM player_names").fetchone()[0], 0)
 
+    def test_steam_id_replaces_code_of_older_database(self):
+        db = geography.sqlite3.connect(self.panel.path)
+        player = dict(steam="76561198000000000", ip="A", name="Old", team="free", ping=40)
+        with db:
+            db.execute("CREATE TABLE secret (key BLOB)")
+            db.execute("INSERT INTO secret VALUES (?)", (b"k" * 32,))
+            db.execute("""CREATE TABLE player_names (
+                player BLOB PRIMARY KEY, name TEXT NOT NULL, seen REAL NOT NULL) WITHOUT ROWID""")
+            digest = geography.hashlib.blake2b(player["steam"].encode(), key=b"k" * 32, digest_size=16).digest()
+            db.execute("INSERT INTO player_names VALUES (?,?,?)", (digest, "Old", 5))
+        db.close()
+        lookup = lambda ip: ("DE", "Berlin", 52, 13)
+        t = 20000 * 86400 + 100
+        geography.Geography(self.panel.path).db.close()
+        g = geography.Geography(self.panel.path)
+        self.addCleanup(g.db.close)
+        with g.db:
+            g.db.execute("INSERT INTO plays VALUES(?,?,?,?,?,?,?,?,?)",
+                         (20000, digest, "DE", "Berlin", 52, 13, 10, 400, 10))
+        report = g.report(g.db, t, 0, 730)
+        code = digest.hex()[:12].upper()
+        self.assertEqual((report["players"][0][:2], report["rosters"][0][0][0]), ((code, "Old"), code))
+        # Back without a name: the ID appears, the last known name stays.
+        for delta in (0, 3):
+            g.observe([dict(port=27960, time=t+delta, online=True, players=[dict(player, name="")])], lookup)
+        g.flush(t+3, lookup)
+        report = g.report(g.db, t, 0, 730)
+        self.assertEqual(report["players"][0][:4], (player["steam"], "Old", 1, 13))
+        self.assertEqual(report["rosters"][0][0][0], player["steam"])
+
     def test_moved_city_is_one_marker(self):
         g = geography.Geography(self.panel.path)
         self.addCleanup(g.db.close)
@@ -493,7 +523,8 @@ class MonitorTests(unittest.TestCase):
         with g.db:
             for i in range(6):
                 player = f"private-{i}".encode()
-                g.db.execute("INSERT INTO player_names VALUES(?,?,?)", (player, "HiddenNick", now))
+                g.db.execute("INSERT INTO player_names VALUES(?,?,?,?)",
+                             (player, "HiddenNick", now, f"7656119800000000{i}"))
                 g.db.execute("INSERT INTO plays VALUES(?,?,?,?,?,?,?,?,?)",
                              (day, player, "DE", "=Big;City", 52, 13, 3600, (i+1)*36000, 3600))
                 g.db.execute("INSERT INTO plays VALUES(?,?,?,?,?,?,?,?,?)",
@@ -514,7 +545,7 @@ class MonitorTests(unittest.TestCase):
         env["HTTP_AUTHORIZATION"] = "Basic " + base64.b64encode(b"admin:example-password").decode()
         text = app(env, start)[0].decode("utf-8-sig")
         self.assertIn("attachment", statuses[-1][1]["Content-Disposition"])
-        for value in ("private-", "HiddenNick", "Rare", "XX", "Paris", b"private-1".hex()[:12].upper()):
+        for value in ("private-", "HiddenNick", "76561198", "Rare", "XX", "Paris", b"private-1".hex()[:12].upper()):
             self.assertNotIn(value, text)
         rows = list(csv.reader(io.StringIO(text), delimiter=";"))[1:]
         self.assertTrue(all(int(row[3]) >= 5 for row in rows))
@@ -542,13 +573,12 @@ class MonitorTests(unittest.TestCase):
         self.panel.available = True
         report = json.loads(self.panel.report("0"))
         self.assertEqual(len(report["players"]), 1)
-        self.assertIsNone(report["players"][0][1])
+        self.assertEqual(report["players"][0][:2], [player["steam"], None])
         self.assertEqual(report["days"], 730)
         self.assertEqual(report["countries"]["DE"], [1, 9, 33, 1])
         self.assertEqual(report["allowed"], ["RU", "DE"])
         self.assertEqual(report["cities"][0][:4], ["DE", "Berlin", 52.5, 13.4])
         for file in self.root.glob("test.db*"):
-            self.assertNotIn(player["steam"].encode(), file.read_bytes())
             self.assertNotIn(b"192.0.2.", file.read_bytes())
         g.flush(t+731*86400, lookup)
         self.assertFalse(geography.Geography.report(g.db, t, 0, 730)["countries"])
