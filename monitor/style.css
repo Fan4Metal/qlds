@@ -118,6 +118,9 @@ small, footer, a, details { color: var(--muted); font-size: 13px; font-weight: 4
 table { width: 100%; border-collapse: collapse; white-space: nowrap; text-align: left; font-size: 14px }
 th { background: #1b222c; color: #d3deea; font-size: 13px; font-weight: 600 }
 td, th { padding: 6px 16px; border-bottom: 1px solid var(--line) }
+#banned td:nth-child(2), #banned td:nth-child(3), #banned td:nth-child(4) { font-family: "Segoe UI", system-ui, sans-serif }
+#banned td button { border: 1px solid #536375; padding: 4px 12px }
+#banned td button:disabled { opacity: .6; cursor: default }
 #playerSort button { min-width: 0; margin: -6px -8px; padding: 6px 8px; color: inherit; font: inherit; cursor: pointer }
 #playerSort button:hover { background: #2b3745 }
 #playerSort [aria-sort] button { color: var(--input) }

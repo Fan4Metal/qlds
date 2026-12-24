@@ -144,6 +144,12 @@ class Health:
                   event["reason"], *self._peaks(stamp)))
         self.servers[port] = server["time"], len(server["players"])
 
+    def unbanned(self, now, names):
+        # The address stays out of the journal, the filter has it in its own log.
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO events(id,kind,start,end,name) VALUES (?, 'unban', ?, ?, ?)",
+                            (f"unban:{now}:{names}", now, now, names or None))
+
     def update(self, now, servers):
         with self.db:
             if now - self.last_time >= 1 or now < self.last_time:
@@ -165,8 +171,9 @@ class Health:
 # A client that lost its connection is dropped only after a timeout.
 AFTERMATH = 60
 LOST = "reason IN ('timeout','lost')"
-KINDS = {"all": "1", "problems": f"(kind != 'disconnect' OR {LOST})",
-         "attack": "0", "disconnect": "kind='disconnect'", "cpu": "kind='cpu'", "gap": "kind='gap'"}
+KINDS = {"all": "1", "problems": f"(kind NOT IN ('disconnect','unban') OR {LOST})",
+         "attack": "0", "disconnect": "kind='disconnect'", "cpu": "kind='cpu'", "gap": "kind='gap'",
+         "unban": "kind='unban'"}
 
 
 def marks(path, now, period, step, incidents):

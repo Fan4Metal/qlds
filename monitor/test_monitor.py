@@ -198,6 +198,61 @@ class MonitorTests(unittest.TestCase):
                         "HugePages_Total: 0\nSwapTotal: 100 kB\nSwapFree: 40 kB\n")
         self.assertEqual(health.memory(path), dict(ram=[800*1024, 2000*1024], swap=[60*1024, 100*1024]))
 
+    def test_bans_are_named_and_removed(self):
+        t = time.time()
+        ban = dict(since=t, reason="smart-global", mbps=2, pps=3258, until=t+3000)
+        def publish(offset, *banned, unban=True, players=()):
+            (self.root / "eth0.json").write_text(json.dumps(dict(
+                sample(t+offset), bans=len(banned), unban=unban, banned=[dict(ban, ip=ip) for ip in banned])))
+            (self.root / "27960.json").write_text(json.dumps(dict(
+                time=t+offset, rx=0, tx=0, players=[dict(steam="7656119800000000"+ip[-1], name="Nick"+ip[-1], ip=ip,
+                                                         team="free", ping=9) for ip in players])))
+            self.panel.status = self.panel.collect(t+offset)
+            return {b["ip"]: b["players"] for b in self.panel.status["xdp"]["banned"]}
+        publish(0, players=["192.0.2.1", "192.0.2.2"])
+        self.assertEqual(publish(5, "192.0.2.1", "192.0.2.9"), {"192.0.2.1": ["Nick1"], "192.0.2.9": []})
+        # Kept while the ban lasts, forgotten an hour after the last visit otherwise.
+        self.assertEqual(publish(4000, "192.0.2.1"), {"192.0.2.1": ["Nick1"]})
+        self.assertEqual(list(self.panel.addresses), ["192.0.2.1"])
+
+        app = monitor.application(self.panel, b"example-password")
+        sent, statuses = [], []
+        class Socket:
+            __enter__ = lambda s: s
+            __exit__ = settimeout = lambda *args: None
+            sendto = lambda s, data, path: sent.append((data, Path(path).name))
+        def post(ip="192.0.2.1", **extra):
+            env = dict(PATH_INFO="/unban", QUERY_STRING="", REQUEST_METHOD="POST", HTTP_X_PANEL="unban",
+                       CONTENT_LENGTH=str(len(ip)), HTTP_AUTHORIZATION="Basic " +
+                       base64.b64encode(b"admin:example-password").decode())
+            env["wsgi.input"] = io.BytesIO(ip.encode())
+            app({**env, **extra}, lambda status, headers: statuses.append(status[:3]))
+            return statuses[-1]
+        fake = SimpleNamespace(socket=lambda *args: Socket(), AF_UNIX=1, SOCK_DGRAM=2)
+        with patch.object(monitor, "socket", fake), patch.object(monitor.time, "time", lambda: t+4000):
+            for refused in (dict(HTTP_AUTHORIZATION=""), dict(REQUEST_METHOD="GET"), dict(HTTP_X_PANEL=""),
+                            dict(HTTP_SEC_FETCH_SITE="cross-site"), dict(ip="192.0.2.9"), dict(ip="x"*500),
+                            dict(CONTENT_LENGTH="-5")):
+                self.assertIn(post(**refused), ("401", "403", "404"), refused)
+            self.assertEqual(sent, [])
+            self.assertEqual(post(), "204")
+            self.assertEqual(sent, [(b"unban 192.0.2.1", "eth0.sock")])
+            with patch.object(Socket, "sendto", side_effect=OSError), self.assertLogs(level="ERROR"):
+                self.assertEqual(post(), "502")
+        def journal(kind):
+            return [(r["kind"], r["name"]) for r in
+                    health.timeline(self.panel.health_path, t+4003, 1, kind, 0)["rows"]]
+        publish(4001, "192.0.2.1")
+        self.assertEqual(journal("unban"), [])
+        publish(4002)
+        publish(4003)
+        self.assertEqual(journal("unban"), [("unban", "Nick1")])
+        self.assertNotIn(("unban", "Nick1"), journal("problems"))
+        for file in self.root.glob("health.db*"):
+            self.assertNotIn(b"192.0.2.", file.read_bytes())
+        publish(4004, "192.0.2.1", unban=False)
+        self.assertEqual(post(), "404")
+
     def test_cpu_episodes(self):
         t = 10000000
         h = health.Health(self.panel.health_path)

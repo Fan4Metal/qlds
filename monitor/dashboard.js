@@ -283,13 +283,77 @@ function render(data) {
   $("telegram").className = data.telegram_error ? "warn" : "";
   cards(data);
   players(data);
+  banned(data);
   plot();
+}
+
+/* Bans of the XDP filter. Rows are updated in place: a table rebuilt every two
+   seconds would swallow clicks. */
+const banReasons = {"smart-global":"Высокий общий трафик", "direct-per-ip":"Лимит на адрес"};
+const banRows = new Map(), unbanning = new Map();
+
+function timeLeft(seconds) {
+  const hours = Math.floor(seconds / 3600), two = n => String(Math.floor(n)).padStart(2, "0");
+  return (hours ? hours + ":" : "") + two(seconds % 3600 / 60) + ":" + two(seconds % 60);
+}
+
+function banned(data) {
+  const list = data.xdp?.banned || [], total = data.xdp?.bans ?? 0;
+  $("banned").hidden = !list.length;
+  show("bannedCount", total);
+  const failed = [...unbanning].filter(([ip, asked]) => asked === 0 && list.some(b => b.ip === ip));
+  show("bannedNote", failed.length ? "Не удалось снять бан: " + failed.map(([ip]) => ip).join(", ") :
+    list.length < total ? "Показаны последние " + list.length : "");
+  $("bannedNote").className = failed.length ? "warn" : "";
+  for (const [ip, tr] of banRows) if (!list.some(b => b.ip === ip)) {
+    tr.remove();
+    banRows.delete(ip);
+    unbanning.delete(ip);
+  }
+  list.forEach((ban, i) => {
+    let tr = banRows.get(ban.ip);
+    if (!tr) {
+      tr = document.createElement("tr");
+      for (let n = 0; n < 7; n++) tr.insertCell();
+      const button = node("button", "Снять бан");
+      button.onclick = () => unban(ban.ip, tr.cells[1].textContent);
+      tr.cells[6].append(button);
+      banRows.set(ban.ip, tr);
+    }
+    if ($("bannedRows").rows[i] !== tr) $("bannedRows").insertBefore(tr, $("bannedRows").rows[i] || null);
+    const cells = [ban.ip, ban.players.join(", ") || "—", ban.location || "—", banReasons[ban.reason] || "—",
+      ban.mbps == null ? "—" : fmt(ban.mbps, 2, " Мбит/с") + " · " + fmt(ban.pps, 0, " PPS"),
+      ban.until == null ? "Бессрочно" : timeLeft(Math.max(0, ban.until - data.time))];
+    cells.forEach((text, n) => { if (tr.cells[n].textContent !== text) tr.cells[n].textContent = text; });
+    tr.cells[1].className = ban.players.length ? "warn" : "";
+    const button = tr.cells[6].firstChild, asked = unbanning.get(ban.ip);
+    if (asked && Date.now() - asked > 8000) unbanning.set(ban.ip, 0);
+    button.hidden = !data.xdp.unban;
+    button.disabled = !!unbanning.get(ban.ip);
+    button.textContent = button.disabled ? "Снимаю…" : "Снять бан";
+  });
+}
+
+async function unban(ip, names) {
+  if (!confirm("Снять бан с " + ip + (names === "—" ? "" : " (" + names + ")") + "?")) return;
+  unbanning.set(ip, Date.now());
+  banned(latest);
+  try {
+    const res = await fetch("/unban", {method:"POST", headers:{"X-Panel":"unban"}, body:ip,
+      signal: AbortSignal.timeout(5000)});
+    // Gone already is as good as removed, the next refresh shows it.
+    if (!res.ok && res.status !== 404) throw Error(res.status);
+  } catch {
+    unbanning.set(ip, 0);
+    banned(latest);
+  }
+  refresh();
 }
 
 /* Events: attacks, CPU load, lost players and silent servers in one list. */
 const reasons = {timeout:"Тайм-аут", lost:"Потеря соединения", kick:"Исключение",
   quit:"Вышел", unknown:"Причина неизвестна"};
-const kinds = {attack:"Возможная атака", cpu:"Высокая нагрузка", gap:"Сервер замолчал", disconnect:"Отключение"};
+const kinds = {attack:"Возможная атака", cpu:"Высокая нагрузка", gap:"Сервер замолчал", disconnect:"Отключение", unban:"Бан снят"};
 
 function describeEvent(e) {
   if (e.kind === "attack") {
@@ -300,6 +364,7 @@ function describeEvent(e) {
       "IP после XDP " + fmt(e.sources), "баны " + fmt(e.bans) + (e.dry_run ? " (симуляция)" : ""),
       ...(e.active ? ["идёт сейчас"] : e.interrupted ? ["наблюдение прервано"] : [])].join(" · ");
   }
+  if (e.kind === "unban") return "Вручную из панели";
   return (e.kind === "cpu" ? "Пик в " + clock(e.peak_at) : e.kind === "gap" ? "Было на сервере " + e.players :
     reasons[e.reason] || reasons.unknown) + (e.attack ? " · совпало с атакой" : "");
 }

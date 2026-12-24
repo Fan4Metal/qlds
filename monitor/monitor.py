@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from queue import SimpleQueue
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -116,6 +117,8 @@ class Monitor:
         self.loads = deque(maxlen=400)
         self.last = None
         self.previous = {}
+        self.addresses = {}
+        self.unbans = {}
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -196,6 +199,38 @@ class Monitor:
                 player["kbps"] = sources[ip][0] * 1000 if ip in sources else None
         return result
 
+    def bans(self, now, servers, banned):
+        """Name the players behind banned addresses. A ban usually follows a lost
+        connection, so addresses are remembered for an hour, in memory only."""
+        for server in servers:
+            for player in server.get("players", ()) if server["online"] else ():
+                if player["ip"] and player.get("name"):
+                    names = self.addresses.get(player["ip"], (0, {}))[1]
+                    names[player["steam"]] = player["name"]
+                    self.addresses[player["ip"]] = now, names
+        active = {ban["ip"] for ban in banned}
+        self.addresses = {ip: seen for ip, seen in self.addresses.items()
+                          if now - seen[0] < 3600 or ip in active}
+        for ban in banned:
+            ban["players"] = list(self.addresses.get(ban["ip"], (0, {}))[1].values())[-5:]
+            ban["location"] = self.location(ban["ip"])
+        return active
+
+    def unban(self, ip):
+        """Ask the filter to lift a ban. It checks the request itself."""
+        with self.lock:
+            sample = self.status.get("xdp") or {}
+            ban = next((ban for ban in sample.get("banned", ()) if ban["ip"] == ip), None)
+            if not sample.get("unban") or not ban:
+                return False
+            path = XDP / (self.iface + ".sock")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+            client.settimeout(1)
+            client.sendto(f"unban {ip}".encode(), str(path))
+        with self.lock:
+            self.unbans[ip] = time.time(), ", ".join(ban["players"])
+        return True
+
     def network_sample(self, now):
         paths = XDP.glob("*.json") if self.auto_iface else [XDP / (self.iface + ".json")]
         active = {}
@@ -243,12 +278,20 @@ class Monitor:
                 dropped = sample["drop"] or (None, None)
                 self.history.append([t, *sample["pass"], *dropped])
         servers = self.servers(now, sources)
+        active = self.bans(now, servers, sample.get("banned", []) if sample else [])
         cpu, ram = None, memory()
         if now >= self.health_retry:
             try:
                 if self.health is None:
                     self.health = Health(self.health_path)
                 cpu = self.health.update(now, servers)
+                # Record a removal once the filter confirms it.
+                for ip, (asked, names) in list(self.unbans.items()):
+                    if sample and sample["time"] > asked and ip not in active:
+                        self.health.unbanned(now, names)
+                        del self.unbans[ip]
+                    elif now - asked > 15:
+                        del self.unbans[ip]
             except Exception:
                 logging.exception("Health monitoring unavailable")
                 self.health_retry = now + 30
@@ -364,6 +407,22 @@ def application(monitor, password):
                 start("503 Service Unavailable", headers)
                 return [b""]
             mime = "application/json"
+        elif path == "/unban":
+            # Another site can make the browser send the saved password, but not this
+            # header: that needs a permission this server never gives.
+            if (env["REQUEST_METHOD"] != "POST" or env.get("HTTP_X_PANEL") != "unban"
+                    or env.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin"):
+                start("403 Forbidden", headers)
+                return [b""]
+            length = env.get("CONTENT_LENGTH") or "0"
+            ip = env["wsgi.input"].read(min(int(length), 64)).decode("ascii", "replace") if length.isdecimal() else ""
+            try:
+                status = "204 No Content" if monitor.unban(ip) else "404 Not Found"
+            except OSError:
+                logging.exception("Cannot reach the filter")
+                status = "502 Bad Gateway"
+            start(status, headers)
+            return [b""]
         elif path == "/history":
             query = re.fullmatch(r"(5m|1h|24h|7d|30d)&(mbps|pps)", env["QUERY_STRING"])
             if not query:
@@ -375,7 +434,7 @@ def application(monitor, password):
                 return [b""]
             mime = "application/json"
         elif path == "/events":
-            query = re.fullmatch(r"(1|24|168|720)&(all|problems|attack|disconnect|cpu|gap)&([0-9]{1,3})",
+            query = re.fullmatch(r"(1|24|168|720)&(all|problems|attack|disconnect|cpu|gap|unban)&([0-9]{1,3})",
                                  env["QUERY_STRING"])
             if not query:
                 start("400 Bad Request", headers)

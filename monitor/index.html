@@ -61,6 +61,15 @@
       <div id="swapRow" hidden>Swap <b id="swap"></b></div>
     </section>
   </div>
+  <section id="banned" hidden>
+    <div class="heading"><h2>Активные баны <span id="bannedCount"></span></h2><small id="bannedNote" role="status"></small></div>
+    <div class="scroll"><table>
+      <thead><tr><th>IP-адрес</th><th>Игроки с этого адреса</th><th>Город, страна</th><th>Причина</th><th>Трафик при бане</th><th>Осталось</th><th></th></tr></thead>
+      <tbody id="bannedRows"></tbody>
+    </table></div>
+    <details><summary>Когда снимать бан</summary>
+      Ник показан, если с этого адреса играли за последний час. Такой бан часто ошибочный: после обрыва связи клиент отправляет накопленные пакеты разом. Если адрес продолжит превышать пороги, фильтр забанит его снова.</details>
+  </section>
   <section class="chart" id="load">
     <div class="heading"><h2>Нагрузка хоста</h2><small>Период общий с графиком трафика</small></div>
     <div class="pair">
@@ -176,7 +185,7 @@
       <select id="eventKind" aria-label="Тип события">
         <option value="all">Все события</option><option value="problems">Только проблемы</option>
         <option value="attack">Атаки</option><option value="disconnect">Отключения</option>
-        <option value="cpu">CPU от 95%</option><option value="gap">Сервер замолчал</option>
+        <option value="cpu">CPU от 95%</option><option value="gap">Сервер замолчал</option><option value="unban">Снятые баны</option>
       </select>
     </div>
     <div id="eventCounts" role="status"></div>
