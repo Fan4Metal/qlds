@@ -70,7 +70,7 @@
   <section id="banned" hidden>
     <div class="heading"><h2>Активные баны <span id="bannedCount"></span></h2><small id="bannedNote" role="status"></small></div>
     <div class="scroll"><table>
-      <thead><tr><th>IP-адрес</th><th>Игроки с этого адреса</th><th>Город, страна</th><th>Причина</th><th>Трафик при бане</th><th>Осталось</th><th></th></tr></thead>
+      <thead><tr><th class="mono">IP-адрес</th><th>Игроки с этого адреса</th><th class="wide">Город, страна</th><th class="wide">Причина</th><th class="wide">Трафик при бане</th><th class="num">Осталось</th><th class="num"></th></tr></thead>
       <tbody id="bannedRows"></tbody>
     </table></div>
     <details><summary>Когда снимать бан</summary>
@@ -101,7 +101,7 @@
       <label>Сервер <select id="server"><option value="">Все серверы</option></select></label>
     </div>
     <div class="scroll"><table>
-      <thead id="playerSort"><tr><th><button value="" title="Без сортировки, в порядке мест на сервере">#</button></th><th><button value="name">Никнейм</button></th><th><button value="server">Сервер</button></th><th><button value="ip">IP-адрес</button></th><th><button value="steam">Steam ID</button></th><th><button value="location">Город, страна</button></th><th><button value="ping">Пинг</button></th><th><button value="kbps">Кбит/с по IP</button></th></tr></thead>
+      <thead class="sort" id="playerSort"><tr><th class="index"><button value="" title="Без сортировки, в порядке мест на сервере">#</button></th><th><button value="name">Никнейм</button></th><th><button value="server">Сервер</button></th><th class="mono wide"><button value="ip">IP-адрес</button></th><th class="mono wide"><button value="steam">Steam ID</button></th><th class="wide"><button value="location">Город, страна</button></th><th class="num"><button value="ping">Пинг</button></th><th class="num wide"><button value="kbps">Кбит/с по IP</button></th></tr></thead>
       <tbody id="players"></tbody>
     </table></div>
     <small id="detail"></small>
@@ -113,15 +113,9 @@
       <h2>Уникальные игроки <span id="uniqueCount"></span></h2>
       <select id="uniqueDays" aria-label="Период для уникальных игроков"></select>
       <input type="search" id="uniqueSearch" placeholder="Ник, Steam ID, город" aria-label="Поиск по нику, Steam ID или городу">
-      <select id="uniqueSort" aria-label="Сортировка игроков">
-        <option value="hours">По времени в игре</option>
-        <option value="last">По последней игре</option>
-        <option value="days">По активным дням</option>
-        <option value="name">По нику</option>
-      </select>
     </div>
     <div class="scroll"><table>
-      <thead><tr><th>#</th><th>Последний ник</th><th>Steam ID</th><th>Город, страна</th><th>Дней в игре</th><th>Время в игре</th><th>Ср. пинг</th><th>Последняя игра · UTC</th></tr></thead>
+      <thead class="sort" id="uniqueSort"><tr><th class="index"><button value="" title="По времени в игре">#</button></th><th><button value="name">Последний ник</button></th><th class="mono wide"><button value="id">Steam ID</button></th><th class="wide"><button value="place">Город, страна</button></th><th class="num wide"><button value="days">Дней в игре</button></th><th class="num"><button value="seconds">Время в игре</button></th><th class="num wide"><button value="ping">Ср. пинг</button></th><th class="num"><button value="last" title="Дни по UTC">Последняя игра</button></th></tr></thead>
       <tbody id="uniqueRows"></tbody>
     </table></div>
     <details><summary>Как считаются игроки</summary>
@@ -160,13 +154,13 @@
           <button id="clearCity">Все страны</button>
         </div>
         <div class="scroll"><table>
-          <thead><tr><th>Ник · Steam ID</th><th>Дней</th><th>Время</th><th>Ср. пинг</th></tr></thead>
+          <thead><tr><th>Ник · Steam ID</th><th class="num">Дней</th><th class="num">Время</th><th class="num">Ср. пинг</th></tr></thead>
           <tbody id="cityRows"></tbody>
         </table></div>
         <small>Только игры из выбранного города за этот период.</small>
       </div>
       <div class="scroll" id="countryPanel"><table>
-        <thead><tr><th>Страна</th><th>В списке</th><th>Игроки</th><th>Часы</th><th>Пинг</th><th>UDP DROP*</th></tr></thead>
+        <thead><tr><th>Страна</th><th class="wide">В списке</th><th class="num">Игроки</th><th class="num">Часы</th><th class="num">Пинг</th><th class="num wide">UDP DROP*</th></tr></thead>
         <tbody id="countries"></tbody>
       </table></div>
     </div>
@@ -197,7 +191,7 @@
     <div id="eventCounts" role="status"></div>
     <div id="telegram"></div>
     <div class="scroll"><table class="events">
-      <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th><th>Пик CPU</th><th>Пик ядра</th><th>Длительность</th></tr></thead>
+      <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th><th class="num wide">Пик CPU</th><th class="num wide">Пик ядра</th><th class="num wide">Длительность</th></tr></thead>
       <tbody id="eventRows"></tbody>
     </table></div>
     <div class="event-footer">
@@ -235,17 +229,17 @@
       <div class="player-axis"><span id="playerFrom"></span><b id="playerDay" role="status"></b><span id="playerTo"></span></div>
       <h3>Последние сессии</h3>
       <div class="scroll"><table>
-        <thead><tr><th>Начало</th><th>Сервер</th><th>В игре</th><th>Пинг</th><th>Чем закончилась</th></tr></thead>
+        <thead><tr><th>Начало</th><th>Сервер</th><th class="num">В игре</th><th class="num">Пинг</th><th>Чем закончилась</th></tr></thead>
         <tbody id="playerSessions"></tbody>
       </table></div>
       <small id="playerLeft"></small>
       <div class="pair">
         <div><h3>Серверы</h3><div class="scroll"><table>
-          <thead><tr><th>Сервер</th><th>Сессий</th><th>Время</th><th>Доля</th></tr></thead>
+          <thead><tr><th>Сервер</th><th class="num">Сессий</th><th class="num">Время</th><th class="num">Доля</th></tr></thead>
           <tbody id="playerServers"></tbody>
         </table></div></div>
         <div><h3>Города</h3><div class="scroll"><table>
-          <thead><tr><th>Город, страна</th><th>Дней</th><th>Время</th><th>Последний раз</th></tr></thead>
+          <thead><tr><th>Город, страна</th><th class="num">Дней</th><th class="num">Время</th><th class="num">Последний раз</th></tr></thead>
           <tbody id="playerCities"></tbody>
         </table></div></div>
       </div>

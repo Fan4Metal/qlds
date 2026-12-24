@@ -12,6 +12,17 @@ function nick(name, id) {
   return button;
 }
 
+// Players last seen before the panel kept Steam IDs have a short local code.
+function account(id) {
+  if (!/^[0-9]{17}$/.test(id)) return id;
+  const link = node("a", id);
+  link.href = "https://steamcommunity.com/profiles/" + id;
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  link.title = "Профиль Steam";
+  return link;
+}
+
 function duration(seconds) {
   if (seconds < 60) return fmt(Math.floor(seconds), 0, " с");
   const hours = Math.floor(seconds / 3600);
@@ -146,9 +157,9 @@ function playerHistory(data) {
     // Snapshots come every 3 seconds, so a departure is noted around the last of them.
     const left = data.departures.find(([t, p]) => p === port && t > end - 5 && t < end + 15);
     const active = data.time - end < 45 && !left;
-    const tr = row("playerSessions", [stamp(start), serverName(port), duration(seconds), fmt(ping, 0, " мс"),
+    const tr = row("playerSessions", [brief(start), serverName(port), duration(seconds), fmt(ping, 0, " мс"),
       active ? "Играет" : left ? reasons[left[2]] || reasons.unknown : "—"]);
-    if (left && ["timeout", "lost"].includes(left[2])) tr.cells[4].className = "warn";
+    if (left && ["timeout", "lost"].includes(left[2])) tr.cells[4].classList.add("warn");
   }
   if (!data.sessions.length) row("playerSessions", ["Записи о сессиях ещё не накоплены"], true);
   const totals = {};

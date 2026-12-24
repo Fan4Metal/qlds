@@ -71,14 +71,13 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 #unique .heading { gap: 12px }
 #uniqueCount { color: var(--ok); padding-left: 6px }
 #uniqueSearch { background: var(--bg); color: inherit; border: 1px solid #536375; border-radius: 6px; padding: 7px 12px; font: inherit; font-size: 14px; margin-left: auto }
-#unique .scroll { max-height: 420px }
-#unique th { position: sticky; top: 0 }
-#unique td:nth-child(2), #unique td:nth-child(4) { font-family: "Segoe UI", system-ui, sans-serif }
+#unique .scroll { max-height: max(420px, 70vh) }
+#unique th { position: sticky; top: 0; z-index: 1 }
+.here { color: var(--ok) }
 @media (max-width: 720px) {
   #unique .heading { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
   #unique .heading > * { min-width: 0; width: 100%; margin: 0 }
-  #unique h2, #uniqueSearch { grid-column: 1 / -1 }
-  #uniqueSearch { grid-row: 3 }
+  #unique h2 { grid-column: 1 / -1 }
   #unique select { padding: 6px 2px; font-size: 13px }
 }
 #city { padding: 10px 0; color: var(--ok) }
@@ -92,7 +91,6 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 .city-title { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding-bottom: 10px }
 .city-title h3 { margin: 0; color: var(--ok); font-size: 17px }
 #clearCity { border: 1px solid #536375; flex-shrink: 0 }
-#cityRows td:first-child { font-family: "Segoe UI", system-ui, sans-serif }
 #cityRows small { display: block; font: 12px Consolas, monospace }
 #cityPanel > small { display: block; padding-top: 8px }
 @media (max-width: 720px) {
@@ -128,17 +126,16 @@ small, footer, a, details { color: var(--muted); font-size: 13px; font-weight: 4
 table { width: 100%; border-collapse: collapse; white-space: nowrap; text-align: left; font-size: 14px }
 th { background: #1b222c; color: #d3deea; font-size: 13px; font-weight: 600 }
 td, th { padding: 6px 16px; border-bottom: 1px solid var(--line) }
-#banned td:nth-child(2), #banned td:nth-child(3), #banned td:nth-child(4) { font-family: "Segoe UI", system-ui, sans-serif }
+.num { text-align: right }
+.index { width: 1% }
 #banned td button { border: 1px solid #536375; padding: 4px 12px }
 #banned td button:disabled { opacity: .6; cursor: default }
-#playerSort button { min-width: 0; margin: -6px -8px; padding: 6px 8px; color: inherit; font: inherit; cursor: pointer }
-#playerSort button:hover { background: #2b3745 }
-#playerSort [aria-sort] button { color: var(--input) }
-#playerSort [aria-sort=ascending] button::after { content: " ↑" }
-#playerSort [aria-sort=descending] button::after { content: " ↓" }
-td { font: 14px Consolas, monospace }
-td:nth-child(6), #players td:nth-child(2) { font-family: "Segoe UI", system-ui, sans-serif }
-td:last-child, th:last-child { text-align: right }
+.sort button { min-width: 0; margin: -6px -8px; padding: 6px 8px; color: inherit; font: inherit; text-align: inherit; cursor: pointer }
+.sort button:hover { background: #2b3745 }
+.sort [aria-sort] button { color: var(--input) }
+.sort [aria-sort=ascending] button::after { content: " ↑" }
+.sort [aria-sort=descending] button::after { content: " ↓" }
+td.mono { font: 14px Consolas, monospace }
 td[colspan] { padding: 24px; text-align: center; color: var(--muted); font: inherit }
 footer { text-align: center; padding: 16px }
 @media (max-width: 960px) {
@@ -207,9 +204,7 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 .protection b.warn { color: var(--warn) }
 
 #eventCounts, #telegram { padding: 0 18px 12px; color: var(--muted); font-size: 14px }
-.events td { font-family: "Segoe UI", system-ui, sans-serif }
 .events td:nth-child(5) { white-space: normal; min-width: 220px }
-#recent td:last-child, #recent + *, .events thead th:nth-child(5) { text-align: left }
 .event-footer { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; padding: 0 18px 10px 0 }
 #eventPages { padding-top: 8px }
 #eventPages button { border: 1px solid var(--border) }
@@ -256,5 +251,9 @@ dialog::backdrop { background: #000a }
 #playerChart .chosen { background: #1b2530 }
 .player-axis { display: flex; justify-content: space-between; gap: 10px; padding: 4px 18px 0; color: var(--muted); font-size: 13px }
 .player-axis b { color: var(--text); font-weight: 400; text-align: center }
-#playerStats td { font-family: "Segoe UI", system-ui, sans-serif }
-@media (max-width: 720px) { #playerStats td, #playerStats th { padding: 6px 10px } }
+/* The rest of these columns is in the player card. */
+@media (max-width: 720px) {
+  .wide { display: none }
+  td, th { padding: 6px 10px }
+  th { white-space: normal }
+}

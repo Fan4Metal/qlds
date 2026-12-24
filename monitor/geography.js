@@ -34,17 +34,6 @@
   let selected = "";
   const cityKey = city => JSON.stringify(city.slice(0,4));
 
-  // Players last seen before the panel kept Steam IDs have a short local code.
-  function account(id) {
-    if (!/^[0-9]{17}$/.test(id)) return id;
-    const link = node("a", id);
-    link.href = "https://steamcommunity.com/profiles/" + id;
-    link.target = "_blank";
-    link.rel = "noreferrer";
-    link.title = "Профиль Steam";
-    return link;
-  }
-
   function renderCity() {
     const index = report ? report.cities.findIndex(city=>cityKey(city) === selected) : -1;
     const city = report?.cities[index];
@@ -245,29 +234,36 @@
   window.addEventListener("resize",paint);
   view(1,0,0);
 
+  const sortUnique = sorting("uniqueSort", uniquePlayers);
   function uniquePlayers() {
     if (!report) return;
     const term = $("uniqueSearch").value.trim().toLocaleLowerCase("ru");
-    const rows = report.players.filter(([id,name,,,,,place]) =>
-      [id,name,place].some(s => s?.toLocaleLowerCase("ru").includes(term)));
-    switch ($("uniqueSort").value) {
-      case "last": rows.sort((a,b)=>b[5]-a[5]); break;
-      case "days": rows.sort((a,b)=>b[2]-a[2]); break;
-      case "name": rows.sort((a,b)=>(a[1]||a[0]).localeCompare(b[1]||b[0],"ru")); break;
-    }
+    const rows = sortUnique(report.players.map(([id,name,days,seconds,ping,last,place]) =>
+      ({id,name,days,seconds,ping,last,place:place === "??" ? null : place}))
+      .filter(p => [p.id,p.name,p.place].some(s => s?.toLocaleLowerCase("ru").includes(term))));
     show("uniqueCount", term ? rows.length + " из " + report.players.length : rows.length);
     $("uniqueRows").replaceChildren();
-    rows.forEach(([id,name,days,seconds,ping,last,place],i) => {
-      const tr = row("uniqueRows", [i+1,"","",place === "??" ? "—" : place,days,
-        duration(seconds),fmt(ping,0," мс"),
-        new Date(last*86400000).toLocaleDateString("ru-RU",{timeZone:"UTC"})]);
-      tr.cells[1].append(nick(name, id));
-      tr.cells[2].append(account(id));
+    rows.forEach((p,i) => {
+      const tr = row("uniqueRows", [i+1,"","",p.place || "—",p.days,duration(p.seconds),fmt(p.ping,0," мс"),""]);
+      tr.cells[1].append(nick(p.name, p.id));
+      tr.cells[2].append(account(p.id));
+      tr.cells[6].classList.toggle("warn", p.ping >= HIGH_PING);
+      tr.dataset.id = p.id;
+      tr.dataset.last = p.last;
     });
     if (!rows.length) row("uniqueRows",[term ? "Ничего не найдено" : "За период нет игроков"],true);
+    whoIsHere();
   }
+  function whoIsHere() {
+    for (const tr of $("uniqueRows").querySelectorAll("[data-id]")) {
+      const here = onlineNow.has(tr.dataset.id), text = here ? "Сейчас на сервере" : utcDay(tr.dataset.last);
+      if (tr.cells[7].textContent !== text) tr.cells[7].textContent = text;
+      tr.cells[7].classList.toggle("here", here);
+    }
+  }
+  document.addEventListener("online", whoIsHere);
   $("uniqueDays").replaceChildren(...Array.from($("days").options,o=>o.cloneNode(true)));
-  $("uniqueSearch").oninput = $("uniqueSort").onchange = uniquePlayers;
+  $("uniqueSearch").oninput = uniquePlayers;
   $("uniqueDays").onchange = () => {
     $("days").value = $("uniqueDays").value;
     load();

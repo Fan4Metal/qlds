@@ -6,6 +6,9 @@ const fmt = (n, digits = 0, unit = "") => n == null ? "—" :
 const percent = n => fmt(n, 1, "%");
 const clock = t => new Date(t * 1000).toLocaleTimeString("ru-RU");
 const stamp = t => new Date(t * 1000).toLocaleString("ru-RU");
+// Day and minute, with the year only when it is another one.
+const brief = t => new Date(t * 1000).toLocaleString("ru-RU", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit",
+  ...(new Date(t * 1000).getFullYear() === new Date().getFullYear() ? {} : {year:"numeric"})});
 const ratio = (count, total) => total ? 100 * count / total : null;
 const size = bytes => bytes < 2**30 ? fmt(bytes / 2**20, 0, " МБ") : fmt(bytes / 2**30, 1, " ГБ");
 const HIGH_PING = 120;
@@ -21,7 +24,52 @@ function row(id, columns, empty = false) {
   const tr = $(id).insertRow();
   for (const text of columns) tr.insertCell().textContent = text;
   if (empty) tr.cells[0].colSpan = 8;
+  else dress(tr, id);
   return tr;
+}
+
+// The classes of a column (num, mono, wide) are named once, in its header.
+function dress(tr, id) {
+  const head = $(id).closest("table").tHead.rows[0].cells;
+  Array.from(tr.cells).forEach((cell, i) => { cell.className = head[i].className; });
+}
+
+/* Sorting by the headers of a list. The first click sorts, numbers from the largest,
+   the next one reverses, the third returns to the order the list came in. */
+function sorting(id, redraw) {
+  const buttons = Array.from($(id).querySelectorAll("button"));
+  const number = key => buttons.find(b => b.value === key)?.parentElement.classList.contains("num");
+  const last = saved(id), kept = last?.key && buttons.some(b => b.value === last.key);
+  let order = kept ? {key:last.key, down:!!last.down} : {key:"", down:false};
+  function header() {
+    for (const button of buttons) {
+      if (order.key && button.value === order.key)
+        button.parentElement.setAttribute("aria-sort", order.down ? "descending" : "ascending");
+      else button.parentElement.removeAttribute("aria-sort");
+    }
+  }
+  $(id).onclick = ev => {
+    const key = ev.target.closest("button")?.value;
+    if (key == null) return;
+    const first = !!number(key);
+    if (key !== order.key) order = {key, down:first};
+    else if (order.down === first) order = {key, down:!first};
+    else order = {key:"", down:false};
+    save(id, order);
+    header();
+    redraw();
+  };
+  header();
+  return list => {
+    if (!order.key) return list;
+    const sign = order.down ? -1 : 1, digits = number(order.key), none = v => v == null || v === "";
+    return [...list].sort((a, b) => {
+      const x = a[order.key], y = b[order.key];
+      // Missing values stay at the bottom in both directions.
+      if (none(x) || none(y)) return none(x) - none(y);
+      return sign * (digits ? x - y : String(x).localeCompare(String(y), "ru", {numeric:true}));
+    });
+  };
 }
 
 function node(tag, text, className = "") {
@@ -252,40 +300,10 @@ function cards(data) {
 }
 
 // Without a column the rows keep the order of the server slots and stay in place.
-// A click sorts, the next one reverses, the third returns to that order.
-const NUMBERS = ["ping", "kbps"];
-let order = {key:"", down:false};
-{
-  const last = saved("playerSort");
-  if (last && $("playerSort").querySelector(`button[value="${CSS.escape(last.key)}"]`)) order = {key:last.key, down:!!last.down};
-}
+const sortPlayers = sorting("playerSort", () => latest && players(latest));
 
-function compare(a, b) {
-  const [x, y] = [a[order.key], b[order.key]], sign = order.down ? -1 : 1;
-  // Missing values stay at the bottom in both directions.
-  if (x == null || x === "" || y == null || y === "") return (x == null || x === "") - (y == null || y === "");
-  return sign * (NUMBERS.includes(order.key) ? x - y : x.localeCompare(y, "ru", {numeric:true}));
-}
-function sortHeader() {
-  for (const button of $("playerSort").querySelectorAll("button")) {
-    const active = order.key && button.value === order.key;
-    if (active) button.parentElement.setAttribute("aria-sort", order.down ? "descending" : "ascending");
-    else button.parentElement.removeAttribute("aria-sort");
-  }
-}
-$("playerSort").onclick = ev => {
-  const key = ev.target.closest("button")?.value;
-  if (key == null) return;
-  // Numbers start with the largest, text with the first letter.
-  const first = NUMBERS.includes(key);
-  if (key !== order.key) order = {key, down:first};
-  else if (order.down === first) order = {key, down:!first};
-  else order = {key:"", down:false};
-  save("playerSort", order);
-  sortHeader();
-  if (latest) players(latest);
-};
-sortHeader();
+// Accounts that are on the servers now, "online" tells when they change.
+let onlineNow = new Set();
 
 function players(data) {
   const select = $("server");
@@ -299,8 +317,12 @@ function players(data) {
   show("spec", live.length ? "+ " + (everyone - active) + " наблюдают" : "Серверы недоступны");
   const chosen = live.filter(s => !select.value || s.port === +select.value);
   const list = chosen.flatMap(s => s.players.map(p => ({...p, server:s.name})));
-  if (order.key) list.sort(compare);
-  playerTable(list, chosen.length ? "Нет игроков" : "Нет свежих данных minqlx");
+  playerTable(sortPlayers(list), chosen.length ? "Нет игроков" : "Нет свежих данных minqlx");
+  const here = new Set(live.flatMap(s => s.players.map(p => p.steam)));
+  if (here.size !== onlineNow.size || [...here].some(id => !onlineNow.has(id))) {
+    onlineNow = here;
+    document.dispatchEvent(new Event("online"));
+  }
   show("detail", data.geo ? "" : "База GeoIP не подключена, города неизвестны.");
 }
 
@@ -318,16 +340,18 @@ function playerTable(list, empty) {
       tr = document.createElement("tr");
       tr.dataset.key = keys[i];
       for (let n = 0; n < 8; n++) tr.insertCell();
+      dress(tr, "players");
       tr.cells[1].append(nick(p.name, p.steam), node("span", ""));
+      tr.cells[4].append(account(p.steam));
       playerRows.set(keys[i], tr);
     }
     if (body.rows[i] !== tr) body.insertBefore(tr, body.rows[i] || null);
     const [button, note] = tr.cells[1].children;
     if (button.textContent !== p.name) button.replaceWith(nick(p.name, p.steam));
     note.textContent = p.team === "spectator" ? " (набл.)" : "";
-    const cells = [i + 1, null, p.server, p.ip || "—", p.steam, p.location || "—", fmt(p.ping, 0, " мс"), fmt(p.kbps, 1)];
+    const cells = [i + 1, null, p.server, p.ip || "—", null, p.location || "—", fmt(p.ping, 0, " мс"), fmt(p.kbps, 1)];
     cells.forEach((text, n) => { if (text != null && tr.cells[n].textContent !== String(text)) tr.cells[n].textContent = text; });
-    tr.cells[6].className = p.ping >= HIGH_PING ? "warn" : "";
+    tr.cells[6].classList.toggle("warn", p.ping >= HIGH_PING);
   });
   if (!list.length) row("players", [empty], true);
 }
@@ -410,6 +434,7 @@ function banned(data) {
     if (!tr) {
       tr = document.createElement("tr");
       for (let n = 0; n < 7; n++) tr.insertCell();
+      dress(tr, "bannedRows");
       const button = node("button", "Снять бан");
       button.onclick = () => unban(ban.ip, tr.cells[1].textContent);
       tr.cells[6].append(button);
@@ -420,7 +445,7 @@ function banned(data) {
       ban.mbps == null ? "—" : fmt(ban.mbps, 2, " Мбит/с") + " · " + fmt(ban.pps, 0, " PPS"),
       ban.until == null ? "Бессрочно" : timeLeft(Math.max(0, ban.until - data.time))];
     cells.forEach((text, n) => { if (tr.cells[n].textContent !== text) tr.cells[n].textContent = text; });
-    tr.cells[1].className = ban.players.length ? "warn" : "";
+    tr.cells[1].classList.toggle("warn", ban.players.length > 0);
     const button = tr.cells[6].firstChild, asked = unbanning.get(ban.ip);
     if (asked && Date.now() - asked > 8000) unbanning.set(ban.ip, 0);
     button.hidden = !data.xdp.unban;
@@ -471,10 +496,10 @@ function eventRow(id, e, full) {
   if (full) cells.push(percent(e.host), percent(e.core), lasting ? fmt(e.end - e.start, 1, " с") : "—");
   const tr = row(id, cells);
   if (e.steam) tr.cells[3].replaceChildren(nick(e.name, e.steam));
-  if (e.kind === "attack") tr.cells[1].className = "warn";
-  if (e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) tr.cells[4].className = "warn";
-  if (full && e.host >= 95) tr.cells[5].className = "warn";
-  if (full && e.core >= 95) tr.cells[6].className = "warn";
+  if (e.kind === "attack") tr.cells[1].classList.add("warn");
+  if (e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) tr.cells[4].classList.add("warn");
+  if (full && e.host >= 95) tr.cells[5].classList.add("warn");
+  if (full && e.core >= 95) tr.cells[6].classList.add("warn");
 }
 
 async function fetchEvents(query) {
