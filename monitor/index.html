@@ -38,11 +38,14 @@
         <div class="switch" id="period">
           <button value="5m" aria-pressed="true">5 мин</button><button value="1h">1 ч</button><button value="24h">24 ч</button><button value="7d">7 дн</button><button value="30d">30 дн</button>
         </div>
+        <div class="switch" id="window" role="group" aria-label="Масштаб и перемещение по времени">
+          <button value="earlier" title="Раньше" aria-label="Раньше">←</button><button value="out" title="Отдалить" aria-label="Отдалить">−</button><button value="in" title="Приблизить" aria-label="Приблизить">+</button><button value="later" title="Позже" aria-label="Позже">→</button><button value="reset" title="Вернуться к выбранному периоду">Сброс</button>
+        </div>
         <div class="switch" id="units"><button value="mbps" aria-pressed="true">Мбит/с</button><button value="pps">PPS</button></div>
       </div>
-      <div class="plot"><canvas id="traffic" aria-label="Трафик интерфейса. Стрелки влево и вправо показывают значения."></canvas><div class="tip" role="status" hidden></div></div>
+      <div class="plot"><canvas id="traffic" aria-label="Трафик интерфейса. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
       <div class="legend"><span>Пропущено</span><span>Отброшено</span><span>Возможная атака</span><span>Игроки потеряли связь или сервер замолчал</span></div>
-      <div class="plot low"><canvas id="onlineChart" aria-label="Число игроков. Стрелки влево и вправо показывают значения."></canvas><div class="tip" role="status" hidden></div></div>
+      <div class="plot low"><canvas id="onlineChart" aria-label="Число игроков. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
     </section>
     <section class="protection">
       <h2>Защита XDP <small id="iface"></small></h2>
@@ -75,10 +78,10 @@
     <div class="heading"><h2>Нагрузка хоста</h2><small>Период общий с графиком трафика</small></div>
     <div class="pair">
       <div>
-        <div class="plot low"><canvas id="cpuChart" aria-label="Загрузка CPU в процентах. Стрелки влево и вправо показывают значения."></canvas><div class="tip" role="status" hidden></div></div>
+        <div class="plot low"><canvas id="cpuChart" aria-label="Загрузка CPU в процентах. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
         <div class="legend"><span>Весь сервер</span><span>Самое занятое ядро</span></div>
       </div>
-      <div class="plot low"><canvas id="ramChart" aria-label="Занятая память в процентах. Стрелки влево и вправо показывают значения."></canvas><div class="tip" role="status" hidden></div></div>
+      <div class="plot low"><canvas id="ramChart" aria-label="Занятая память в процентах. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
     </div>
   </section>
   <section>

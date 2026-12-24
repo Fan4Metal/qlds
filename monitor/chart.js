@@ -1,20 +1,27 @@
 "use strict";
 // Stacked areas (or plain lines from zero) over time with a crosshair. Draws on a canvas inside .plot and
-// shows exact values in the .tip element next to it.
-function timeChart(canvas) {
+// shows exact values in the .tip element next to it. Dragging, the wheel, a pinch
+// and the keyboard ask for another time window with move(from, to), move() resets it.
+const TICKS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200,
+  86400, 172800, 432000, 864000, 1296000];
+function timeChart(canvas, move) {
   const ctx = canvas.getContext("2d");
   const tip = canvas.parentElement.querySelector(".tip");
   const css = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
   const ink = css("--muted"), grid = css("--line"), warn = css("--warn"), text = css("--text");
-  let view, hover = null, scale;
+  let view, hover = null, scale, seen = [];
 
-  function label(t, exact) {
+  const day = date => date.toLocaleDateString("ru-RU", {day:"2-digit", month:"2-digit"});
+  function label(t) {
+    const date = new Date(t * 1000), long = view.to - view.from > 3600;
+    const time = date.toLocaleTimeString("ru-RU", long ? {hour:"2-digit", minute:"2-digit"} : {});
+    return long ? day(date) + " " + time : time;
+  }
+  // Midnight shows the day that begins.
+  function tick(t, step) {
     const date = new Date(t * 1000);
-    const span = view.to - view.from;
-    const time = date.toLocaleTimeString("ru-RU", span > 3600 || (!exact && span > 300) ?
-      {hour:"2-digit", minute:"2-digit"} : {});
-    return span > 86400 || (exact && span > 3600) ?
-      date.toLocaleDateString("ru-RU", {day:"2-digit", month:"2-digit"}) + " " + time : time;
+    if (step >= 86400 || (step >= 60 && !date.getHours() && !date.getMinutes())) return day(date);
+    return date.toLocaleTimeString("ru-RU", step < 60 ? {} : {hour:"2-digit", minute:"2-digit"});
   }
 
   // view: points [[t, value, ...]], series [{name, color}] from the bottom up,
@@ -30,7 +37,9 @@ function timeChart(canvas) {
     ctx.font = "12px Segoe UI, sans-serif";
     const {points, series, from, to} = view;
     const sum = (p, n) => view.lines ? n && (p[n] ?? 0) : p.slice(1, n + 1).reduce((a, b) => a + (b ?? 0), 0);
-    let peak = Math.max(view.floor, ...points.flatMap(p => series.map((_, i) => sum(p, i + 1))));
+    // Points outside the window only lead the line to its edges.
+    seen = points.filter(p => p[0] >= from && p[0] <= to);
+    let peak = Math.max(view.floor, ...seen.flatMap(p => series.map((_, i) => sum(p, i + 1))));
     // Show the alert threshold once traffic comes close to it.
     if (view.limit && peak > view.limit / 2) peak = Math.max(peak, view.limit);
     const unit = 10 ** Math.floor(Math.log10(peak / 5));
@@ -52,25 +61,28 @@ function timeChart(canvas) {
       ctx.lineTo(left + width, y(i * top / 5));
     }
     ctx.textAlign = "center";
-    const count = Math.max(2, Math.min(10, Math.floor(width / 95)));
-    for (let i = 0; i <= count; i++) {
-      const t = from + (to - from) * i / count;
-      ctx.fillText(label(t), x(t), h - 5);
+    const count = Math.max(2, Math.min(10, Math.floor(width / 70)));
+    const every = TICKS.find(n => to - from <= n * count) || TICKS.at(-1);
+    const zone = new Date(to * 1000).getTimezoneOffset() * 60;
+    for (let t = Math.ceil((from - zone) / every) * every + zone; t <= to; t += every) {
+      ctx.fillText(tick(t, every), x(t), h - 5);
       ctx.moveTo(x(t), 28);
       ctx.lineTo(x(t), base);
     }
     ctx.stroke();
 
-    for (const [start, end] of view.attacks || []) {
-      const a = Math.max(left, x(start)), b = Math.min(left + width, x(end));
-      ctx.fillStyle = warn + "2e";
-      ctx.fillRect(a, 28, Math.max(3, b - a), height);
-    }
-    if (!points.length) {
+    if (!seen.length) {
       ctx.fillStyle = ink;
       ctx.fillText(view.empty, left + width / 2, 28 + height / 2);
     }
 
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, 26, width, height + 4);
+    ctx.clip();
+    ctx.fillStyle = warn + "2e";
+    for (const [start, end] of view.attacks || [])
+      ctx.fillRect(x(start), 28, Math.max(3, x(end) - x(start)), height);
     const runs = [];
     for (const p of points) {
       const run = runs.at(-1);
@@ -94,10 +106,12 @@ function timeChart(canvas) {
         ctx.fill();
       }
     }
+    ctx.restore();
 
     ctx.fillStyle = warn;
     for (const [t] of view.lost || []) {
-      const a = x(Math.min(to, Math.max(from, t)));
+      if (t < from || t > to) continue;
+      const a = x(t);
       ctx.beginPath();
       ctx.moveTo(a - 5, 19);
       ctx.lineTo(a + 5, 19);
@@ -119,7 +133,7 @@ function timeChart(canvas) {
     inspect();
   }
 
-  const nearest = t => view.points.reduce((best, p) =>
+  const nearest = t => seen.reduce((best, p) =>
     !best || Math.abs(p[0] - t) < Math.abs(best[0] - t) ? p : best, null);
 
   function inspect() {
@@ -134,7 +148,7 @@ function timeChart(canvas) {
     ctx.lineTo(a, canvas.clientHeight - 26);
     ctx.stroke();
     const head = document.createElement("small");
-    head.textContent = label(point[0], true);
+    head.textContent = label(point[0]);
     tip.replaceChildren(head);
     view.series.forEach((s, i) => {
       const line = document.createElement("div"), value = document.createElement("b");
@@ -158,18 +172,68 @@ function timeChart(canvas) {
     hover = t;
     draw();
   }
-  canvas.onpointermove = canvas.onpointerdown = ev => {
-    if (!scale) return;
-    point(view.from + (ev.offsetX - scale.left) * (view.to - view.from) / scale.width);
+  const time = a => view.from + (a - scale.left) * (view.to - view.from) / scale.width;
+  const zoom = (factor, t) => move(t - (t - view.from) * factor, t + (view.to - t) * factor);
+  function pan(share) {
+    const shift = (view.to - view.from) * share;
+    move(view.from + shift, view.to + shift);
+  }
+
+  // One pointer drags the window, two of them stretch it.
+  const pointers = new Map();
+  let dragged = false;
+  canvas.onpointerdown = ev => {
+    if (!scale || ev.button !== 0 || pointers.size >= 2) return;
+    if (!pointers.size) dragged = false;
+    pointers.set(ev.pointerId, ev.offsetX);
+    canvas.setPointerCapture(ev.pointerId);
+    point(time(ev.offsetX));
   };
-  canvas.onpointerleave = canvas.onblur = () => point(null);
+  canvas.onpointermove = ev => {
+    if (!scale) return;
+    if (!pointers.has(ev.pointerId)) {
+      if (!pointers.size) point(time(ev.offsetX));
+      return;
+    }
+    // A click may tremble.
+    if (!dragged && Math.abs(ev.offsetX - pointers.get(ev.pointerId)) < 5) return;
+    dragged = true;
+    hover = null;
+    const [a, b] = pointers.values();
+    pointers.set(ev.pointerId, ev.offsetX);
+    const [c, d] = pointers.values();
+    // Fingers that meet or cross would turn the window inside out.
+    if (b != null && (a - b) * (c - d) < 400) return;
+    const span = (view.to - view.from) * (b == null ? 1 : (a - b) / (c - d));
+    const from = time(a) - (c - scale.left) * span / scale.width;
+    move(from, from + span);
+  };
+  canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = ev => pointers.delete(ev.pointerId);
+  canvas.onpointerleave = canvas.onblur = () => { if (!pointers.size) point(null); };
+  // The page keeps scrolling over a chart until it is clicked.
+  canvas.addEventListener("wheel", ev => {
+    if (!scale || !(ev.ctrlKey || document.activeElement === canvas)) return;
+    ev.preventDefault();
+    const sideways = Math.abs(ev.deltaX) > Math.abs(ev.deltaY);
+    const delta = Math.max(-100, Math.min(100, (sideways ? ev.deltaX : ev.deltaY) * (ev.deltaMode ? 33 : 1)));
+    if (sideways) pan(delta / 1000);
+    else zoom(Math.exp(delta / 400), Math.min(view.to, Math.max(view.from, time(ev.offsetX))));
+  }, {passive: false});
+  canvas.ondblclick = () => move();
   canvas.tabIndex = 0;
   canvas.onkeydown = ev => {
-    if (!view?.points.length || !["ArrowLeft", "ArrowRight"].includes(ev.key)) return;
+    if (!scale || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const side = {ArrowLeft:-1, ArrowRight:1}[ev.key];
+    if (side && ev.shiftKey) pan(side / 4);
+    else if (side && seen.length) {
+      const last = seen.length - 1;
+      const i = hover == null ? last + 1 : seen.indexOf(nearest(hover));
+      point(seen[Math.min(last, Math.max(0, i + side))][0]);
+    } else if ("+=".includes(ev.key)) zoom(1 / 1.5, hover ?? view.to);
+    else if (ev.key === "-") zoom(1.5, hover ?? view.to);
+    else if (ev.key === "Home") move();
+    else return;
     ev.preventDefault();
-    const last = view.points.length - 1;
-    const i = hover == null ? last + 1 : view.points.indexOf(nearest(hover));
-    point(view.points[Math.min(last, Math.max(0, i + (ev.key === "ArrowLeft" ? -1 : 1)))][0]);
   };
   window.addEventListener("resize", () => draw());
   return draw;

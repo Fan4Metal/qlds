@@ -355,9 +355,8 @@ class Monitor:
         if (not self.minutes or now < self.minutes_retry
                 or not self.health or now < self.health_retry):
             return None
-        length, step = history.PERIODS[period]
         data = history.report(self.minutes_path, now, period, metric)
-        data["marks"] = marks(self.health_path, now, length, step, self.incidents)
+        data["marks"] = marks(self.health_path, data["since"], data["until"], data["step"], self.incidents)
         return json.dumps(data, separators=(",", ":")).encode()
 
     def response(self, seconds, metric):
@@ -425,11 +424,14 @@ def application(monitor, password):
             start(status, headers)
             return [b""]
         elif path == "/history":
-            query = re.fullmatch(r"(5m|1h|24h|7d|30d)&(mbps|pps)", env["QUERY_STRING"])
-            if not query:
+            query = re.fullmatch(r"(5m|1h|24h|7d|30d|[0-9]{10}-[0-9]{10})&(mbps|pps)", env["QUERY_STRING"])
+            try:
+                body = monitor.chart(*query.groups()) if query else b""
+            except ValueError:
+                body = b""
+            if body == b"":
                 start("400 Bad Request", headers)
                 return [b""]
-            body = monitor.chart(*query.groups())
             if not body:
                 start("503 Service Unavailable", headers)
                 return [b""]

@@ -39,22 +39,66 @@ function openTab() {
 window.addEventListener("hashchange", openTab);
 
 /* Charts. /api brings the live state and the points of short periods every two
-   seconds, /history the stored minutes, player counts and marks. */
+   seconds, /history the stored minutes, player counts and marks. All charts show
+   the same time: a period that ends now or a window chosen by hand. */
 const PERIODS = {"5m":300, "1h":3600, "24h":86400, "7d":604800, "30d":2592000};
-const drawTraffic = timeChart($("traffic")), drawOnline = timeChart($("onlineChart"));
-const drawCpu = timeChart($("cpuChart")), drawRam = timeChart($("ramChart"));
+const drawTraffic = timeChart($("traffic"), move), drawOnline = timeChart($("onlineChart"), move);
+const drawCpu = timeChart($("cpuChart"), move), drawRam = timeChart($("ramChart"), move);
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
 let latest, past, period = "5m", metric = "mbps", pending, historyTimer;
-const chartKey = () => period + "&" + metric;
+// The window chosen by hand: its length and end, null while it follows the time.
+let range = null;
+const chartKey = () => (range ? range.span + ":" + range.to : period) + "&" + metric;
+function visible() {
+  const to = range?.to ?? latest.time;
+  return [to - (range?.span ?? PERIODS[period]), to];
+}
+
+function move(from, to) {
+  if (!latest) return;
+  const live = !range;
+  if (from == null) range = null;
+  else {
+    const now = latest.time, longest = PERIODS["30d"], [a, b] = visible();
+    const span = Math.min(longest, Math.max(300, to - from));
+    if (Math.abs(span - (to - from)) > 1) {
+      // At the limit already: do not turn zooming into scrolling.
+      if (Math.abs(span - (b - a)) < 1) return;
+      to = (from + to + span) / 2;
+    }
+    to = Math.max(to, now - longest + span);
+    range = {span, to: to >= now ? null : to};
+  }
+  controls();
+  plot();
+  clearTimeout(historyTimer);
+  if (range) historyTimer = setTimeout(loadHistory, 200);
+  else if (!live) {
+    refresh();
+    loadHistory();
+  }
+}
+
+function controls() {
+  for (const button of $("period").children)
+    button.setAttribute("aria-pressed", String(!range && button.value === period));
+  for (const button of $("window").children)
+    button.disabled = button.value === "reset" ? !range : button.value === "later" && range?.to == null;
+}
 
 function plot() {
   if (!latest) return;
-  const short = PERIODS[period] <= 3600, key = chartKey();
-  const stored = past?.key === key ? past : null;
+  const short = !range && PERIODS[period] <= 3600, key = chartKey();
+  // The previous data stay on the charts until those of a new window arrive.
+  const stored = past?.key === key || (range && past?.metric === metric) ? past : null;
   const ready = short ? latest.key === key : stored;
-  $("charts").classList.toggle("loading", !ready || !stored);
-  const to = latest.time, from = to - PERIODS[period];
-  const middle = t => Math.min(to, Math.max(from, t + stored.step / 2));
+  const [from, to] = visible();
+  const partial = stored && stored.key !== key && (stored.since > from || stored.until < to - 60);
+  $("charts").classList.toggle("loading", !ready || !stored || partial);
+  const middle = t => Math.min(latest.time, t + stored.step / 2);
+  const date = t => new Date(t * 1000).toLocaleDateString("ru-RU");
+  const days = range && (date(from) !== date(latest.time) || date(to) !== date(latest.time)) ?
+    " · " + [...new Set([date(from), date(to)])].join(" – ") : "";
   const marks = stored?.marks;
   const lost = (marks?.lost || []).map(([t, ...counts]) => [middle(t), ...counts]);
 
@@ -72,7 +116,7 @@ function plot() {
     const unit = metric === "pps" ? " PPS" : " Мбит/с", digits = metric === "pps" ? 0 : 2;
     const points = short ? latest.points.map(p => [p[0], p[2], p[3]]) :
       stored.traffic.map(p => [middle(p[0]), p[1], p[2]]);
-    drawTraffic({points, from, to, title:unit.trim(), empty:"Нет данных XDP", floor:1,
+    drawTraffic({points, from, to, title:unit.trim() + days, empty:"Нет данных XDP", floor:1,
       series:[{name:"пропущено", color:color("--pass")}, {name:"отброшено", color:color("--drop")}],
       gap: short ? Math.max(period === "1h" ? 21 : 4, (latest.xdp?.interval || 1) * 3) : stored.step * 1.6,
       format: n => fmt(n, digits, unit), limit: latest.limits[metric === "pps" ? 1 : 0],
@@ -87,7 +131,7 @@ function plot() {
       const now = Object.fromEntries(live.map(s => [s.port, playing(s).length]));
       points.push([to, Object.values(now).reduce((a, b) => a + b, 0), now]);
     }
-    drawOnline({points, from, to, title:"Игроки", empty:"История ещё не накоплена", floor:5,
+    drawOnline({points, from, to, title:"Игроки" + days, empty:"История ещё не накоплена", floor:5,
       series:[{name:"в игре", color:color("--input")}], gap:stored.step * 1.6, format:n => fmt(n),
       attacks: marks.attacks,
       notes: p => Object.entries(p[2]).filter(([, n]) => n).map(([port, n]) =>
@@ -95,15 +139,15 @@ function plot() {
   }
 
   // Every second for the shortest period, stored minutes for the others.
-  const live = period === "5m";
-  $("load").classList.toggle("loading", live ? latest.key !== key : !stored);
+  const live = short && period === "5m";
+  $("load").classList.toggle("loading", live ? latest.key !== key : !stored || partial);
   if (live ? latest.key === key : stored) {
     const load = live ? latest.load : stored.load.map(([t, ...values]) => [middle(t), ...values]);
     const view = {from, to, empty:"История ещё не накоплена", floor:100, lines:true, format:percent,
       gap: live ? 4 : stored.step * 1.6, attacks: marks?.attacks};
-    drawCpu({...view, title:"CPU, %", points: load.filter(p => p[1] != null).map(p => p.slice(0, 3)),
+    drawCpu({...view, title:"CPU, %" + days, points: load.filter(p => p[1] != null).map(p => p.slice(0, 3)),
       series:[{name:"весь сервер", color:color("--pass")}, {name:"самое занятое ядро", color:color("--core")}]});
-    drawRam({...view, title:"Память, %", points: load.filter(p => p[3] != null).map(p => [p[0], p[3]]),
+    drawRam({...view, title:"Память, %" + days, points: load.filter(p => p[3] != null).map(p => [p[0], p[3]]),
       series:[{name:"занято", color:color("--input")}]});
   }
 }
@@ -111,11 +155,17 @@ function plot() {
 async function loadHistory() {
   clearTimeout(historyTimer);
   const key = chartKey();
+  let query = key;
+  if (range) {
+    // Half a window more on both sides, to have what to show while scrolling.
+    const [from, to] = visible(), spare = range.span / 2;
+    query = Math.floor(from - spare) + "-" + Math.ceil(Math.min(latest.time, to + spare)) + "&" + metric;
+  }
   try {
-    const res = await fetch("/history?" + key, {signal: AbortSignal.timeout(10000)});
+    const res = await fetch("/history?" + query, {signal: AbortSignal.timeout(10000)});
     if (!res.ok) throw Error(res.status);
     const data = await res.json();
-    if (key === chartKey()) past = {...data, key};
+    if (key === chartKey()) past = {...data, key, metric};
   } catch {
     // Keep the previous picture, dimmed if it belongs to another period.
   } finally {
@@ -433,7 +483,8 @@ $("eventNext").onclick = () => eventNavigate(eventPage + 1);
 
 async function refresh() {
   clearTimeout(pending);
-  const request = ++refresh.id, key = chartKey();
+  // Seconds are only drawn in the short periods, the last points are enough otherwise.
+  const request = ++refresh.id, key = range ? "24h&" + metric : chartKey();
   try {
     const res = await fetch("/api?" + key, {signal: AbortSignal.timeout(5000)});
     if (!res.ok) throw Error(res.status);
@@ -451,14 +502,29 @@ refresh.id = 0;
 for (const id of ["units", "period"]) {
   const buttons = Array.from($(id).children);
   for (const button of buttons) button.onclick = () => {
-    buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
-    if (id === "units") metric = button.value;
-    else period = button.value;
+    if (id === "units") {
+      metric = button.value;
+      buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+    } else {
+      period = button.value;
+      range = null;
+      controls();
+    }
     plot();
     refresh();
     loadHistory();
   };
 }
+for (const button of $("window").children) button.onclick = () => {
+  if (!latest) return;
+  const [from, to] = visible(), span = to - from;
+  // A window that follows the time keeps its end, another one its middle.
+  const zoom = factor => range?.to == null ? move(to - span * factor, to) :
+    move(from - span * (factor - 1) / 2, to + span * (factor - 1) / 2);
+  ({earlier: () => move(from - span / 2, to - span / 2), later: () => move(from + span / 2, to + span / 2),
+    out: () => zoom(2), in: () => zoom(.5), reset: () => move()})[button.value]();
+};
+controls();
 $("server").onchange = () => latest && players(latest);
 document.onvisibilitychange = () => {
   refresh();

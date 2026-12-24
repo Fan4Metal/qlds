@@ -305,6 +305,15 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(data["online"], [(t, 3, {"27960": 2, "27961": 1})])
         # The packet peak is another tick than the bandwidth peak.
         self.assertEqual(history.report(path, t+240, "24h", "pps")["traffic"], [(t, 900, 0)])
+        # A window chosen on the chart: only its minutes, finer when it is short.
+        data = history.report(path, t+240, f"{t+30}-{t+90}", "mbps")
+        self.assertEqual((data["since"], data["until"], data["step"]), (t, t+90, 60))
+        self.assertEqual(data["traffic"], [(t, 1, 50), (t+60, 3, None)])
+        self.assertEqual(history.report(path, t+240, f"{t-600}-{t+59}", "mbps")["traffic"], [(t, 1, 50)])
+        self.assertEqual([history.window(f"{t}-{t+hours*3600}", t)[2] for hours in (12, 13, 61, 361, 1440)],
+                         [60, 300, 1800, 7200, 7200])
+        for period in (f"{t}-{t}", f"{t+60}-{t}", f"{t}-{t+2*history.RETENTION+1}"):
+            self.assertRaises(ValueError, history.window, period, t)
         h.add(t+history.RETENTION+120, tick([1, 1], None), [])
         h.add(t+history.RETENTION+180, None, [])
         self.assertEqual(h.db.execute("SELECT min(ts) FROM minutes").fetchone()[0], t+history.RETENTION+120)
@@ -367,9 +376,12 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(first["more"])
         self.assertFalse(second["more"])
         self.assertEqual(len(first["rows"]) + len(second["rows"]), 64)
-        marks = health.marks(self.panel.health_path, t+600, 3600, 300, [attack])
+        marks = health.marks(self.panel.health_path, t-3000, t+600, 300, [attack])
         self.assertEqual(marks["attacks"], [(t, t+30)])
         self.assertEqual(sum(m[1] for m in marks["lost"]), 2)
+        later = health.marks(self.panel.health_path, t+40, t+100, 60, [attack])
+        self.assertEqual((later["attacks"], sum(m[1] for m in later["lost"])), ([], 1))
+        self.assertEqual(health.marks(self.panel.health_path, t-100, t-1, 60, [attack])["attacks"], [])
         self.assertEqual(sum(m[2] for m in marks["lost"]), 60)
 
     def test_attack_messages(self):
@@ -527,6 +539,9 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(json.loads(app(env, start)[0])["points"], [])
         for path, query, status in [("/history", "7d&pps", "200 OK"), ("/history", "2h&pps", "400 Bad Request"),
                                     ("/history", "7d&ts", "400 Bad Request"),
+                                    ("/history", f"{int(t)-900}-{int(t)}&mbps", "200 OK"),
+                                    ("/history", f"{int(t)}-{int(t)-900}&mbps", "400 Bad Request"),
+                                    ("/history", f"1000000000-{int(t)}&mbps", "400 Bad Request"),
                                     ("/events", "24&problems&0", "200 OK"), ("/events", "24&x&0", "400 Bad Request"),
                                     ("/chart.js", "", "200 OK"), ("/favicon.svg", "", "200 OK")]:
             app(dict(env, PATH_INFO=path, QUERY_STRING=query), start)

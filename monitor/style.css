@@ -46,7 +46,10 @@ button:hover, tr:hover { background: #1b2530 }
 button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #7294b9 }
 .chart { display: flex; flex-direction: column }
 .plot { flex: 1; position: relative; min-height: 208px }
-.plot canvas { position: absolute; width: 100%; height: 100% }
+.plot canvas { position: absolute; width: 100%; height: 100%; cursor: grab; touch-action: pan-y }
+.plot canvas:active { cursor: grabbing }
+#window button:not(:last-child) { min-width: 38px; padding: 6px 8px }
+#window button:disabled { color: #74808a; background: none; cursor: default }
 .atlas { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(530px, 1fr); gap: 18px; padding: 0 18px }
 .atlas .scroll { max-height: 425px }
 .atlas th, .atlas td { padding: 6px 8px }

@@ -9,6 +9,21 @@ PERIODS = {"5m": (300, 60), "1h": (3600, 60), "24h": (86400, 300),
 METRICS = ("mbps", "pps")
 
 
+def window(period, now):
+    """Start, end and bucket width of a named period or of "START-END" in Unix time."""
+    if period in PERIODS:
+        length, step = PERIODS[period]
+        since, until = now - length, now
+    else:
+        since, until = map(int, period.split("-"))
+        length = until - since
+        if not 0 < length <= 2 * RETENTION:
+            raise ValueError("Wrong period")
+        # A chart asks for twice the visible time to have something to scroll to.
+        step = next(step for _, step in PERIODS.values() if length <= 720 * step)
+    return int(since // step) * step, until, step
+
+
 class History:
     def __init__(self, path):
         self.db = sqlite3.connect(path)
@@ -75,25 +90,24 @@ def report(path, now, period, metric):
     """Peak traffic, players and busiest minutes of the host in every bucket of the period."""
     if metric not in METRICS:
         raise ValueError("Unknown metric")
-    length, step = PERIODS[period]
-    since = int((now - length) // step) * step
+    since, until, step = window(period, now)
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     try:
         # SQLite takes the bare columns from the row that holds the maximum.
         traffic = db.execute(f"""
             SELECT ts/?*?, {metric}_pass, {metric}_drop,
                    max({metric}_pass + coalesce({metric}_drop, 0))
-            FROM minutes WHERE ts >= ? AND {metric}_pass IS NOT NULL GROUP BY 1 ORDER BY 1
-        """, (step, step, since)).fetchall()
+            FROM minutes WHERE ts BETWEEN ? AND ? AND {metric}_pass IS NOT NULL GROUP BY 1 ORDER BY 1
+        """, (step, step, since, until)).fetchall()
         online = db.execute("""
             SELECT ts/?*?, max(online), servers
-            FROM minutes WHERE ts >= ? AND online IS NOT NULL GROUP BY 1 ORDER BY 1
-        """, (step, step, since)).fetchall()
+            FROM minutes WHERE ts BETWEEN ? AND ? AND online IS NOT NULL GROUP BY 1 ORDER BY 1
+        """, (step, step, since, until)).fetchall()
         load = db.execute("""
             SELECT ts/?*?, max(cpu), max(core), max(ram) FROM minutes
-            WHERE ts >= ? AND coalesce(cpu, core, ram) IS NOT NULL GROUP BY 1 ORDER BY 1
-        """, (step, step, since)).fetchall()
+            WHERE ts BETWEEN ? AND ? AND coalesce(cpu, core, ram) IS NOT NULL GROUP BY 1 ORDER BY 1
+        """, (step, step, since, until)).fetchall()
     finally:
         db.close()
-    return dict(step=step, load=load, traffic=[row[:3] for row in traffic],
+    return dict(since=since, until=until, step=step, load=load, traffic=[row[:3] for row in traffic],
                 online=[(t, n, json.loads(servers)) for t, n, servers in online])
