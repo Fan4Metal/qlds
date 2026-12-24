@@ -22,9 +22,33 @@ servers), or `all` (every server). Which ones start by default is set by
 `COMPOSE_PROFILES` in [.env](.env) — shipped as `ffa` (see
 [Running the servers](#running-the-servers)).
 
+## Contents
+
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+  - [Running the servers](#running-the-servers)
+- [Configuration layout](#configuration-layout)
+- [Secrets & personal data](#secrets--personal-data)
+- [Ports](#ports)
+- [Geo-blocking (host firewall)](#geo-blocking-host-firewall)
+- [Maps & Steam Workshop](#maps--steam-workshop)
+  - [How downloading works](#how-downloading-works)
+- [Administration](#administration)
+  - [Steam connection](#steam-connection)
+- [Stats & ELO (qlstats.net)](#stats--elo-qlstatsnet)
+- [Data & persistence](#data--persistence)
+  - [Backup & restore the Redis database](#backup--restore-the-redis-database)
+- [Server image](#server-image)
+  - [How publishing works](#how-publishing-works)
+  - [Releasing a new image](#releasing-a-new-image)
+  - [Updating the servers](#updating-the-servers)
+  - [Building locally](#building-locally)
+- [Monitoring (optional)](#monitoring-optional)
+- [License / credits](#license--credits)
+
 ## Requirements
 
-- [Docker](https://docs.docker.com/get-docker/) and the Docker Compose plugin with `include` support
+- [Docker](https://docs.docker.com/get-docker/) and the Docker Compose plugin 2.20 or newer
 - Open the following ports on your host/firewall (see [Ports](#ports))
 
 ## Quick start
@@ -40,8 +64,8 @@ cp access.txt.example access.txt
 # 2. Edit the secret.cfg files -> set passwords, your SteamID64 (qlx_owner) and hostname
 # 3. Edit access.txt           -> set your SteamID64 as admin
 
-# 4. Start it (this starts FFA and monitoring; see "Running the servers" for the others)
-docker compose up -d --build
+# 4. Start it (this starts FFA only; see "Running the servers" for the others)
+docker compose up -d
 
 # View logs / follow startup
 docker compose logs -f ffa
@@ -415,18 +439,45 @@ configuration`; the Dockerfile retries it. Reclaim build space with
 `docker builder prune -af` (never `docker system prune --volumes` — it would
 delete the `qlds_redis` database volume).
 
+## Monitoring (optional)
+
+A private web dashboard for the host the servers run on. It is off by default, and
+the servers do not depend on it.
+
+![Overview of the dashboard with sample data](monitor/screenshot.png)
+
+- a card per server with players, map, ping, CPU and network load;
+- traffic and player charts from 5 minutes to 30 days;
+- a journal of possible attacks, CPU saturation and lost connections;
+- unique players and their geography, with an anonymous CSV summary;
+- optional Telegram messages about attacks, silent servers and mass disconnects.
+
+To enable it, set `MONITORING=1` in `.env` and start the project again. This
+recreates the running game servers once, so do it between matches.
+
+```bash
+docker compose up -d --build
+docker compose exec -T monitor python bootstrap.py   # prints the password
+```
+
+The dashboard listens on `127.0.0.1:8787` of the server only. Open an SSH tunnel from
+your computer, then go to <http://127.0.0.1:8787/> and log in as `admin`.
+
+```bash
+ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 user@host
+```
+
+Two more data sources are optional, too. Traffic and attacks come from
+[xdp-rate-limit-smart](https://github.com/Fan4Metal/xdp-rate-limit-smart) installed on
+the host, and denied addresses from the geo-blocking rules with `GEOBLOCK_SAMPLE=1`.
+
+To turn monitoring off, run `docker compose rm -sf monitor`, set `MONITORING=0` and run
+`docker compose up -d`. The collected history stays in the `monitor-data` volume.
+
+[Full guide: settings, data storage, metrics, troubleshooting (Russian)](monitor/README.md).
+
 ## License / credits
 
 Built on the [Quake Live Server Standards](https://github.com/quakelive-server-standards/quakelive-server-standards)
 framework and [minqlx](https://github.com/MinoMino/minqlx). Quake Live is a
 trademark of id Software / ZeniMax.
-
-## Private monitoring
-
-The dashboard starts automatically at `127.0.0.1:8787`. Connect via SSH tunnel
-as `admin`. Run `docker compose exec -T monitor python bootstrap.py` for the
-password. City data updates monthly. Daily history defaults to 730 days.
-Installing the geo-blocking rules enables a timer for sampling denied UDP sources.
-Optional Telegram messages report attacks, silent servers and mass disconnects.
-Set `MONITORING=0` in `.env` before deployment to omit the dashboard.
-[Updates, disabling, configuration and metrics (Russian)](monitor/README.md).

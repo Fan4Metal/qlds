@@ -26,7 +26,7 @@ def network():
 class monitoring(minqlx.Plugin):
     def __init__(self):
         super().__init__()
-        if os.getenv("MONITORING", "1") == "1" and DIRECTORY.is_dir():
+        if os.getenv("MONITORING", "0") == "1" and DIRECTORY.is_dir():
             self.port = int(os.environ["NET_PORT"])
             self.next_sample = self.next_error = 0
             self.departures = deque(maxlen=64)

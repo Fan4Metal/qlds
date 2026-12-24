@@ -2,9 +2,10 @@
 # .github/workflows/image.yml. Bump the tag here to update all servers at once.
 x-ql-image: &ql-image ghcr.io/fan4metal/qlds:1.0.0
 
-# MONITORING=0 omits the service even with --profile all.
+# The optional dashboard: MONITORING=1 in .env adds it, 0 omits it even with
+# --profile all.
 include:
-  - path: ./monitor/compose.${MONITORING:-1}.yml
+  - path: ./monitor/compose.${MONITORING:-0}.yml
     project_directory: .
 
 services:
@@ -30,7 +31,7 @@ services:
       - 27960:27960/tcp # stats port
       - 28960:28960 # rcon port
     environment:
-      - MONITORING=${MONITORING:-1}
+      - MONITORING=${MONITORING:-0}
       - NET_PORT=27960
     volumes:
       - players:/run/ql-players
@@ -73,7 +74,7 @@ services:
       - 27961:27961/tcp # stats port
       - 28961:28961 # rcon port
     environment:
-      - MONITORING=${MONITORING:-1}
+      - MONITORING=${MONITORING:-0}
       - NET_PORT=27961
     volumes:
       - players:/run/ql-players
@@ -106,7 +107,7 @@ services:
       - 27962:27962/tcp # stats port
       - 28962:28962 # rcon port
     environment:
-      - MONITORING=${MONITORING:-1}
+      - MONITORING=${MONITORING:-0}
       - NET_PORT=27962
     volumes:
       - players:/run/ql-players
@@ -136,7 +137,7 @@ services:
       - 27963:27963/tcp # stats port
       - 28963:28963 # rcon port
     environment:
-      - MONITORING=${MONITORING:-1}
+      - MONITORING=${MONITORING:-0}
       - NET_PORT=27963
     volumes:
       - players:/run/ql-players
