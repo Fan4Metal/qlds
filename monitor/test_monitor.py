@@ -38,6 +38,10 @@ class MonitorTests(unittest.TestCase):
             change = patch.object(obj, name, path)
             change.start()
             self.addCleanup(change.stop)
+        # The load of the test machine must not add CPU events.
+        counters = patch.object(health, "counters", return_value={})
+        counters.start()
+        self.addCleanup(counters.stop)
         self.archive = self.root / "events.json"
         self.detector = monitor.Detector(20, 20000, self.archive)
         self.panel = monitor.Monitor("eth0", self.detector)

@@ -266,6 +266,7 @@ let eventPage = 0, eventTimer, eventRequest = 0;
 async function loadEvents() {
   clearTimeout(eventTimer);
   const request = ++eventRequest;
+  let delay = 10000;
   try {
     const [recent, data] = await Promise.all([fetchEvents("24&problems&0"),
       fetchEvents([$("eventHours").value, $("eventKind").value, eventPage].join("&"))]);
@@ -286,6 +287,7 @@ async function loadEvents() {
     show("eventPage", eventPage + 1);
   } catch {
     if (request !== eventRequest) return;
+    delay = 3000;
     show("eventCounts", "Журнал временно недоступен");
     for (const id of ["recent", "eventRows"]) {
       $(id).replaceChildren();
@@ -293,7 +295,7 @@ async function loadEvents() {
     }
     $("eventPages").hidden = true;
   } finally {
-    if (request === eventRequest) eventTimer = setTimeout(loadEvents, document.hidden ? 60000 : 10000);
+    if (request === eventRequest) eventTimer = setTimeout(loadEvents, document.hidden ? 60000 : delay);
   }
 }
 function eventNavigate(page) {
