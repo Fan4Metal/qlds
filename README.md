@@ -420,3 +420,12 @@ delete the `qlds_redis` database volume).
 Built on the [Quake Live Server Standards](https://github.com/quakelive-server-standards/quakelive-server-standards)
 framework and [minqlx](https://github.com/MinoMino/minqlx). Quake Live is a
 trademark of id Software / ZeniMax.
+
+## Private monitoring
+
+[Setup and metric definitions (Russian)](monitor/README.md). The optional
+[Compose overlay](compose.monitor.yml) adds a loopback-only dashboard for player
+sessions, traffic, XDP incidents, the country allowlist and a city map. Use the
+SSH tunnel and the generated admin password. The monitor stores daily aggregates
+for 730 days by default. IP sampling for blocked game UDP is separate, opt-in and
+never counted as players. The dashboard cannot change firewall rules.

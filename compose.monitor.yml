@@ -1,0 +1,41 @@
+# docker compose -f compose.yml -f compose.monitor.yml up -d --build
+services:
+  ffa: &players
+    volumes:
+      - players:/run/ql-players
+  instagib_ffa_pql: *players
+  duel: *players
+  tdm: *players
+
+  monitor:
+    build: ./monitor
+    restart: unless-stopped
+    user: "1000:1000"
+    group_add:
+      - "${MONITOR_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      XDP_IFACE: ${XDP_IFACE:-eth0}
+      HISTORY_DAYS: ${HISTORY_DAYS:-730}
+      ALERT_MBPS: ${ALERT_MBPS:-20}
+      ALERT_PPS: ${ALERT_PPS:-20000}
+    volumes:
+      - players:/run/ql-players:ro
+      - /run/xdp-rate-monitor:/run/xdp-rate-monitor:ro
+      - /run/qlds-geoblock:/run/qlds-geoblock:ro
+      - ./geoblock/geoblock.conf:/config-geoblock/geoblock.conf:ro
+      - ./monitor-local:/config:ro
+      - monitor-data:/data
+
+volumes:
+  players:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=2m,uid=1000,gid=1000,mode=0700,nosuid,nodev,noexec"
+  monitor-data:

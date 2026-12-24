@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quake Live · Мониторинг</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/dashboard.js"></script>
+  <script defer src="/geography.js"></script>
+</head>
+<body>
+<header>
+  <svg width="38" height="28" viewBox="0 0 38 28" aria-hidden="true">
+    <path d="M1 15h9l5-12 6 22 5-15 3 5h8" stroke="currentColor" fill="none" stroke-width="2.4" stroke-linejoin="round"/>
+  </svg>
+  <h1>Quake Live <span>Мониторинг</span></h1>
+  <div id="status" role="status">Подключение…</div>
+</header>
+<main>
+  <section class="summary" aria-label="Сводка">
+    <div>Онлайн<strong id="online">—</strong><span id="spec"></span></div>
+    <div>Входящий<strong id="input">—</strong><span id="inputPps"></span></div>
+    <div>Пропущено<strong id="pass">—</strong><span id="passPps"></span></div>
+    <div>Отброшено<strong id="drop">—</strong><span id="dropPps"></span></div>
+  </section>
+  <div class="grid">
+    <section class="chart">
+      <div class="heading">
+        <h2>Трафик IPv4</h2>
+        <div class="switch" id="units"><button aria-pressed="true">Мбит/с</button><button>PPS</button></div>
+        <div class="switch" id="period"><button aria-pressed="true">5 мин</button><button>1 ч</button></div>
+      </div>
+      <div class="plot"><canvas aria-label="Динамика трафика интерфейса"></canvas></div>
+      <div class="legend"><span>Входящий</span><span>Пропущено</span><span>Отброшено</span></div>
+    </section>
+    <section class="protection">
+      <h2>Защита XDP <small id="iface"></small></h2>
+      <strong id="alarm" role="status"></strong>
+      <div>Доля отброшенных пакетов <b id="ratio"></b></div>
+      <progress max="100" value="0" aria-label="Доля отброшенных пакетов"></progress>
+      <div><span id="banLabel">Активные баны</span><b id="bans"></b></div>
+      <div>Средний размер пакета <b id="size"></b></div>
+      <div>Активные IP после XDP <b id="sources"></b></div>
+      <div>Цикл демона <b id="tick"></b></div>
+      <small id="limits"></small>
+    </section>
+  </div>
+  <section>
+    <div class="heading">
+      <h2>Игроки</h2>
+      <label>Сервер <select id="server"><option value="">Все серверы</option></select></label>
+    </div>
+    <div id="games"></div>
+    <div class="scroll"><table>
+      <thead><tr><th>#</th><th>Никнейм</th><th>Сервер</th><th>IP-адрес</th><th>Steam ID</th><th>Город, страна</th><th>Пинг</th><th>Кбит/с по IP ↓</th></tr></thead>
+      <tbody id="players"></tbody>
+    </table></div>
+    <small id="detail"></small>
+  </section>
+  <section>
+    <div class="heading">
+      <h2>География игроков</h2>
+      <select aria-label="Период статистики" id="days">
+        <option value="1">Сегодня</option><option value="7">7 дней</option><option selected value="30">30 дней</option>
+        <option value="90">90 дней</option><option value="365">365 дней</option>
+        <option value="0">Весь период</option>
+      </select>
+      <div class="switch" id="region"><button aria-pressed="true">Мир</button><button>Европа</button></div>
+    </div>
+    <div class="atlas">
+      <div>
+        <canvas id="map" aria-label="Города игроков. Размер точки зависит от времени в игре"></canvas>
+        <div id="city"></div>
+        <label>Площадка <select id="target" aria-label="Сравнить площадки"></select></label>
+        <p id="distance"></p>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th>Страна</th><th>В списке</th><th>Игроки</th><th>Часы</th><th>Пинг</th><th>UDP DROP*</th></tr></thead>
+        <tbody id="countries"></tbody>
+      </table></div>
+    </div>
+    <small id="geoStatus"></small>
+  </section>
+  <section>
+    <div class="heading"><h2>Журнал инцидентов</h2></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Начало</th><th>Длительность</th><th>Пик Мбит/с</th><th>Пик PPS</th><th>Вход, МБ</th><th>Пик IP после XDP</th><th>Баны</th><th>Отброшено</th></tr></thead>
+      <tbody id="events"></tbody>
+    </table></div>
+  </section>
+</main>
+<footer>IPv4 интерфейса без белого списка · Время браузера · <a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a></footer>
+</body>
+</html>

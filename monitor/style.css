@@ -1,0 +1,104 @@
+:root {
+  color-scheme: dark;
+  --bg: #090c10;
+  --surface: #0e1217;
+  --border: #374451;
+  --line: #27323c;
+  --text: #f3f6fa;
+  --muted: #afbecd;
+  --pass: #37e4b7;
+  --drop: #ff827f;
+  --input: #81c5ff;
+  --warn: #ffb13e;
+  font: 15px "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box }
+body { margin: auto; max-width: 1540px; padding: 0 16px }
+header, .heading, .switch, .legend, #games { display: flex; align-items: center }
+header { gap: 14px; padding: 12px 8px 16px; flex-wrap: wrap }
+header svg, #pass, #alarm { color: var(--pass) }
+h1, h2 { margin: 0; line-height: 1.3 }
+h1 { font-size: 25px }
+h1 span { color: var(--muted); font-weight: 400; margin-left: 6px }
+h2 { font-size: 20px }
+#status, #period { margin-left: auto }
+#status::before { content: ""; display: inline-block; border-radius: 50%; width: 10px; height: 10px; margin-right: 8px; background: #54e77b }
+#status.warn::before { background: currentColor }
+.warn, #alarm.warn { color: var(--warn) }
+main, .grid, .summary { display: grid; gap: 14px; min-width: 0 }
+section { border: 1px solid var(--border); border-radius: 9px; background: var(--surface); min-width: 0; overflow: hidden }
+.summary { grid-template-columns: repeat(4,1fr); gap: 0; padding: 12px 0; color: var(--muted); font-size: 16px }
+.summary div { padding: 0 clamp(14px,2.1vw,36px) }
+.summary div + div { border-left: 1px solid var(--border) }
+.summary strong { font-size: clamp(22px,2.25vw,34px); display: block; color: var(--text); margin: 2px 0 }
+#drop { color: var(--drop) }
+.grid { grid-template-columns: minmax(0, 2.45fr) minmax(320px, 1fr) }
+.heading { gap: 24px; flex-wrap: wrap; padding: 12px 18px }
+.switch, select { border: 1px solid #536375; border-radius: 6px; background: var(--bg) }
+button, select { color: inherit; font: 600 14px "Segoe UI", system-ui, sans-serif; padding: 6px 14px; cursor: pointer }
+select { min-width: 180px; margin-left: 8px }
+button { min-width: 64px; background: none; border: 0; border-radius: 5px }
+button:hover, tr:hover { background: #1b2530 }
+button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #7294b9 }
+.chart { display: flex; flex-direction: column }
+.plot { flex: 1; position: relative; min-height: 208px }
+.plot canvas { position: absolute; width: 100%; height: 100% }
+.atlas { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(530px, 1fr); gap: 18px; padding: 0 18px }
+.atlas .scroll { max-height: 425px }
+.atlas th, .atlas td { padding: 6px 8px }
+.atlas th { position: sticky; top: 0 }
+#map { display: block; width: 100%; aspect-ratio: 2; background: var(--bg); border-radius: 6px; cursor: crosshair }
+#city { padding: 10px 0; color: var(--pass) }
+#distance { margin: 8px 0 }
+#target { max-width: 62%; min-width: 0 }
+#geoStatus { display: block; padding: 10px 18px 16px }
+@media (max-width: 1100px) { .atlas { grid-template-columns: 100% } }
+.legend { gap: 8px 24px; flex-wrap: wrap; padding: 12px 18px; font-size: 13px }
+.legend span::before { content: ""; display: inline-block; margin-right: 6px; width: 24px; height: 3px; border-radius: 2px; vertical-align: middle; background: var(--input) }
+.legend span:nth-child(2)::before { background: var(--pass) }
+.legend span:last-child::before { background: var(--drop) }
+.protection { padding: 14px 18px }
+#alarm { display: block; font-size: 17px; margin: 10px 0 }
+.protection div { display: flex; justify-content: space-between; padding: 7px 0 }
+progress { display: block; width: 100%; border: 0; border-radius: 4px; background: var(--pass); overflow: hidden; height: 14px; margin: 2px 0 12px; direction: rtl }
+progress::-webkit-progress-bar { background: var(--pass) }
+progress::-webkit-progress-value { background: var(--drop) }
+progress::-moz-progress-bar { background: var(--drop) }
+progress.empty { opacity: .14; filter: grayscale(1) }
+progress ~ div { border-top: 1px solid var(--line) }
+small, footer, a, #games { color: var(--muted); font-size: 13px; font-weight: 400 }
+#iface { float: right; padding-top: 5px }
+#games { gap: 6px 20px; flex-wrap: wrap; padding: 0 18px 12px }
+#detail { display: block; padding: 10px 18px }
+.scroll { overflow-x: auto }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; text-align: left; font-size: 14px }
+th { background: #1b222c; color: #d3deea; font-size: 13px; font-weight: 600 }
+td, th { padding: 6px 16px; border-bottom: 1px solid var(--line) }
+td { font: 14px Consolas, monospace }
+td:nth-child(6), #players td:nth-child(2) { font-family: "Segoe UI", system-ui, sans-serif }
+td:last-child, th:last-child { text-align: right }
+td[colspan] { padding: 24px; text-align: center; color: var(--muted); font: inherit }
+footer { text-align: center; padding: 16px }
+@media (max-width: 960px) {
+  .grid { grid-template-columns: 1fr }
+  .summary { font-size: 14px }
+  .summary strong { font-size: 20px }
+}
+@media (max-width: 720px) {
+  body { padding: 0 8px }
+  header { gap: 8px }
+  h1 { font-size: 20px }
+  h2 { font-size: 18px }
+  .summary { grid-template-columns: 1fr 1fr; row-gap: 16px }
+  .summary div:nth-child(3) { border: 0 }
+  .summary strong { font-size: 18px }
+  .heading { padding: 12px; gap: 10px }
+  .chart h2 { width: 100% }
+  .legend { padding: 10px; font-size: 12px; gap: 8px }
+  .legend span::before { width: 12px }
+  button { min-width: 50px; padding: 6px 10px }
+  select { min-width: 132px }
+}

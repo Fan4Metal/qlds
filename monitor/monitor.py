@@ -1,0 +1,289 @@
+"""Private Quake Live dashboard. Reads snapshots only, never controls the filter."""
+import base64
+from collections import deque
+from functools import lru_cache
+import hmac
+import json
+import logging
+import math
+import os
+from pathlib import Path
+import re
+import sqlite3
+import threading
+import time
+
+from geography import Geography, locate
+
+SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM"}
+ROOT = Path(__file__).parent
+PLAYERS = Path("/run/ql-players")
+XDP = Path("/run/xdp-rate-monitor")
+ARCHIVE = Path("/data/incidents.json")
+CONFIG = Path("/config")
+
+
+def read(path):
+    try:
+        with path.open("rb") as f:
+            return json.loads(f.read(131072))
+    except (OSError, ValueError):
+        return None
+
+
+def fresh(sample, now, ttl):
+    return (isinstance(sample, dict) and isinstance(sample.get("time"), (float, int))
+            and -1 <= now - sample["time"] <= ttl)
+
+
+class Detector:
+    """Hysteresis on aggregate rates, independent of automatic ban decisions."""
+    def __init__(self, mbps, pps, archive):
+        if not all(math.isfinite(x) and x > 0 for x in (mbps, pps)):
+            raise ValueError("Both alert thresholds must be positive")
+        self.mbps, self.pps, self.archive = mbps, pps, archive
+        self.events = deque(read(archive) or [], maxlen=100)
+        self.current = None
+        self.hot = 0
+        self.quiet_since = None
+
+    def finish(self, interrupted=False):
+        event, self.current = self.current, None
+        self.hot = 0
+        self.quiet_since = None
+        if event and event["confirmed"]:
+            event["interrupted"] = interrupted
+            self.events.appendleft(event)
+            tmp = self.archive.with_suffix(".tmp")
+            try:
+                tmp.write_text(json.dumps(list(self.events)), encoding="utf-8")
+                tmp.replace(self.archive)
+            except OSError:
+                logging.exception("Cannot save incidents")
+
+    def add(self, sample):
+        t = sample["time"]
+        dt = sample["elapsed"]
+        mbps, pps = sample["pass"]
+        drops = sample["drop"]
+        if drops is not None:
+            mbps += drops[0]
+            pps += drops[1]
+        hot = mbps >= self.mbps or pps >= self.pps
+        if not hot:
+            if not self.current:
+                return
+            if not self.current["confirmed"]:
+                self.finish()
+                return
+            if self.quiet_since is None:
+                self.quiet_since = t
+            if t - self.quiet_since >= 10:
+                self.finish()
+            return
+
+        self.quiet_since = None
+        self.hot += 1
+        if not self.current:
+            self.current = dict(start=t-dt, peak_mbps=0, peak_pps=0, sources=0,
+                                packets=0, dropped=0, megabytes=0, partial=False,
+                                bans=0, dry_run=False)
+        e = self.current
+        e.update(end=t, confirmed=self.hot >= 3, peak_mbps=max(e["peak_mbps"], mbps),
+                 peak_pps=max(e["peak_pps"], pps),
+                 sources=max(e["sources"], sample["active_sources"]))
+        e["packets"] += pps * dt
+        e["megabytes"] += mbps * dt / 8
+        e["dropped"] += drops[1] * dt if drops else 0
+        e["partial"] |= drops is None
+        e["bans"] += sample["new_bans"]
+        e["dry_run"] |= sample["dry_run"]
+
+
+class Monitor:
+    def __init__(self, iface, detector, geo=None):
+        if not re.fullmatch(r"[a-zA-Z0-9._-]{1,15}", iface):
+            raise ValueError("Invalid interface")
+        self.iface, self.detector, self.geo = iface, detector, geo
+        self.history = deque(maxlen=4000)
+        self.last = None
+        self.previous = {}
+        self.lock = threading.Lock()
+        self.status = {}
+        self.path = ARCHIVE.with_name("geography.db")
+        self.retention = int(os.getenv("HISTORY_DAYS", "730"))
+        self.available = False
+        self.report_lock = threading.Lock()
+        self.reports = {}
+
+    def report(self, period):
+        if not self.available or period not in ("1", "7", "30", "90", "365", "0"):
+            return b"null"
+        # Query only when a browser is open. Keep long date ranges off the
+        # sampler thread, even if an administrator requests the entire history.
+        with self.report_lock:
+            now = time.time()
+            stamp, body = self.reports.get(period, (0, None))
+            if now - stamp >= 30:
+                db = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
+                try:
+                    data = Geography.report(db, now, int(period), self.retention)
+                    body = json.dumps(data).encode()
+                    self.reports[period] = now, body
+                finally:
+                    db.close()
+            return body
+
+    @lru_cache(maxsize=256)
+    def lookup(self, ip):
+        return locate(self.geo, ip)
+
+    def location(self, ip):
+        code, city, _, _ = self.lookup(ip)
+        return ", ".join(filter(None, (city, code if code != "??" else "")))
+
+    def servers(self, now, sources):
+        result = []
+        for port, name in SERVERS.items():
+            row = dict(name=name, port=port, online=False)
+            result.append(row)
+            data = read(PLAYERS / f"{port}.json")
+            if not fresh(data, now, 10):
+                self.previous.pop(port, None)
+                continue
+            prev = self.previous.get(port)
+            if prev and data["time"] > prev["time"]:
+                dt = data["time"] - prev["time"]
+                for key in ("rx", "tx"):
+                    delta = data[key] - prev[key]
+                    if delta >= 0 and dt <= 10:
+                        data[key + "_kbps"] = delta * .008 / dt
+            if not prev or prev["time"] != data["time"]:
+                self.previous[port] = data
+            else:
+                data = prev
+            row.update(data, online=True)
+            for player in row["players"]:
+                ip = player["ip"]
+                player["location"] = self.location(ip)
+                player["kbps"] = sources[ip][0] * 1000 if ip in sources else None
+        return result
+
+    def collect(self, now):
+        sample = read(XDP / (self.iface + ".json"))
+        if sample and (sample.get("version") != 1 or
+                       not fresh(sample, now, max(5, sample["interval"] * 3))):
+            sample = None
+        if not sample or (self.last and (sample["time"] < self.last or
+                                         sample["time"] - self.last > max(5, sample["interval"] * 3))):
+            self.detector.finish(interrupted=True)
+            self.last = None
+        sources = {}
+        if sample:
+            sources = sample.pop("sources")
+            t = sample["time"]
+            if self.last != t:
+                self.last = t
+                self.detector.add(sample)
+                dropped = sample["drop"] or (None, None)
+                self.history.append([t, *sample["pass"], *dropped])
+        servers = self.servers(now, sources)
+        d = self.detector
+        return dict(time=now, servers=servers, geo=bool(self.geo), iface=self.iface,
+                    xdp=sample, alert=d.current, events=list(d.events)[:20],
+                    limits=[d.mbps, d.pps])
+
+    def run(self):
+        geography = None
+        retry = 0
+        while True:
+            now = time.time()
+            try:
+                with self.lock:
+                    self.status = self.collect(now)
+                if now >= retry:
+                    try:
+                        if geography is None:
+                            geography = Geography(self.path, self.retention)
+                        geography.observe(self.status["servers"], self.lookup)
+                        if geography.flush(now, self.lookup):
+                            self.available = True
+                    except Exception:
+                        logging.exception("Geography unavailable")
+                        self.available = False
+                        retry = now + 60
+            except Exception:
+                logging.exception("Collection failed")
+                time.sleep(2)
+            time.sleep(.5)
+
+    def response(self, seconds, metric):
+        with self.lock:
+            if time.time() - self.status.get("time", 0) > 5:
+                return None
+            # One peak per time bucket, keeping PASS and DROP from the same tick.
+            cutoff = self.status["time"] - seconds
+            points = {}
+            for row in self.history:
+                if row[0] < cutoff:
+                    continue
+                passed, dropped = row[metric], row[metric + 2]
+                total = None if dropped is None else passed + dropped
+                bucket = int(row[0] / (seconds / 360))
+                if bucket not in points or (total or passed) >= (points[bucket][1] or points[bucket][2]):
+                    points[bucket] = [row[0], total, passed, dropped]
+            return json.dumps(dict(self.status, points=list(points.values())),
+                              separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def application(monitor, password):
+    if len(password) < 16:
+        raise ValueError("Use a random password of at least 16 characters")
+    auth = b"Basic " + base64.b64encode(b"admin:" + password)
+    files = {path: ((ROOT / name).read_bytes(), mime) for path, name, mime in [
+        ("/", "index.html", "text/html"), ("/style.css", "style.css", "text/css"),
+        ("/dashboard.js", "dashboard.js", "text/javascript"),
+        ("/geography.js", "geography.js", "text/javascript"),
+        ("/world.json", "world.json", "application/json")]}
+    headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+               ("Referrer-Policy", "no-referrer"),
+               ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")]
+
+    def serve(env, start):
+        if not hmac.compare_digest(env.get("HTTP_AUTHORIZATION", "").encode(), auth):
+            start("401 Unauthorized", headers + [("WWW-Authenticate", 'Basic realm="QL monitor"')])
+            return [b""]
+        path = env["PATH_INFO"]
+        if path == "/api":
+            query = env["QUERY_STRING"].split("&")
+            body = monitor.response(3600 if "hour" in query else 300, 2 if "pps" in query else 1)
+            if not body:
+                start("503 Service Unavailable", headers)
+                return [b""]
+            mime = "application/json"
+        elif path == "/geography":
+            body = monitor.report(env["QUERY_STRING"])
+            mime = "application/json"
+        elif path in files:
+            body, mime = files[path]
+        else:
+            start("404 Not Found", headers)
+            return [b""]
+        start("200 OK", headers + [("Content-Type", mime + "; charset=utf-8")])
+        return [body]
+    return serve
+
+
+if __name__ == "__main__":
+    from waitress import serve
+    import maxminddb
+
+    db = CONFIG / "city.mmdb"
+    geo = maxminddb.open_database(str(db)) if db.is_file() else None
+    detector = Detector(float(os.getenv("ALERT_MBPS", "20")),
+                        float(os.getenv("ALERT_PPS", "20000")), ARCHIVE)
+    monitor = Monitor(os.getenv("XDP_IFACE", "eth0"), detector, geo)
+    app = application(monitor, (CONFIG / "password").read_bytes().strip())
+    threading.Thread(target=monitor.run, daemon=True).start()
+    serve(app, host="0.0.0.0", port=8787, threads=2, connection_limit=32,
+          max_request_body_size=1024, max_request_header_size=8192)

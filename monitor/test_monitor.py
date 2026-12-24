@@ -1,0 +1,138 @@
+import base64
+import importlib.util
+import os
+import sys
+from types import SimpleNamespace
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import geography
+import monitor
+
+
+def sample(t, drop=(30, 20000)):
+    return {"version": 1, "time": t, "interval": 1, "elapsed": 1, "pass": [2, 300],
+            "drop": drop, "active_sources": 3, "new_bans": 1, "dry_run": False,
+            "sources": {"192.0.2.1": [0.125, 10]}}
+
+
+class MonitorTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for obj, name, path in [(monitor, "PLAYERS", self.root), (monitor, "XDP", self.root),
+                                (geography, "DENIED", self.root / "denied"),
+                                (geography, "RULES", self.root / "geoblock.conf")]:
+            change = patch.object(obj, name, path)
+            change.start()
+            self.addCleanup(change.stop)
+        self.archive = self.root / "events.json"
+        self.detector = monitor.Detector(20, 20000, self.archive)
+        self.panel = monitor.Monitor("eth0", self.detector)
+        self.panel.path = self.root / "test.db"
+
+    def test_plugin_snapshot(self):
+        class Plugin:
+            def add_hook(self, event, callback):
+                self.event = event
+                self.callback = callback
+
+        path = Path(__file__).resolve().parents[1] / "minqlx-plugins" / "monitoring.py"
+        spec = importlib.util.spec_from_file_location("monitoring", path)
+        mod = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, minqlx=SimpleNamespace(Plugin=Plugin)):
+            spec.loader.exec_module(mod)
+        mod.DIRECTORY = self.root
+        mod.network = lambda: (100, 200)
+        with patch.dict(os.environ, NET_PORT="27960"):
+            plugin = mod.monitoring()
+        plugin.players = lambda: [SimpleNamespace(steam_id=90000000001), SimpleNamespace(
+            steam_id=76561198000000001, ip="192.0.2.1", clean_name="<test>", team="free", ping=30)]
+        plugin.get_cvar = lambda key: "campgrounds"
+        self.assertEqual(plugin.event, "frame")
+        plugin.callback()
+        data = self.panel.collect(time.time())["servers"][0]
+        self.assertEqual(data["bots"], 1)
+        self.assertEqual(data["players"][0]["steam"], "76561198000000001")
+        self.assertEqual(data["players"][0]["name"], "<test>")
+        self.assertEqual(data["rx"], 100)
+
+    def test_detector(self):
+        d = self.detector
+        d.add(sample(1))
+        d.add(sample(2, (0, 0)))
+        self.assertIsNone(d.current)
+        for i in range(3, 6):
+            d.add(sample(i, (1, 20000)))
+        self.assertTrue(d.current["confirmed"])
+        self.assertEqual(d.current["peak_mbps"], 3)
+        self.assertEqual(d.current["dropped"], 60000)
+        d.add(sample(6, (0, 0)))
+        d.add(sample(16, (0, 0)))
+        self.assertIsNone(d.current)
+        self.assertNotIn("192.0.2", self.archive.read_text())
+        self.assertEqual(monitor.Detector(20, 20000, self.archive).events[0]["peak_pps"], 20300)
+
+    def test_stale_and_duplicate_snapshots(self):
+        t = time.time()
+        player = dict(steam="76561198000000000", ip="192.0.2.1", team="free", ping=33)
+        game = dict(time=t, players=[player], rx=1000, tx=2000)
+        (self.root / "27960.json").write_text(json.dumps(game))
+        (self.root / "eth0.json").write_text(json.dumps(sample(t)))
+        for _ in range(3):
+            data = self.panel.collect(t)
+        self.assertFalse(data["alert"]["confirmed"])
+        self.assertEqual(data["servers"][0]["players"][0]["kbps"], 125)
+        self.assertNotIn("sources", data["xdp"])
+        self.assertEqual(len(self.panel.history), 1)
+        data = self.panel.collect(t+11)
+        self.assertFalse(data["servers"][0]["online"])
+        self.assertIsNone(data["xdp"])
+        self.assertIsNone(data["alert"])
+
+    def test_missing_drop_and_http(self):
+        t = time.time()
+        (self.root / "eth0.json").write_text(json.dumps(sample(t, None)))
+        self.panel.status = self.panel.collect(t)
+        app = monitor.application(self.panel, b"example-password")
+        statuses = []
+        def start(status, headers):
+            statuses.append(status)
+        env = dict(PATH_INFO="/api", QUERY_STRING="pps")
+        app(env, start)
+        self.assertEqual(statuses[-1], "401 Unauthorized")
+        env["HTTP_AUTHORIZATION"] = "Basic " + base64.b64encode(b"admin:example-password").decode()
+        body = app(env, start)[0]
+        self.assertEqual(statuses[-1], "200 OK")
+        self.assertEqual(json.loads(body)["points"][0], [t, None, 300, None])
+
+    def test_history(self):
+        g = geography.Geography(self.panel.path)
+        self.addCleanup(g.db.close)
+        lookup = lambda ip: ("DE", "Berlin", 52.5, 13.4)
+        t = int(time.time() // 86400) * 86400 + 100
+        player = dict(steam="76561198000000000", ip="192.0.2.1", team="free", ping=33)
+        game = dict(online=True, port=27960, players=[player, dict(player, steam="299", team="spectator")])
+        for offset in (0, 3, 3, 6, 90, 93):
+            game["time"] = t + offset
+            g.observe([game], lookup)
+        geography.DENIED.write_text(f"{t}\n192.0.2.5\n")
+        geography.RULES.write_text('GEOBLOCK_COUNTRIES="\n ru de\n"')
+        g.flush(t+93, lookup)
+        g.flush(t+130, lookup)
+        self.panel.available = True
+        report = json.loads(self.panel.report("0"))
+        self.assertEqual(report["days"], 730)
+        self.assertEqual(report["countries"]["DE"], [1, 9, 33, 1])
+        self.assertEqual(report["allowed"], ["RU", "DE"])
+        self.assertEqual(report["cities"][0][:4], ["DE", "Berlin", 52.5, 13.4])
+        for file in self.root.glob("test.db*"):
+            self.assertNotIn(player["steam"].encode(), file.read_bytes())
+            self.assertNotIn(b"192.0.2.", file.read_bytes())
+        g.flush(t+731*86400, lookup)
+        self.assertFalse(geography.Geography.report(g.db, t, 0, 730)["countries"])

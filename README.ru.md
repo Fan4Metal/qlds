@@ -421,3 +421,12 @@ steamcmd часто падает на первой загрузке после �
 [Quake Live Server Standards](https://github.com/quakelive-server-standards/quakelive-server-standards) и
 [minqlx](https://github.com/MinoMino/minqlx). Quake Live — торговая марка
 id Software / ZeniMax.
+
+## Мониторинг
+
+[Установка и описание метрик](monitor/README.md). Дополнительный
+[файл Compose](compose.monitor.yml) подключает локальную панель с игроками,
+трафиком, инцидентами XDP, списком разрешённых стран и картой городов.
+Доступ через SSH-туннель по паролю администратора. Дневные агрегаты хранятся
+730 дней по умолчанию. Выборка заблокированных UDP-адресов включается
+отдельно и не учитывается как игроки. Панель не меняет правила сети.

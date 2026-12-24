@@ -28,3 +28,7 @@ Desktop.ini
 *.swp
 .idea/
 .vscode/
+
+# Private monitor password and local GeoIP database
+monitor-local/
+__pycache__/

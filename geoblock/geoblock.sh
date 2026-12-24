@@ -41,6 +41,7 @@ CACHE_DIR=/var/lib/qlds-geoblock
 CHAIN=QLDS-GEO
 SET4=qlds-geo4
 SET6=qlds-geo6
+SAMPLES=qlds-udp-sample
 # A country list below this many IPv4 networks means the download went wrong:
 # refuse to apply it rather than shut nearly everybody out.
 MIN_V4_ENTRIES=1000
@@ -211,6 +212,20 @@ set_rules() { # family
     done
     if [[ $1 == 4 ]]; then
         hook iptables DOCKER-USER
+        # Optional bounded sample of IPv4 sources denied on game UDP ports.
+        # Install only AFTER all DROP rules. SET continues to the original DROP.
+        if [[ ${GEOBLOCK_SAMPLE:-0} == 1 ]]; then
+            ipset create "$SAMPLES" hash:ip family inet timeout 65 maxelem 1024 -exist
+            for range in $GEOBLOCK_PORTS; do
+                iptables -I "$CHAIN" 1 -p udp --dport 27960:27963 \
+                    -m conntrack --ctdir ORIGINAL --ctorigdstport "$range" \
+                    -m set ! --match-set "$set" src \
+                    -m limit --limit 4/second --limit-burst 8 \
+                    -j SET --add-set "$SAMPLES" src
+            done
+        else
+            ipset destroy "$SAMPLES" 2>/dev/null || true
+        fi
     else
         hook ip6tables INPUT                        # IPv6 via docker-proxy
         if ip6tables -n -L DOCKER-USER >/dev/null 2>&1; then
@@ -229,6 +244,7 @@ remove_family() { # family
     "$ipt" -F "$CHAIN" 2>/dev/null && "$ipt" -X "$CHAIN"
     ipset destroy "$set" 2>/dev/null || true
     ipset destroy "$set-new" 2>/dev/null || true
+    if [[ $1 == 4 ]]; then ipset destroy "$SAMPLES" 2>/dev/null || true; fi
 }
 
 apply_family() { # family
