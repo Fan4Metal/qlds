@@ -9,7 +9,8 @@
     ["Хельсинки",60.17,24.94], ["Амстердам",52.37,4.90], ["Стамбул",41.01,28.98],
     ["Алматы",43.24,76.95]
   ];
-  let world, report, dots = [], sites = [], europe = false, focus, timer;
+  let world, report, dots = [], sites = [], focus, timer;
+  let zoom = 1, centerLon = 0, centerLat = 0;
   const rad = n => n * Math.PI / 180;
   function distance(lat, lon, a, b) {
     const h = Math.sin(rad(a-lat)/2)**2 +
@@ -47,9 +48,8 @@
     map.width = w * devicePixelRatio;
     map.height = h * devicePixelRatio;
     ctx.scale(devicePixelRatio,devicePixelRatio);
-    const [west,north,width,height] = europe ? [-14,72,84,38] : [-180,90,360,180];
-    const x = lon => (lon-west)/width*w;
-    const y = lat => (north-lat)/height*h;
+    const x = lon => ((lon-centerLon)*zoom/360+.5)*w;
+    const y = lat => ((centerLat-lat)*zoom/180+.5)*h;
     ctx.lineWidth = .65;
     ctx.strokeStyle = "#435361";
     ctx.fillStyle = "#21303e";
@@ -73,6 +73,23 @@
       ctx.strokeStyle = "#76fdd8";
       ctx.stroke();
     }
+    if (zoom >= 3) {
+      ctx.font = "12px Segoe UI, sans-serif";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#090c10";
+      ctx.fillStyle = "#e6f4ff";
+      const boxes = [];
+      for (const {a,b,r,city} of dots) {
+        const length = ctx.measureText(city[1]).width;
+        const left = a+r+length+8 < w ? a+r+4 : a-r-4-length;
+        if (b < 9 || b > h-9 || left < 0 || (left+length > w-52 && b < 128)) continue;
+        if (boxes.some(([x1,x2,y])=>Math.abs(b-y)<16 && left<x2 && left+length>x1)) continue;
+        if (dots.some(d=>Math.abs(d.b-b)<d.r+6 && d.a+d.r>left && d.a-d.r<left+length)) continue;
+        boxes.push([left-4,left+length+4,b]);
+        ctx.strokeText(city[1],left,b+4);
+        ctx.fillText(city[1],left,b+4);
+      }
+    }
     const site = sites[$("target").selectedIndex];
     if (site && site.km != null) {
       ctx.lineWidth = 2;
@@ -88,19 +105,120 @@
     focus = hit?.city;
     describe(focus);
   }
-  map.onpointermove = map.onclick = inspect;
+  // Coordinates use fractions of the canvas, independent of pixel density.
+  const pointers = new Map();
+  let dragged = false, origin, frame;
+  const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+  function view(z, lon, lat) {
+    zoom = clamp(z, 1, 32);
+    centerLon = clamp(lon, -180+180/zoom, 180-180/zoom);
+    centerLat = clamp(lat, -90+90/zoom, 90-90/zoom);
+    $("zoomReset").textContent = fmt(zoom, 1) + "×";
+    $("zoomIn").disabled = zoom === 32;
+    $("zoomOut").disabled = zoom === 1;
+    const [worldButton, europeButton] = $("region").children;
+    worldButton.setAttribute("aria-pressed", String(zoom === 1));
+    europeButton.setAttribute("aria-pressed", String(zoom === 360/84 && centerLon === 28 && centerLat === 53));
+    focus = null;
+    if (!frame) frame = requestAnimationFrame(() => { frame = null; paint(); });
+  }
+
+  function transform(factor, from = [.5,.5], to = from) {
+    const z = clamp(zoom*factor, 1, 32);
+    view(z, centerLon + 360*((from[0]-.5)/zoom - (to[0]-.5)/z),
+            centerLat - 180*((from[1]-.5)/zoom - (to[1]-.5)/z));
+  }
+  function position(ev) {
+    const box = map.getBoundingClientRect();
+    return [(ev.clientX-box.left)/box.width, (ev.clientY-box.top)/box.height];
+  }
+  function gesture() {
+    const [a,b] = pointers.values();
+    if (!b) return {center:a, gap:1};
+    return {center:[(a[0]+b[0])/2,(a[1]+b[1])/2],
+      gap: Math.max(1,Math.hypot((a[0]-b[0])*map.clientWidth,(a[1]-b[1])*map.clientHeight))};
+  }
+  map.onpointerdown = ev => {
+    if (ev.button !== 0 || pointers.size >= 2) return;
+    if (!pointers.size) {
+      dragged = false;
+      origin = [ev.clientX,ev.clientY];
+    } else dragged = true;
+    pointers.set(ev.pointerId, position(ev));
+    map.setPointerCapture(ev.pointerId);
+  };
+  map.onpointermove = ev => {
+    if (!pointers.has(ev.pointerId)) {
+      if (!pointers.size && ev.pointerType === "mouse") inspect(ev);
+      return;
+    }
+    if (!dragged && Math.hypot(ev.clientX-origin[0],ev.clientY-origin[1]) < 4) return;
+    dragged = true;
+    const before = gesture();
+    pointers.set(ev.pointerId,position(ev));
+    const after = gesture();
+    transform(after.gap/before.gap, before.center, after.center);
+  };
+  map.onpointerup = ev => {
+    if (pointers.delete(ev.pointerId) && !dragged) inspect(ev);
+  };
+  map.onpointercancel = map.onlostpointercapture = ev => pointers.delete(ev.pointerId);
+  map.addEventListener("wheel", ev => {
+    if (!ev.deltaY || (zoom === 1 && ev.deltaY > 0)) return;
+    ev.preventDefault();
+    const delta = ev.deltaMode === 0 ? ev.deltaY : ev.deltaY*30;
+    transform(Math.exp(-clamp(delta,-200,200)*.003),position(ev));
+  }, {passive:false});
+  map.ondblclick = ev => transform(2,position(ev));
+  $("zoomIn").onclick = () => transform(1.5);
+  $("zoomOut").onclick = () => transform(1/1.5);
+  $("zoomReset").onclick = $("region").firstElementChild.onclick = () => view(1,0,0);
+  $("region").lastElementChild.onclick = () => view(360/84,28,53);
+  map.onkeydown = ev => {
+    const moves = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]};
+    if (ev.key === "+" || ev.key === "=") transform(1.5);
+    else if (ev.key === "-") transform(1/1.5);
+    else if (ev.key === "Home") view(1,0,0);
+    else if (Object.hasOwn(moves,ev.key)) {
+      const [x,y] = moves[ev.key];
+      view(zoom, centerLon+x*30/zoom, centerLat+y*15/zoom);
+    } else return;
+    ev.preventDefault();
+  };
   $("target").onchange = paint;
   window.addEventListener("resize",paint);
-  for (const b of $("region").children) b.onclick = () => {
-    europe = b === $("region").lastElementChild;
-    for (const other of $("region").children) other.setAttribute("aria-pressed", String(b === other));
-    focus = null;
-    paint();
-  };
+  view(1,0,0);
 
+  function uniquePlayers() {
+    if (!report) return;
+    const term = $("uniqueSearch").value.trim().toLocaleLowerCase("ru");
+    const rows = report.players.filter(([id,name,,,,,place]) =>
+      [id,name,place].some(s => s?.toLocaleLowerCase("ru").includes(term)));
+    switch ($("uniqueSort").value) {
+      case "last": rows.sort((a,b)=>b[5]-a[5]); break;
+      case "days": rows.sort((a,b)=>b[2]-a[2]); break;
+      case "name": rows.sort((a,b)=>(a[1]||a[0]).localeCompare(b[1]||b[0],"ru")); break;
+    }
+    show("uniqueCount", term ? rows.length + " из " + report.players.length : rows.length);
+    $("uniqueRows").replaceChildren();
+    rows.forEach(([id,name,days,seconds,ping,last,place],i) => {
+      const duration = Math.floor(seconds/3600) + " ч " + Math.floor(seconds%3600/60) + " мин";
+      row("uniqueRows", [i+1,name || "—",id,place === "??" ? "—" : place,days,
+        seconds < 60 ? fmt(seconds,0," с") : duration,fmt(ping,0," мс"),
+        new Date(last*86400000).toLocaleDateString("ru-RU",{timeZone:"UTC"})]);
+    });
+    if (!rows.length) row("uniqueRows",[term ? "Ничего не найдено" : "За период нет игроков"],true);
+  }
+  $("uniqueDays").replaceChildren(...Array.from($("days").options,o=>o.cloneNode(true)));
+  $("uniqueSearch").oninput = $("uniqueSort").onchange = uniquePlayers;
+  $("uniqueDays").onchange = () => {
+    $("days").value = $("uniqueDays").value;
+    load();
+  };
   async function load() {
     clearTimeout(timer);
     const period = $("days").value;
+    $("uniqueDays").value = period;
     try {
       if (!world) world = await (await fetch("/world.json")).json();
       const response = await fetch("/geography?" + period);
@@ -109,6 +227,7 @@
       if (!data) throw Error();
       report = data;
       focus = null;
+      uniquePlayers();
       rank();
       paint();
       $("countries").replaceChildren();
@@ -125,6 +244,15 @@
         (data.sampling ? "" : "Нет свежей выборки геоблока. ") +
         "* UDP DROP — сумма минутных выборок адресов, возможны повторы и подмена IP. На карте только игроки, без зрителей. Контуры Natural Earth.");
     } catch {
+      report = null;
+      ctx.clearRect(0,0,map.clientWidth,map.clientHeight);
+      $("uniqueRows").replaceChildren();
+      $("countries").replaceChildren();
+      $("target").replaceChildren();
+      show("city","");
+      show("distance","");
+      show("uniqueCount","—");
+      row("uniqueRows",["Статистика временно недоступна"],true);
       show("geoStatus","Статистика временно недоступна");
     } finally {
       if (period === $("days").value) timer = setTimeout(load,60000);

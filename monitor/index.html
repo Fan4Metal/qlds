@@ -69,7 +69,14 @@
     </div>
     <div class="atlas">
       <div>
-        <canvas id="map" aria-label="Города игроков. Размер точки зависит от времени в игре"></canvas>
+        <div class="map-frame">
+          <canvas id="map" tabindex="0" aria-label="Карта игроков. Плюс и минус меняют масштаб, стрелки перемещают карту, Home возвращает обзор мира."></canvas>
+          <div class="map-tools">
+            <button id="zoomIn" aria-label="Приблизить" title="Приблизить">+</button>
+            <button id="zoomOut" aria-label="Отдалить" title="Отдалить">−</button>
+            <button id="zoomReset" aria-label="Сбросить масштаб" title="Сбросить масштаб">1×</button>
+          </div>
+        </div>
         <div id="city"></div>
         <label>Площадка <select id="target" aria-label="Сравнить площадки"></select></label>
         <p id="distance"></p>
@@ -80,6 +87,24 @@
       </table></div>
     </div>
     <small id="geoStatus"></small>
+  </section>
+  <section id="unique">
+    <div class="heading">
+      <h2>Уникальные игроки <span id="uniqueCount"></span></h2>
+      <select id="uniqueDays" aria-label="Период для уникальных игроков"></select>
+      <input type="search" id="uniqueSearch" placeholder="Ник, ID или город" aria-label="Поиск по нику, локальному ID или городу">
+      <select id="uniqueSort" aria-label="Сортировка игроков">
+        <option value="hours">По времени в игре</option>
+        <option value="last">По последней игре</option>
+        <option value="days">По активным дням</option>
+        <option value="name">По нику</option>
+      </select>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>#</th><th>Последний ник</th><th>Локальный ID</th><th>Город, страна</th><th>Дней в игре</th><th>Время в игре</th><th>Ср. пинг</th><th>Последняя игра · UTC</th></tr></thead>
+      <tbody id="uniqueRows"></tbody>
+    </table></div>
+    <small>Одна строка на аккаунт Steam за выбранный период на всех серверах. Боты и зрители исключены. Период общий с картой.</small>
   </section>
   <section>
     <div class="heading"><h2>Журнал инцидентов</h2></div>

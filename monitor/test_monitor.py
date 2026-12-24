@@ -111,6 +111,29 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(statuses[-1], "200 OK")
         self.assertEqual(json.loads(body)["points"][0], [t, None, 300, None])
 
+    def test_unique_across_days_servers_and_names(self):
+        g = geography.Geography(self.panel.path)
+        self.addCleanup(g.db.close)
+        t = 20000 * 86400 + 100
+        def visit(day, port, name, ip, ping):
+            for delta in (0, 3):
+                player = dict(steam="76561198000000000", ip=ip, name=name, team="free", ping=ping)
+                game = dict(port=port, time=t+day*86400+delta, online=True, players=[player])
+                g.observe([game], lambda addr: ("PL", "Warsaw", 52, 21) if addr=="B"
+                          else ("DE", "Berlin", 52, 13))
+        visit(0, 27960, "Before", "A", 40)
+        visit(1, 27961, "After", "B", 60)
+        now = t + 86410
+        g.flush(now, lambda ip: ("??", "", None, None))
+        all_players = g.report(g.db, now, 0, 730)["players"]
+        self.assertEqual(len(all_players), 1)
+        self.assertEqual(all_players[0][1:], ("After", 2, 6, 50, 20001, "Warsaw, PL"))
+        today = g.report(g.db, now, 1, 730)["players"][0]
+        self.assertEqual(today[0], all_players[0][0])
+        self.assertEqual(today[1:5], ("After", 1, 3, 60))
+        g.flush(now+731*86400, lambda ip: None)
+        self.assertEqual(g.db.execute("SELECT count(*) FROM player_names").fetchone()[0], 0)
+
     def test_history(self):
         g = geography.Geography(self.panel.path)
         self.addCleanup(g.db.close)
@@ -127,6 +150,8 @@ class MonitorTests(unittest.TestCase):
         g.flush(t+130, lookup)
         self.panel.available = True
         report = json.loads(self.panel.report("0"))
+        self.assertEqual(len(report["players"]), 1)
+        self.assertIsNone(report["players"][0][1])
         self.assertEqual(report["days"], 730)
         self.assertEqual(report["countries"]["DE"], [1, 9, 33, 1])
         self.assertEqual(report["allowed"], ["RU", "DE"])

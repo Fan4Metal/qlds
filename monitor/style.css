@@ -50,7 +50,29 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 .atlas .scroll { max-height: 425px }
 .atlas th, .atlas td { padding: 6px 8px }
 .atlas th { position: sticky; top: 0 }
-#map { display: block; width: 100%; aspect-ratio: 2; background: var(--bg); border-radius: 6px; cursor: crosshair }
+#map { display: block; width: 100%; aspect-ratio: 2; background: var(--bg); border-radius: 6px; cursor: grab; touch-action: none }
+#map:active { cursor: grabbing }
+.map-frame { position: relative; overflow: hidden; border-radius: 6px }
+.map-tools { display: grid; position: absolute; top: 9px; right: 9px; border: 1px solid #536375; border-radius: 6px; background: #0a1018ed }
+.map-tools button { min-width: 38px; min-height: 36px; padding: 3px; font-size: 19px }
+.map-tools button + button { border-top: 1px solid var(--border) }
+.map-tools button:disabled { color: #74808a; cursor: default }
+#zoomReset { font-size: 13px }
+#map:focus-visible { outline: 2px solid var(--input); outline-offset: -2px }
+#unique .heading { gap: 12px }
+#uniqueCount { color: var(--pass); padding-left: 6px }
+#uniqueSearch { background: var(--bg); color: inherit; border: 1px solid #536375; border-radius: 6px; padding: 7px 12px; font: inherit; font-size: 14px; margin-left: auto }
+#unique .scroll { max-height: 420px }
+#unique th { position: sticky; top: 0 }
+#unique td:nth-child(2), #unique td:nth-child(4) { font-family: "Segoe UI", system-ui, sans-serif }
+#unique small { display: block; padding: 10px 18px }
+@media (max-width: 720px) {
+  #unique .heading { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+  #unique .heading > * { min-width: 0; width: 100%; margin: 0 }
+  #unique h2, #uniqueSearch { grid-column: 1 / -1 }
+  #uniqueSearch { grid-row: 3 }
+  #unique select { padding: 6px 2px; font-size: 13px }
+}
 #city { padding: 10px 0; color: var(--pass) }
 #distance { margin: 8px 0 }
 #target { max-width: 62%; min-width: 0 }
