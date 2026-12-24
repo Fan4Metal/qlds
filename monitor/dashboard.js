@@ -157,6 +157,18 @@ function lostEvent(e) {
   return line;
 }
 
+// The colors of the servers on the chart of players.
+function serverKeys(shown) {
+  const names = shown.map(s => s.name).join();
+  if ($("serverKeys").dataset.names === names) return;
+  $("serverKeys").dataset.names = names;
+  $("serverKeys").replaceChildren(...shown.map(s => {
+    const key = node("span", s.name);
+    key.style.setProperty("--key", "var(" + s.color + ")");
+    return key;
+  }));
+}
+
 function plot() {
   if (!latest) return;
   const short = !range && PERIODS[period] <= 3600, key = chartKey();
@@ -193,12 +205,16 @@ function plot() {
       notes: p => [...(p[2] == null ? [] : ["Всего " + fmt(p[1] + p[2], digits, unit)]), ...notes(p[0])]});
   }
   if (stored) {
-    const split = counts => latest.servers.map(s => counts[s.port] || 0);
+    // Servers that are not running are left out unless somebody played there at that time.
+    const shown = latest.servers.map((s, i) => ({...s, color:SERVER_COLORS[i % SERVER_COLORS.length]}))
+      .filter(s => s.online || (s.seen != null && latest.time - s.seen < 300) || stored.online.some(p => p[2][s.port]));
+    serverKeys(shown);
+    const split = counts => shown.map(s => counts[s.port] || 0);
     const points = stored.online.map(([t, , counts]) => [middle(t), ...split(counts)]);
     const live = latest.servers.filter(s => s.online);
     if (short && live.length) points.push([to, ...split(Object.fromEntries(live.map(s => [s.port, playing(s).length])))]);
     drawOnline({points, from, to, title:"Игроки" + days, empty:"История ещё не накоплена", floor:5,
-      series: latest.servers.map((s, i) => ({name:s.name, color:color(SERVER_COLORS[i % SERVER_COLORS.length])})),
+      series: shown.map(s => ({name:s.name, color:color(s.color)})),
       gap:stored.step * 1.6, format:n => fmt(n), attacks,
       notes: p => ["Всего " + p.slice(1).reduce((a, b) => a + b, 0)]});
   }
@@ -259,11 +275,6 @@ function serverState(s, now) {
 }
 
 function cards(data) {
-  if (!$("serverKeys").children.length) $("serverKeys").append(...data.servers.map((s, i) => {
-    const key = node("span", s.name);
-    key.style.setProperty("--key", "var(" + SERVER_COLORS[i % SERVER_COLORS.length] + ")");
-    return key;
-  }));
   for (const s of data.servers) {
     let card = $("card-" + s.port);
     if (!card) {
