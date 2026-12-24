@@ -197,7 +197,7 @@ def marks(path, since, until, incidents):
         """, (since, since, until)).fetchall()
     finally:
         db.close()
-    return dict(attacks=[(i["start"], i["end"]) for i in incidents
+    return dict(attacks=[(i["start"], i["end"], i["peak_mbps"], i["peak_pps"]) for i in incidents
                          if i["end"] >= since and i["start"] <= until], lost=lost[::-1])
 
 

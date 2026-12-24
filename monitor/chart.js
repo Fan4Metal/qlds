@@ -4,12 +4,14 @@
 // and the keyboard ask for another time window with move(from, to), move() resets it.
 const TICKS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200,
   86400, 172800, 432000, 864000, 1296000];
+// All charts of the page: the cursor of one shows the same moment on the others.
+const timeCharts = [];
 function timeChart(canvas, move) {
   const ctx = canvas.getContext("2d");
   const tip = canvas.parentElement.querySelector(".tip");
   const css = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
   const ink = css("--muted"), grid = css("--line"), warn = css("--warn"), text = css("--text");
-  let view, hover = null, scale, seen = [];
+  let view, hover = null, guide = null, scale, seen = [];
   // Yellow marks: events closer than their width share one. A click pins its list.
   let marks = [], pinned = null, listed = "";
 
@@ -28,7 +30,8 @@ function timeChart(canvas, move) {
 
   // view: points [[t, value, ...]], series [{name, color}] from the bottom up,
   // from, to, gap (longest distance between connected points), title, format,
-  // floor (smallest top of the axis), lines (do not stack the series), limit, attacks, notes(point),
+  // floor (smallest top of the axis), lines (do not stack the series), limit, notes(point),
+  // attacks [[start, end, ...]], calm (fit the axis to the time outside them, give or take reach),
   // lost [{start, ...}] in the order of time and event(item) that describes one of them.
   function draw(next) {
     if (next) view = next;
@@ -42,7 +45,10 @@ function timeChart(canvas, move) {
     const sum = (p, n) => view.lines ? n && (p[n] ?? 0) : p.slice(1, n + 1).reduce((a, b) => a + (b ?? 0), 0);
     // Points outside the window only lead the line to its edges.
     seen = points.filter(p => p[0] >= from && p[0] <= to);
-    let peak = Math.max(view.floor, ...seen.flatMap(p => series.map((_, i) => sum(p, i + 1))));
+    const level = p => Math.max(...series.map((_, i) => sum(p, i + 1)));
+    const hit = p => view.attacks?.some(([a, b]) => a - view.reach <= p[0] && p[0] <= b + view.reach);
+    const quiet = view.calm ? seen.filter(p => !hit(p)) : [];
+    let peak = (quiet.length ? quiet : seen).reduce((n, p) => Math.max(n, level(p)), view.floor);
     // Show the alert threshold once traffic comes close to it.
     if (view.limit && peak > view.limit / 2) peak = Math.max(peak, view.limit);
     const unit = 10 ** Math.floor(Math.log10(peak / 5));
@@ -54,7 +60,10 @@ function timeChart(canvas, move) {
     scale = {x, left, width};
 
     ctx.fillStyle = ink;
-    ctx.fillText(view.title, 16, 13);
+    const highest = seen.reduce((best, p) => !best || level(p) > level(best) ? p : best, null);
+    const title = view.title + (quiet.length && level(highest) > top ? " · пики атак выше шкалы" : "");
+    ctx.fillText(title, 16, 13);
+    caption(highest && level(highest), highest, left + width, left + width - 32 - ctx.measureText(title).width);
     ctx.strokeStyle = grid;
     ctx.beginPath();
     ctx.textAlign = "right";
@@ -142,6 +151,24 @@ function timeChart(canvas, move) {
     inspect();
   }
 
+  // On the right of the title: the values under the cursor of another chart or the peak.
+  function caption(peak, highest, right, room) {
+    const at = hover == null && guide != null ? nearest(guide) : null;
+    let texts;
+    if (at && Math.abs(at[0] - guide) <= 2 * view.gap) {
+      const values = view.series.map((s, i) => [view.format(at[i+1]), s.name]);
+      texts = [label(at[0]) + " · " + values.map(([n, name]) => n + " " + name).join(" · "),
+        values.map(([n]) => n).join(" · ")];
+    } else if (peak && hover == null) {
+      texts = ["макс. " + view.format(peak) + " · " + label(highest[0]), "макс. " + view.format(peak)];
+    }
+    const value = texts?.find(s => ctx.measureText(s).width <= room);
+    if (!value) return;
+    ctx.textAlign = "right";
+    ctx.fillText(value, right, 13);
+    ctx.textAlign = "left";
+  }
+
   const nearest = t => seen.reduce((best, p) =>
     !best || Math.abs(p[0] - t) < Math.abs(best[0] - t) ? p : best, null);
 
@@ -160,14 +187,12 @@ function timeChart(canvas, move) {
     const near = held || (hover == null ? null : markAt(scale.x(hover), 8));
     const point = held || hover == null ? null : nearest(hover);
     tip.hidden = !point && !near;
-    if (tip.hidden) return;
+    if (tip.hidden) {
+      if (guide != null && guide >= view.from && guide <= view.to) cursor(scale.x(guide), ink);
+      return;
+    }
     const a = near ? near.x : scale.x(point[0]);
-    ctx.strokeStyle = text;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(a, 28);
-    ctx.lineTo(a, canvas.clientHeight - 26);
-    ctx.stroke();
+    cursor(a, text);
     const right = a > scale.left + scale.width / 2;
     tip.style.left = right ? "auto" : a + 12 + "px";
     tip.style.right = right ? canvas.clientWidth - a + 12 + "px" : "auto";
@@ -206,15 +231,33 @@ function timeChart(canvas, move) {
     }
   }
 
+  function cursor(a, color) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(a, 28);
+    ctx.lineTo(a, canvas.clientHeight - 26);
+    ctx.stroke();
+  }
+
   function pin(mark) {
     pinned = mark?.items[0] || null;
     listed = "";
     draw();
   }
 
+  function follow(t) {
+    if (guide === t && hover == null) return;
+    guide = t;
+    hover = null;
+    draw();
+  }
   function point(t) {
     hover = t;
+    guide = null;
     draw();
+    const moment = t == null || !seen.length ? t : nearest(t)[0];
+    for (const other of timeCharts) if (other !== follow) other(moment);
   }
   const time = a => view.from + (a - scale.left) * (view.to - view.from) / scale.width;
   const zoom = (factor, t) => move(t - (t - view.from) * factor, t + (view.to - t) * factor);
@@ -243,7 +286,7 @@ function timeChart(canvas, move) {
     // A click may tremble.
     if (!dragged && Math.abs(ev.offsetX - pointers.get(ev.pointerId)) < 5) return;
     dragged = true;
-    hover = null;
+    if (hover != null) point(null);
     const [a, b] = pointers.values();
     pointers.set(ev.pointerId, ev.offsetX);
     const [c, d] = pointers.values();
@@ -289,5 +332,6 @@ function timeChart(canvas, move) {
     ev.preventDefault();
   };
   window.addEventListener("resize", () => draw());
+  timeCharts.push(follow);
   return draw;
 }

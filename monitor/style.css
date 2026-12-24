@@ -11,6 +11,10 @@
   --drop: #e66767;
   --input: #81c5ff;
   --core: #199e70;
+  --server1: #338ced;
+  --server2: #00a888;
+  --server3: #9887ef;
+  --server4: #e24d8b;
   --warn: #ffb13e;
   font: 15px "Segoe UI", system-ui, sans-serif;
   color: var(--text);
@@ -19,7 +23,7 @@
 }
 * { box-sizing: border-box }
 body { margin: auto; max-width: 1540px; padding: 0 16px }
-header, .heading, .switch, .legend, #tabs { display: flex; align-items: center }
+header, .heading, .switch, #tabs { display: flex; align-items: center }
 header { gap: 14px; padding: 12px 8px 16px; flex-wrap: wrap }
 header svg, #alarm { color: var(--ok) }
 h1, h2 { margin: 0; line-height: 1.3 }
@@ -37,7 +41,8 @@ section { border: 1px solid var(--border); border-radius: 9px; background: var(-
 .summary div + div { border-left: 1px solid var(--border) }
 .summary strong { font-size: clamp(22px,2.25vw,34px); display: block; color: var(--text); margin: 2px 0 }
 .grid { grid-template-columns: minmax(0, 2.45fr) minmax(320px, 1fr) }
-.heading { gap: 24px; flex-wrap: wrap; padding: 12px 18px }
+.heading { gap: 12px 24px; flex-wrap: wrap; padding: 12px 18px }
+.chart .heading { gap: 12px }
 .switch, select { border: 1px solid #536375; border-radius: 6px; background: var(--bg) }
 button, select { color: inherit; font: 600 14px "Segoe UI", system-ui, sans-serif; padding: 6px 14px; cursor: pointer }
 select { min-width: 180px; margin-left: 8px }
@@ -99,8 +104,11 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
   #cityPanel td:last-child, #cityPanel th:last-child { padding-left: 2px }
 }
 @media (max-width: 1100px) { .atlas { grid-template-columns: 100% } }
-.legend { gap: 8px 24px; flex-wrap: wrap; padding: 12px 18px; font-size: 13px }
-.legend span::before { content: ""; display: inline-block; margin-right: 6px; width: 14px; height: 10px; border-radius: 2px; vertical-align: middle; background: var(--pass) }
+.legend, .keys { display: flex; align-items: center; gap: 8px 24px; flex-wrap: wrap; padding: 12px 18px; font-size: 13px }
+.legend span::before, .keys span::before { content: ""; display: inline-block; margin-right: 6px; width: 14px; height: 10px; border-radius: 2px; vertical-align: middle; background: var(--key, var(--pass)) }
+.keys { padding-top: 0 }
+#calm { margin: -4px 0 -4px auto; padding: 3px 12px; border: 1px solid #536375; font-size: 13px }
+#calm:disabled { color: #74808a; background: none; box-shadow: none; cursor: default }
 .legend span:nth-child(2)::before { background: var(--drop) }
 .legend span:nth-child(3)::before { background: var(--warn); opacity: .35 }
 .legend span:nth-child(4)::before { background: var(--warn); width: 10px; height: 8px; border-radius: 0; clip-path: polygon(0 0, 100% 0, 50% 100%) }
@@ -148,7 +156,9 @@ footer { text-align: center; padding: 16px }
   .summary strong { font-size: 18px }
   .heading { padding: 12px; gap: 10px }
   .chart h2 { width: 100% }
-  .legend { padding: 10px; font-size: 12px; gap: 8px }
+  .legend, .keys { padding: 10px; font-size: 12px; gap: 8px 12px }
+  .keys { padding-top: 0 }
+  #calm { margin: 0 }
   button { min-width: 50px; padding: 6px 10px }
   select { min-width: 132px }
 }
@@ -179,7 +189,7 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 .fact i.warn { color: var(--warn) }
 
 .plot { min-height: 250px }
-.plot.low { flex: none; min-height: 130px; margin-bottom: 10px }
+.plot.low { flex: none; min-height: 160px; margin-bottom: 10px }
 .plot canvas { cursor: crosshair }
 .pair { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 14px }
 .pair .plot { min-height: 170px }

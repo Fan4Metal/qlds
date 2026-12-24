@@ -357,7 +357,7 @@ class MonitorTests(unittest.TestCase):
             for i, (reason, stamp) in enumerate([("quit", t+5), ("timeout", t+60), ("timeout", t+500)]):
                 h.db.execute("INSERT INTO events(id,kind,start,end,port,reason) VALUES(?,?,?,?,?,?)",
                              (str(i), "disconnect", stamp, stamp, 27960, reason))
-        attack = dict(start=t, end=t+30, peak_mbps=400)
+        attack = dict(start=t, end=t+30, peak_mbps=400, peak_pps=90000)
         def rows(kind, page=0):
             return health.timeline(self.panel.health_path, t+600, 1, kind, page, [attack])
         result = rows("all")
@@ -377,7 +377,7 @@ class MonitorTests(unittest.TestCase):
         self.assertFalse(second["more"])
         self.assertEqual(len(first["rows"]) + len(second["rows"]), 64)
         marks = health.marks(self.panel.health_path, t-3000, t+600, [attack])
-        self.assertEqual(marks["attacks"], [(t, t+30)])
+        self.assertEqual(marks["attacks"], [(t, t+30, 400, 90000)])
         self.assertEqual([m[4] for m in marks["lost"] if m[1] == "disconnect"], ["timeout", "timeout"])
         self.assertEqual((len(marks["lost"]), marks["lost"][-1][0]), (62, t+500))
         later = health.marks(self.panel.health_path, t+40, t+100, [attack])

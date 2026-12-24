@@ -35,7 +35,7 @@
   <div class="grid">
     <section class="chart" id="charts">
       <div class="heading">
-        <h2>Трафик IPv4 и онлайн</h2>
+        <h2>Трафик и онлайн</h2>
         <div class="switch" id="period">
           <button value="5m" aria-pressed="true">5 мин</button><button value="1h">1 ч</button><button value="24h">24 ч</button><button value="7d">7 дн</button><button value="30d">30 дн</button>
         </div>
@@ -45,8 +45,9 @@
         <div class="switch" id="units"><button value="mbps" aria-pressed="true">Мбит/с</button><button value="pps">PPS</button></div>
       </div>
       <div class="plot"><canvas id="traffic" aria-label="Трафик интерфейса. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
-      <div class="legend"><span>Пропущено</span><span>Отброшено</span><span>Возможная атака</span><span title="Наведите на метку, чтобы увидеть события, щелчок закрепляет список">Игроки потеряли связь или сервер замолчал</span></div>
-      <div class="plot low"><canvas id="onlineChart" aria-label="Число игроков. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
+      <div class="legend"><span>Пропущено</span><span>Отброшено</span><span>Возможная атака</span><span title="Наведите на метку, чтобы увидеть события, щелчок закрепляет список">Игроки потеряли связь или сервер замолчал</span><button id="calm" title="Подобрать шкалу по трафику вне атак, пики атак уйдут за верх графика">Шкала без атак</button></div>
+      <div class="plot low"><canvas id="onlineChart" aria-label="Число игроков по серверам. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
+      <div class="keys" id="serverKeys" aria-label="Цвета серверов"></div>
     </section>
     <section class="protection">
       <h2>Защита XDP <small id="iface"></small></h2>

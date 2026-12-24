@@ -9,6 +9,13 @@ const stamp = t => new Date(t * 1000).toLocaleString("ru-RU");
 const ratio = (count, total) => total ? 100 * count / total : null;
 const size = bytes => bytes < 2**30 ? fmt(bytes / 2**20, 0, " МБ") : fmt(bytes / 2**30, 1, " ГБ");
 const HIGH_PING = 120;
+// Choices kept in this browser.
+function saved(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Storage is off. */ }
+}
 
 function row(id, columns, empty = false) {
   const tr = $(id).insertRow();
@@ -45,7 +52,12 @@ const PERIODS = {"5m":300, "1h":3600, "24h":86400, "7d":604800, "30d":2592000};
 const drawTraffic = timeChart($("traffic"), move), drawOnline = timeChart($("onlineChart"), move);
 const drawCpu = timeChart($("cpuChart"), move), drawRam = timeChart($("ramChart"), move);
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
-let latest, past, period = "5m", metric = "mbps", pending, historyTimer;
+// A server keeps its color whoever else is playing.
+const SERVER_COLORS = ["--server1", "--server2", "--server3", "--server4"];
+const chosen = saved("charts") || {};
+let period = Object.hasOwn(PERIODS, chosen.period) ? chosen.period : "5m";
+let metric = chosen.metric === "pps" ? "pps" : "mbps", calm = !!chosen.calm;
+let latest, past, pending, historyTimer;
 // The window chosen by hand: its length and end, null while it follows the time.
 let range = null;
 const chartKey = () => (range ? range.span + ":" + range.to : period) + "&" + metric;
@@ -84,6 +96,9 @@ function controls() {
     button.setAttribute("aria-pressed", String(!range && button.value === period));
   for (const button of $("window").children)
     button.disabled = button.value === "reset" ? !range : button.value === "later" && range?.to == null;
+  for (const button of $("units").children) button.setAttribute("aria-pressed", String(button.value === metric));
+  $("calm").setAttribute("aria-pressed", String(calm));
+  save("charts", {period, metric, calm});
 }
 
 // One line about a yellow mark: when, who, where and why.
@@ -112,36 +127,32 @@ function plot() {
     ({start, kind, port, name, reason, players, steam,
       attack: marks.attacks.some(([a, b]) => a <= start && start <= b + 60)}));
 
-  function notes(t, reach) {
-    const list = [];
-    if (marks?.attacks.some(([a, b]) => a - reach <= t && t <= b + reach)) list.push("⚠ Возможная атака");
-    return list;
-  }
+  const unit = metric === "pps" ? " PPS" : " Мбит/с", digits = metric === "pps" ? 0 : 2;
+  const reach = short || !stored ? 0 : stored.step / 2, attacks = marks?.attacks;
+  $("calm").disabled = !attacks?.some(([a, b]) => b >= from && a <= to);
+  const notes = t => (attacks || []).filter(([a, b]) => a - reach <= t && t <= b + reach)
+    .map(([a, b, mbps, pps]) => "⚠ Возможная атака " + clock(a) + "–" + clock(b) + ", пик " +
+      fmt(metric === "pps" ? pps : mbps, metric === "pps" ? 0 : 1, unit));
 
   if (ready) {
-    const unit = metric === "pps" ? " PPS" : " Мбит/с", digits = metric === "pps" ? 0 : 2;
     const points = short ? latest.points.map(p => [p[0], p[2], p[3]]) :
       stored.traffic.map(p => [middle(p[0]), p[1], p[2]]);
     drawTraffic({points, from, to, title:unit.trim() + days, empty:"Нет данных XDP", floor:1,
       series:[{name:"пропущено", color:color("--pass")}, {name:"отброшено", color:color("--drop")}],
       gap: short ? Math.max(period === "1h" ? 21 : 4, (latest.xdp?.interval || 1) * 3) : stored.step * 1.6,
       format: n => fmt(n, digits, unit), limit: latest.limits[metric === "pps" ? 1 : 0],
-      attacks: marks?.attacks, lost, event: lostEvent,
-      notes: p => [...(p[2] == null ? [] : ["Всего " + fmt(p[1] + p[2], digits, unit)]),
-        ...notes(p[0], short ? 0 : stored.step / 2)]});
+      attacks, reach, calm, lost, event: lostEvent,
+      notes: p => [...(p[2] == null ? [] : ["Всего " + fmt(p[1] + p[2], digits, unit)]), ...notes(p[0])]});
   }
   if (stored) {
-    const points = stored.online.map(([t, n, servers]) => [middle(t), n, servers]);
+    const split = counts => latest.servers.map(s => counts[s.port] || 0);
+    const points = stored.online.map(([t, , counts]) => [middle(t), ...split(counts)]);
     const live = latest.servers.filter(s => s.online);
-    if (short && live.length) {
-      const now = Object.fromEntries(live.map(s => [s.port, playing(s).length]));
-      points.push([to, Object.values(now).reduce((a, b) => a + b, 0), now]);
-    }
+    if (short && live.length) points.push([to, ...split(Object.fromEntries(live.map(s => [s.port, playing(s).length])))]);
     drawOnline({points, from, to, title:"Игроки" + days, empty:"История ещё не накоплена", floor:5,
-      series:[{name:"в игре", color:color("--input")}], gap:stored.step * 1.6, format:n => fmt(n),
-      attacks: marks.attacks,
-      notes: p => Object.entries(p[2]).filter(([, n]) => n).map(([port, n]) =>
-        (latest.servers.find(s => s.port === +port)?.name || port) + " " + n)});
+      series: latest.servers.map((s, i) => ({name:s.name, color:color(SERVER_COLORS[i % SERVER_COLORS.length])})),
+      gap:stored.step * 1.6, format:n => fmt(n), attacks,
+      notes: p => ["Всего " + p.slice(1).reduce((a, b) => a + b, 0)]});
   }
 
   // Every second for the shortest period, stored minutes for the others.
@@ -150,7 +161,7 @@ function plot() {
   if (live ? latest.key === key : stored) {
     const load = live ? latest.load : stored.load.map(([t, ...values]) => [middle(t), ...values]);
     const view = {from, to, empty:"История ещё не накоплена", floor:100, lines:true, format:percent,
-      gap: live ? 4 : stored.step * 1.6, attacks: marks?.attacks};
+      gap: live ? 4 : stored.step * 1.6, attacks};
     drawCpu({...view, title:"CPU, %" + days, points: load.filter(p => p[1] != null).map(p => p.slice(0, 3)),
       series:[{name:"весь сервер", color:color("--pass")}, {name:"самое занятое ядро", color:color("--core")}]});
     drawRam({...view, title:"Память, %" + days, points: load.filter(p => p[3] != null).map(p => [p[0], p[3]]),
@@ -200,6 +211,11 @@ function serverState(s, now) {
 }
 
 function cards(data) {
+  if (!$("serverKeys").children.length) $("serverKeys").append(...data.servers.map((s, i) => {
+    const key = node("span", s.name);
+    key.style.setProperty("--key", "var(" + SERVER_COLORS[i % SERVER_COLORS.length] + ")");
+    return key;
+  }));
   for (const s of data.servers) {
     let card = $("card-" + s.port);
     if (!card) {
@@ -239,10 +255,10 @@ function cards(data) {
 // A click sorts, the next one reverses, the third returns to that order.
 const NUMBERS = ["ping", "kbps"];
 let order = {key:"", down:false};
-try {
-  const saved = JSON.parse(localStorage.getItem("playerSort"));
-  if ($("playerSort").querySelector(`button[value="${CSS.escape(saved.key)}"]`)) order = {key:saved.key, down:!!saved.down};
-} catch { /* Nothing saved or storage is off. */ }
+{
+  const last = saved("playerSort");
+  if (last && $("playerSort").querySelector(`button[value="${CSS.escape(last.key)}"]`)) order = {key:last.key, down:!!last.down};
+}
 
 function compare(a, b) {
   const [x, y] = [a[order.key], b[order.key]], sign = order.down ? -1 : 1;
@@ -265,7 +281,7 @@ $("playerSort").onclick = ev => {
   if (key !== order.key) order = {key, down:first};
   else if (order.down === first) order = {key, down:!first};
   else order = {key:"", down:false};
-  try { localStorage.setItem("playerSort", JSON.stringify(order)); } catch { /* Storage is off. */ }
+  save("playerSort", order);
   sortHeader();
   if (latest) players(latest);
 };
@@ -529,17 +545,19 @@ async function refresh() {
   }
 }
 refresh.id = 0;
+$("calm").onclick = () => {
+  calm = !calm;
+  controls();
+  plot();
+};
 for (const id of ["units", "period"]) {
-  const buttons = Array.from($(id).children);
-  for (const button of buttons) button.onclick = () => {
-    if (id === "units") {
-      metric = button.value;
-      buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
-    } else {
+  for (const button of $(id).children) button.onclick = () => {
+    if (id === "units") metric = button.value;
+    else {
       period = button.value;
       range = null;
-      controls();
     }
+    controls();
     plot();
     refresh();
     loadHistory();
