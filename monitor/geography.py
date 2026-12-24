@@ -1,10 +1,14 @@
 """Daily pseudonymous aggregates. Only the monitor owns this SQLite file."""
 from collections import Counter
+import csv
 import hashlib
+import io
 import ipaddress
+import math
 import re
 import secrets
 import sqlite3
+import statistics
 from pathlib import Path
 
 DENIED = Path("/run/qlds-geoblock/denied")
@@ -37,6 +41,68 @@ def locate(db, ip):
     if not city or lat is None or lon is None:
         return country, city, None, None
     return country, city, round(lat, 1), round(lon, 1)
+
+
+# Small cohorts and identifiers stay out of the downloadable report.
+MIN_PLAYERS = 5
+
+
+def csv_label(value):
+    # Prevent spreadsheet formula evaluation even with a custom location database.
+    value = " ".join(value.split())
+    return "'" + value if value.startswith(("=", "+", "-", "@")) else value
+
+
+def statistics_csv(db, now, days, retention):
+    """Build only anonymous group summaries, independently of the admin UI data."""
+    days = min(days or retention, retention)
+    end = int(now // 86400)
+    since = end - days + 1
+    groups = {}
+
+    def add(kind, label, player, hours, ping, measured):
+        group = groups.setdefault((kind, label), {})
+        totals = group.setdefault(player, [0, 0, 0])
+        totals[0] += hours
+        totals[1] += ping
+        totals[2] += measured
+
+    for player, code, city, seconds, ping, measured in db.execute("""
+        SELECT player, country, city, sum(seconds), sum(ping), sum(measured)
+        FROM plays WHERE day BETWEEN ? AND ? GROUP BY player, country, city
+    """, (since, end)):
+        values = player, seconds / 3600, ping, measured
+        add("Все игроки", "Все локации", *values)
+        add("Страна", code, *values)
+        if city:
+            add("Город", f"{city}, {code}", *values)
+
+    for player, (hours, ping, measured) in groups.get(("Все игроки", "Все локации"), {}).items():
+        band = "До 1 ч" if hours < 1 else "1–5 ч" if hours < 5 else "5–20 ч" if hours < 20 else "От 20 ч"
+        add("Время в игре", band, player, hours, ping, measured)
+        if measured:
+            avg = ping / measured
+            band = ("До 30 мс" if avg < 30 else "30–49 мс" if avg < 50 else
+                    "50–79 мс" if avg < 80 else "80–119 мс" if avg < 120 else "От 120 мс")
+            add("Средний пинг игрока", band, player, hours, ping, measured)
+
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, delimiter=";")
+    writer.writerow(["Период, дней UTC", "Разрез", "Группа", "Уникальные игроки",
+                     "Человеко-часы", "Игроки с пингом", "Средний пинг, мс",
+                     "Медиана пинга, мс", "P90 пинга, мс"])
+    for (kind, label), group in groups.items():
+        if len(group) < MIN_PLAYERS:
+            continue
+        pings = sorted(p / m for _, p, m in group.values() if m)
+        stats = [""] * 4
+        if len(pings) >= MIN_PLAYERS:
+            stats = [len(pings), round(statistics.mean(pings)), round(statistics.median(pings)),
+                     round(pings[math.ceil(0.9 * len(pings)) - 1])]
+        total = sum(v[0] for v in group.values())
+        writer.writerow([days, kind, csv_label(label), len(group),
+                         f"{total:.1f}".replace(".", ","), *stats])
+    return out.getvalue().encode("utf-8-sig")
 
 
 class Geography:
@@ -155,11 +221,25 @@ class Geography:
             SELECT country, sum(samples) FROM denied WHERE day >= ? GROUP BY country
         """, (since,)):
             countries.setdefault(cc, [0, 0, None, 0])[3] = n
-        cities = db.execute("""
-            SELECT country, city, lat, lon, count(DISTINCT player), sum(seconds), sum(ping)/sum(measured)
-            FROM plays WHERE day >= ? AND lat IS NOT NULL GROUP BY country, city, lat, lon
-            ORDER BY sum(seconds) DESC LIMIT 1000
-        """, (since,)).fetchall()
+        # Derive the marker and its roster from the same location-specific
+        # records. A player's last known city may differ from earlier visits.
+        locations = {}
+        for cc, city, lat, lon, pid, active, sec, ping, measured in db.execute("""
+            SELECT country, city, lat, lon, substr(hex(player),1,12),
+                   count(*), sum(seconds), sum(ping), sum(measured)
+            FROM plays WHERE day >= ? AND lat IS NOT NULL
+            GROUP BY country, city, lat, lon, player ORDER BY sum(seconds) DESC
+        """, (since,)):
+            point = locations.setdefault((cc, city, lat, lon), [0, 0, 0, []])
+            point[0] += sec
+            point[1] += ping
+            point[2] += measured
+            point[3].append((pid, active, sec, ping / measured if measured else None))
+        cities, rosters = [], []
+        for place, (sec, ping, measured, roster) in sorted(
+                locations.items(), key=lambda item: -item[1][0])[:1000]:
+            cities.append((*place, len(roster), sec, ping / measured if measured else None))
+            rosters.append(roster)
         # One account across all servers and locations. Keep the day count
         # independent of the number of cities visited on the same day.
         players = db.execute("""
@@ -179,5 +259,6 @@ class Geography:
             ORDER BY t.duration DESC, t.player
         """, (since,)).fetchall()
         last = db.execute("SELECT coalesce(max(ts),0) FROM checkpoint").fetchone()[0]
-        return dict(days=days, players=players, countries=countries, cities=cities, allowed=policy(),
+        return dict(days=days, players=players, countries=countries, cities=cities,
+                    rosters=rosters, allowed=policy(),
                     sampling=0 <= now-last < 150, time=now)

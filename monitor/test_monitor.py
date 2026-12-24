@@ -1,4 +1,6 @@
 import base64
+import csv
+import io
 import importlib.util
 import os
 import sys
@@ -127,12 +129,57 @@ class MonitorTests(unittest.TestCase):
         g.flush(now, lambda ip: ("??", "", None, None))
         all_players = g.report(g.db, now, 0, 730)["players"]
         self.assertEqual(len(all_players), 1)
+        overview = g.report(g.db, now, 0, 730)
+        by_city = {point[1]: roster for point, roster in zip(overview["cities"], overview["rosters"])}
+        self.assertEqual(by_city["Berlin"], [(all_players[0][0], 1, 3, 40)])
+        self.assertEqual(by_city["Warsaw"], [(all_players[0][0], 1, 3, 60)])
+        self.assertEqual(len(g.report(g.db, now, 1, 730)["rosters"]), 1)
         self.assertEqual(all_players[0][1:], ("After", 2, 6, 50, 20001, "Warsaw, PL"))
         today = g.report(g.db, now, 1, 730)["players"][0]
         self.assertEqual(today[0], all_players[0][0])
         self.assertEqual(today[1:5], ("After", 1, 3, 60))
         g.flush(now+731*86400, lambda ip: None)
         self.assertEqual(g.db.execute("SELECT count(*) FROM player_names").fetchone()[0], 0)
+
+    def test_statistics_csv(self):
+        g = geography.Geography(self.panel.path)
+        self.addCleanup(g.db.close)
+        now = time.time()
+        day = int(now//86400)
+        with g.db:
+            for i in range(6):
+                player = f"private-{i}".encode()
+                g.db.execute("INSERT INTO player_names VALUES(?,?,?)", (player, "HiddenNick", now))
+                g.db.execute("INSERT INTO plays VALUES(?,?,?,?,?,?,?,?,?)",
+                             (day, player, "DE", "=Big;City", 52, 13, 3600, (i+1)*36000, 3600))
+                g.db.execute("INSERT INTO plays VALUES(?,?,?,?,?,?,?,?,?)",
+                             (day-1, player, "FR", "Paris", 49, 2, 3600, 72000, 3600))
+                if i < 5:
+                    g.db.execute("INSERT INTO plays VALUES(?,?,?,?,?,?,?,?,?)",
+                                 (day, player, "PL", "Warsaw", 52, 21, 20, 200 if i else 0, 10 if i else 0))
+            g.db.execute("INSERT INTO plays VALUES(?,?,?,?,?,?,?,?,?)",
+                         (day, b"private-1", "XX", "Rare", 5, 6, 60, 0, 0))
+        app = monitor.application(self.panel, b"example-password")
+        self.panel.available = True
+        env = dict(PATH_INFO="/statistics.csv", QUERY_STRING="1")
+        statuses = []
+        def start(status, headers):
+            statuses.append((status, dict(headers)))
+        app(env, start)
+        self.assertEqual(statuses[-1][0], "401 Unauthorized")
+        env["HTTP_AUTHORIZATION"] = "Basic " + base64.b64encode(b"admin:example-password").decode()
+        text = app(env, start)[0].decode("utf-8-sig")
+        self.assertIn("attachment", statuses[-1][1]["Content-Disposition"])
+        for value in ("private-", "HiddenNick", "Rare", "XX", "Paris", b"private-1".hex()[:12].upper()):
+            self.assertNotIn(value, text)
+        rows = list(csv.reader(io.StringIO(text), delimiter=";"))[1:]
+        self.assertTrue(all(int(row[3]) >= 5 for row in rows))
+        groups = {r[2]: r for r in rows}
+        self.assertEqual(groups["Все локации"][3], "6")
+        self.assertEqual(groups["'=Big;City, DE"][5:], ["6", "35", "35", "60"])
+        self.assertEqual(groups["Warsaw, PL"][5:], [""] * 4)
+        env["QUERY_STRING"] = "7"
+        self.assertIn(b"Paris", app(env, start)[0])
 
     def test_history(self):
         g = geography.Geography(self.panel.path)

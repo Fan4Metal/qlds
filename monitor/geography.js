@@ -36,7 +36,55 @@
     $("target").disabled = !weight;
   }
 
+  let selected = "";
+  const cityKey = city => JSON.stringify(city.slice(0,4));
+
+  function renderCity() {
+    const index = report ? report.cities.findIndex(city=>cityKey(city) === selected) : -1;
+    const city = report?.cities[index];
+    if (!city) selected = "";
+    $("citySelect").value = selected;
+    $("cityPanel").hidden = !city;
+    $("countryPanel").hidden = !!city;
+    $("cityRows").replaceChildren();
+    if (!city) return;
+    show("cityTitle", city[1] + ", " + city[0] + " · " + city[4]);
+    const players = new Map(report.players.map(([id,name])=>[id,name]));
+    for (const [id,days,seconds,ping] of report.rosters[index]) {
+      const row = $("cityRows").insertRow();
+      const nickname = row.insertCell();
+      nickname.textContent = players.get(id) || "—";
+      const code = document.createElement("small");
+      code.textContent = id;
+      nickname.append(code);
+      row.insertCell().textContent = days;
+      row.insertCell().textContent = duration(seconds);
+      row.insertCell().textContent = fmt(ping,0," мс");
+    }
+  }
+
+  function selectCity(key) {
+    selected = key;
+    focus = null;
+    renderCity();
+    $("cityPanel").querySelector(".scroll").scrollTop = 0;
+    paint();
+  }
+
+  $("clearCity").onclick = () => selectCity("");
+  $("citySelect").onchange = ev => {
+    const city = report?.cities.find(c=>cityKey(c) === ev.target.value);
+    if (city) view(Math.max(zoom, 4),city[3],city[2]);
+    selectCity(ev.target.value);
+  };
+
+  function duration(seconds) {
+    if (seconds < 60) return fmt(Math.floor(seconds),0," с");
+    return Math.floor(seconds/3600) + " ч " + Math.floor(seconds%3600/60) + " мин";
+  }
+
   function describe(city) {
+    city ??= report?.cities.find(c=>cityKey(c) === selected);
     show("city", city ? city[1] + ", " + city[0] + " · игроков " + city[4] + " · " +
       fmt(city[5]/3600,2," ч") + " · пинг " + fmt(city[6],0," мс") :
       "Размер точки — время в игре. Выберите город на карте.");
@@ -68,10 +116,16 @@
       dots.push({a,b,r,city});
       ctx.beginPath();
       ctx.arc(a,b,r,0,Math.PI*2);
-      ctx.fillStyle = "#37e4b79c";
+      ctx.fillStyle = cityKey(city) === selected ? "#81c5ff" : "#37e4b79c";
       ctx.fill();
       ctx.strokeStyle = "#76fdd8";
       ctx.stroke();
+      if (cityKey(city) === selected) {
+        ctx.beginPath();
+        ctx.arc(a,b,r+4,0,Math.PI*2);
+        ctx.strokeStyle = "#b8dfff";
+        ctx.stroke();
+      }
     }
     if (zoom >= 3) {
       ctx.font = "12px Segoe UI, sans-serif";
@@ -79,13 +133,15 @@
       ctx.strokeStyle = "#090c10";
       ctx.fillStyle = "#e6f4ff";
       const boxes = [];
-      for (const {a,b,r,city} of dots) {
+      for (const dot of dots) {
+        const {a,b,r,city} = dot;
         const length = ctx.measureText(city[1]).width;
         const left = a+r+length+8 < w ? a+r+4 : a-r-4-length;
         if (b < 9 || b > h-9 || left < 0 || (left+length > w-52 && b < 128)) continue;
         if (boxes.some(([x1,x2,y])=>Math.abs(b-y)<16 && left<x2 && left+length>x1)) continue;
         if (dots.some(d=>Math.abs(d.b-b)<d.r+6 && d.a+d.r>left && d.a-d.r<left+length)) continue;
-        boxes.push([left-4,left+length+4,b]);
+        dot.label = [left-4,left+length+4,b];
+        boxes.push(dot.label);
         ctx.strokeText(city[1],left,b+4);
         ctx.fillText(city[1],left,b+4);
       }
@@ -102,8 +158,10 @@
   function inspect(ev) {
     const d = dot => Math.hypot(ev.offsetX-dot.a, ev.offsetY-dot.b);
     const hit = dots.filter(dot=>d(dot)<=dot.r+5).sort((a,b)=>d(a)-d(b))[0];
-    focus = hit?.city;
+    focus = hit?.city ?? dots.find(({label}) => label && ev.offsetX >= label[0] &&
+      ev.offsetX <= label[1] && Math.abs(ev.offsetY-label[2]) <= 8)?.city;
     describe(focus);
+    return focus;
   }
   // Coordinates use fractions of the canvas, independent of pixel density.
   const pointers = new Map();
@@ -160,8 +218,12 @@
     transform(after.gap/before.gap, before.center, after.center);
   };
   map.onpointerup = ev => {
-    if (pointers.delete(ev.pointerId) && !dragged) inspect(ev);
+    if (pointers.delete(ev.pointerId) && !dragged) {
+      const hit = inspect(ev);
+      if (hit) selectCity(cityKey(hit));
+    }
   };
+  map.onpointerleave = () => { if (!pointers.size) describe(null); };
   map.onpointercancel = map.onlostpointercapture = ev => pointers.delete(ev.pointerId);
   map.addEventListener("wheel", ev => {
     if (!ev.deltaY || (zoom === 1 && ev.deltaY > 0)) return;
@@ -202,9 +264,8 @@
     show("uniqueCount", term ? rows.length + " из " + report.players.length : rows.length);
     $("uniqueRows").replaceChildren();
     rows.forEach(([id,name,days,seconds,ping,last,place],i) => {
-      const duration = Math.floor(seconds/3600) + " ч " + Math.floor(seconds%3600/60) + " мин";
       row("uniqueRows", [i+1,name || "—",id,place === "??" ? "—" : place,days,
-        seconds < 60 ? fmt(seconds,0," с") : duration,fmt(ping,0," мс"),
+        duration(seconds),fmt(ping,0," мс"),
         new Date(last*86400000).toLocaleDateString("ru-RU",{timeZone:"UTC"})]);
     });
     if (!rows.length) row("uniqueRows",[term ? "Ничего не найдено" : "За период нет игроков"],true);
@@ -219,6 +280,7 @@
     clearTimeout(timer);
     const period = $("days").value;
     $("uniqueDays").value = period;
+    $("download").hidden = true;
     try {
       if (!world) world = await (await fetch("/world.json")).json();
       const response = await fetch("/geography?" + period);
@@ -227,6 +289,12 @@
       if (!data) throw Error();
       report = data;
       focus = null;
+      const cities = [...data.cities].sort((a,b)=>a[1].localeCompare(b[1],"ru"));
+      $("citySelect").replaceChildren(new Option("Все города",""),
+        ...cities.map(c=>new Option(c[1]+", "+c[0]+" · "+c[4],cityKey(c))));
+      renderCity();
+      $("download").href = "/statistics.csv?" + period;
+      $("download").hidden = false;
       uniquePlayers();
       rank();
       paint();
@@ -244,7 +312,11 @@
         (data.sampling ? "" : "Нет свежей выборки геоблока. ") +
         "* UDP DROP — сумма минутных выборок адресов, возможны повторы и подмена IP. На карте только игроки, без зрителей. Контуры Natural Earth.");
     } catch {
+      if (period !== $("days").value) return;
       report = null;
+      $("download").hidden = true;
+      $("citySelect").replaceChildren(new Option("Все города",""));
+      renderCity();
       ctx.clearRect(0,0,map.clientWidth,map.clientHeight);
       $("uniqueRows").replaceChildren();
       $("countries").replaceChildren();

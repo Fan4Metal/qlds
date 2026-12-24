@@ -66,6 +66,8 @@
         <option value="0">Весь период</option>
       </select>
       <div class="switch" id="region"><button aria-pressed="true">Мир</button><button>Европа</button></div>
+      <select id="citySelect" aria-label="Игроки по городу"><option value="">Все города</option></select>
+      <a id="download" download hidden>Скачать сводку CSV</a>
     </div>
     <div class="atlas">
       <div>
@@ -81,11 +83,23 @@
         <label>Площадка <select id="target" aria-label="Сравнить площадки"></select></label>
         <p id="distance"></p>
       </div>
-      <div class="scroll"><table>
+      <div id="cityPanel" hidden>
+        <div class="city-title">
+          <h3 id="cityTitle" aria-live="polite"></h3>
+          <button id="clearCity">Все страны</button>
+        </div>
+        <div class="scroll"><table>
+          <thead><tr><th>Ник · локальный ID</th><th>Дней</th><th>Время</th><th>Ср. пинг</th></tr></thead>
+          <tbody id="cityRows"></tbody>
+        </table></div>
+        <small>Только игры из выбранного города за этот период.</small>
+      </div>
+      <div class="scroll" id="countryPanel"><table>
         <thead><tr><th>Страна</th><th>В списке</th><th>Игроки</th><th>Часы</th><th>Пинг</th><th>UDP DROP*</th></tr></thead>
         <tbody id="countries"></tbody>
       </table></div>
     </div>
+    <small id="exportNote">CSV за выбранный период включает все локации, группы по времени игры и пингу. Без ников и идентификаторов. В выгрузку входят группы от 5 игроков.</small>
     <small id="geoStatus"></small>
   </section>
   <section id="unique">

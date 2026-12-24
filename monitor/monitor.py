@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 
-from geography import Geography, locate
+from geography import Geography, locate, statistics_csv
 
 SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM"}
 ROOT = Path(__file__).parent
@@ -116,7 +116,7 @@ class Monitor:
         self.report_lock = threading.Lock()
         self.reports = {}
 
-    def report(self, period):
+    def report(self, period, export=False):
         if not self.available or period not in ("1", "7", "30", "90", "365", "0"):
             return b"null"
         # Query only when a browser is open. Keep long date ranges off the
@@ -124,9 +124,11 @@ class Monitor:
         with self.report_lock:
             now = time.time()
             stamp, body = self.reports.get(period, (0, None))
-            if now - stamp >= 30:
+            if export or now - stamp >= 30:
                 db = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
                 try:
+                    if export:
+                        return statistics_csv(db, now, int(period), self.retention)
                     data = Geography.report(db, now, int(period), self.retention)
                     body = json.dumps(data).encode()
                     self.reports[period] = now, body
@@ -261,6 +263,17 @@ def application(monitor, password):
                 start("503 Service Unavailable", headers)
                 return [b""]
             mime = "application/json"
+        elif path == "/statistics.csv":
+            period = env["QUERY_STRING"]
+            body = monitor.report(period, export=True)
+            if body == b"null":
+                start("503 Service Unavailable", headers)
+                return [b""]
+            days = min(int(period) or monitor.retention, monitor.retention)
+            filename = f"ql-statistics-{time.strftime('%Y-%m-%d', time.gmtime())}-{days}d.csv"
+            start("200 OK", headers + [("Content-Type", "text/csv; charset=utf-8"),
+                                      ("Content-Disposition", f'attachment; filename="{filename}"')])
+            return [body]
         elif path == "/geography":
             body = monitor.report(env["QUERY_STRING"])
             mime = "application/json"
