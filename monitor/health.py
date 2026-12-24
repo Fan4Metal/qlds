@@ -106,6 +106,9 @@ class Health:
         if not server["online"]:
             if prev:
                 self.servers.pop(port)
+            # An empty server restarts itself (sv_idleExit), so its gaps are
+            # routine and would push real events out of the bounded log.
+            if prev and prev[1]:
                 self.db.execute("""
                     INSERT OR IGNORE INTO events(id,kind,start,end,port,host,core,players)
                     VALUES (?, 'gap', ?, ?, ?, ?, ?, ?)

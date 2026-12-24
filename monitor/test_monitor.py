@@ -160,14 +160,27 @@ class MonitorTests(unittest.TestCase):
         self.panel.health.db.close()
         self.panel.health = None
         self.panel.collect(now)
+        # The server was empty: its restart is not an event.
         result = health.timeline(self.panel.health_path, now+14, 24, "all", 0)
         self.assertEqual(result["counts"]["disconnects"], 4)
         self.assertEqual(result["counts"]["timeouts"], 1)
-        self.assertEqual(sum(r["kind"] == "gap" for r in result["rows"]), 1)
+        self.assertFalse([r for r in result["rows"] if r["kind"] == "gap"])
         self.assertNotIn("private text", str(result))
         self.assertNotIn(str(player.steam_id), str(result))
         self.assertEqual({r["reason"] for r in result["rows"]},
-                         {None, "kick", "timeout", "quit", "unknown"})
+                         {"kick", "timeout", "quit", "unknown"})
+
+    def test_gap_only_with_players(self):
+        t = 10000000
+        h = health.Health(self.panel.health_path)
+        self.addCleanup(h.db.close)
+        with patch.object(health, "counters", return_value={}):
+            for port, players in ((27960, []), (27961, [{}, {}])):
+                h.update(t, [dict(port=port, time=t, players=players, online=True)])
+                for delta in (11, 12):
+                    h.update(t+delta, [dict(port=port, online=False)])
+        rows = health.timeline(self.panel.health_path, t+12, 1, "gap", 0)["rows"]
+        self.assertEqual([(r["port"], r["players"]) for r in rows], [(27961, 2)])
 
     def test_cpu_episodes(self):
         t = 10000000
