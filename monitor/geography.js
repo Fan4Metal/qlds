@@ -126,10 +126,7 @@
       .map(c => ({city:c, name:c[1], cc:c[0], count:c[4], seconds:c[5], ping:c[6]}));
     for (const c of sortCities(rows)) {
       const tr = row("cities", ["", c.cc, c.count, duration(c.seconds), fmt(c.ping,0," мс")]);
-      tr.cells[0].append(link(c.name, () => {
-        view(Math.max(zoom, 6), project(c.city[2], c.city[3]));
-        selectCity(c.city);
-      }));
+      tr.cells[0].append(link(c.name, () => openCity(c.city)));
     }
     if (!rows.length) row("cities", ["За период нет городов"], true);
   }
@@ -157,6 +154,36 @@
     lists();
     $("rosterPanel").scrollTop = 0;
     paint();
+  }
+  // From a player to their city. The chosen period may be too short to have it on the map.
+  const longest = $("days").options[$("days").options.length-1].value;
+  async function showCity(name, id) {
+    if (cardView.open) cardView.close();
+    location.hash = "geography";
+    openTab();
+    $("map").scrollIntoView({block:"nearest"});
+    const find = () => {
+      const same = (report?.cities || []).filter(c => cityName(c) === name);
+      // Namesakes are told apart by the player.
+      return same.find(c => report.rosters[report.cities.indexOf(c)].some(([player]) => player === id)) || same[0];
+    };
+    if (!find() && $("days").value !== longest) {
+      $("days").value = longest;
+      await load();
+    }
+    const city = find();
+    if (city) openCity(city);
+    else if (report) show("geoStatus", "Города " + name + " нет на карте.");
+  }
+  window.cityLink = (name, id) => {
+    const button = link(name, () => showCity(name, id));
+    button.title = "Показать на карте";
+    return button;
+  };
+
+  function openCity(city) {
+    view(Math.max(zoom, 6), project(city[2], city[3]));
+    selectCity(city);
   }
   function selectCountry(cc) {
     [list, country, selected] = ["cities", cc, ""];
@@ -363,6 +390,9 @@
     rows.forEach((p,i) => {
       const tr = row("uniqueRows", [i+1,"","",p.place || "—",p.days,duration(p.seconds),fmt(p.ping,0," мс"),""]);
       tr.cells[1].append(nick(p.name, p.id));
+      // Several cities of the last day are listed together, a country alone has no point.
+      if (p.place) tr.cells[3].replaceChildren(...p.place.split(" / ").flatMap((name,i) =>
+        [i ? " / " : "", name.includes(", ") ? cityLink(name, p.id) : name]));
       tr.cells[2].append(account(p.id));
       tr.cells[6].classList.toggle("warn", p.ping >= HIGH_PING);
       tr.dataset.id = p.id;

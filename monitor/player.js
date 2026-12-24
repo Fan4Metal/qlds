@@ -148,9 +148,11 @@ function playerHistory(data) {
     row("playerServers", [serverName(port), games, duration(seconds), percent(ratio(seconds, played))]);
   if (!data.servers.length) row("playerServers", ["Записи о сессиях ещё не накоплены"], true);
   $("playerCities").replaceChildren();
-  for (const [city, country, days, seconds, last] of data.cities)
-    row("playerCities", [[city, country === "??" ? "" : country].filter(Boolean).join(", ") || "Неизвестно",
-      days, duration(seconds), utcDay(last)]);
+  for (const [city, country, days, seconds, last] of data.cities) {
+    const place = [city, country === "??" ? "" : country].filter(Boolean).join(", ") || "Неизвестно";
+    const tr = row("playerCities", [place, days, duration(seconds), utcDay(last)]);
+    if (city) tr.cells[0].replaceChildren(cityLink(place, cardId));
+  }
 
   $("playerSessions").replaceChildren();
   for (const [start, end, port, seconds, ping] of data.sessions) {
