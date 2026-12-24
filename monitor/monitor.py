@@ -386,6 +386,7 @@ def application(monitor, password):
     auth = b"Basic " + base64.b64encode(b"admin:" + password)
     files = {path: ((ROOT / name).read_bytes(), mime) for path, name, mime in [
         ("/", "index.html", "text/html"), ("/style.css", "style.css", "text/css"),
+        ("/favicon.svg", "favicon.svg", "image/svg+xml"),
         ("/chart.js", "chart.js", "text/javascript"),
         ("/dashboard.js", "dashboard.js", "text/javascript"),
         ("/geography.js", "geography.js", "text/javascript"),

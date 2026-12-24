@@ -528,7 +528,7 @@ class MonitorTests(unittest.TestCase):
         for path, query, status in [("/history", "7d&pps", "200 OK"), ("/history", "2h&pps", "400 Bad Request"),
                                     ("/history", "7d&ts", "400 Bad Request"),
                                     ("/events", "24&problems&0", "200 OK"), ("/events", "24&x&0", "400 Bad Request"),
-                                    ("/chart.js", "", "200 OK")]:
+                                    ("/chart.js", "", "200 OK"), ("/favicon.svg", "", "200 OK")]:
             app(dict(env, PATH_INFO=path, QUERY_STRING=query), start)
             self.assertEqual(statuses[-1], status, (path, query))
 
