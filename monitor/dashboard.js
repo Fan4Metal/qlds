@@ -179,6 +179,42 @@ function cards(data) {
   }
 }
 
+// Without a column the rows keep the order of the server slots and stay in place.
+// A click sorts, the next one reverses, the third returns to that order.
+const NUMBERS = ["ping", "kbps"];
+let order = {key:"", down:false};
+try {
+  const saved = JSON.parse(localStorage.getItem("playerSort"));
+  if ($("playerSort").querySelector(`button[value="${CSS.escape(saved.key)}"]`)) order = {key:saved.key, down:!!saved.down};
+} catch { /* Nothing saved or storage is off. */ }
+
+function compare(a, b) {
+  const [x, y] = [a[order.key], b[order.key]], sign = order.down ? -1 : 1;
+  // Missing values stay at the bottom in both directions.
+  if (x == null || x === "" || y == null || y === "") return (x == null || x === "") - (y == null || y === "");
+  return sign * (NUMBERS.includes(order.key) ? x - y : x.localeCompare(y, "ru", {numeric:true}));
+}
+function sortHeader() {
+  for (const button of $("playerSort").querySelectorAll("button")) {
+    const active = order.key && button.value === order.key;
+    if (active) button.parentElement.setAttribute("aria-sort", order.down ? "descending" : "ascending");
+    else button.parentElement.removeAttribute("aria-sort");
+  }
+}
+$("playerSort").onclick = ev => {
+  const key = ev.target.closest("button")?.value;
+  if (key == null) return;
+  // Numbers start with the largest, text with the first letter.
+  const first = NUMBERS.includes(key);
+  if (key !== order.key) order = {key, down:first};
+  else if (order.down === first) order = {key, down:!first};
+  else order = {key:"", down:false};
+  try { localStorage.setItem("playerSort", JSON.stringify(order)); } catch { /* Storage is off. */ }
+  sortHeader();
+  if (latest) players(latest);
+};
+sortHeader();
+
 function players(data) {
   const select = $("server");
   if (select.options.length === 1) {
@@ -191,7 +227,7 @@ function players(data) {
   show("spec", live.length ? "+ " + (everyone - active) + " наблюдают" : "Серверы недоступны");
   const chosen = live.filter(s => !select.value || s.port === +select.value);
   const list = chosen.flatMap(s => s.players.map(p => ({...p, server:s.name})));
-  list.sort((a, b) => (b.kbps ?? -1) - (a.kbps ?? -1));
+  if (order.key) list.sort(compare);
   $("players").replaceChildren();
   list.forEach((p, i) => {
     const tr = row("players", [i + 1, p.name + (p.team === "spectator" ? " (набл.)" : ""),
