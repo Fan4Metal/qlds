@@ -78,7 +78,6 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 }
 #city { padding: 10px 0; color: var(--ok) }
 #distance { margin: 8px 0 }
-#target { max-width: 62%; min-width: 0 }
 #geoStatus { display: block; padding: 6px 18px 0 }
 #download { margin-left: auto; text-decoration: none; font-weight: 600; font-size: 14px; padding: 7px 14px; border: 1px solid #347766; border-radius: 6px; background: #12362f; color: var(--ok) }
 #download:hover { background: #19493e }

@@ -9,7 +9,7 @@
     ["Хельсинки",60.17,24.94], ["Амстердам",52.37,4.90], ["Стамбул",41.01,28.98],
     ["Алматы",43.24,76.95]
   ];
-  let world, report, dots = [], sites = [], focus, timer;
+  let world, report, dots = [], focus, timer;
   let zoom = 1, centerLon = 0, centerLat = 0;
   const rad = n => n * Math.PI / 180;
   function distance(lat, lon, a, b) {
@@ -18,26 +18,17 @@
     return 12742 * Math.asin(Math.sqrt(Math.min(1,h)));
   }
   function rank() {
-    const selected = $("target").value;
     const cities = report.cities;
     const weight = cities.reduce((sum,c) => sum+c[5],0);
+    if (!weight) return show("distance", "Пока нет игрового времени с координатами.");
     // GeoIP often names a district or a suburb: the big city stands for them.
     const near = cities.slice(0,100).filter(c =>
       !presets.some(([,lat,lon]) => distance(lat,lon,c[2],c[3]) < 50));
-    sites = [...presets, ...near.map(([cc,name,lat,lon]) => [name + ", " + cc,lat,lon])].map(([name,lat,lon]) => {
-      const km = cities.reduce((sum,c) => sum + c[5]*distance(lat,lon,c[2],c[3]),0);
-      return {name,lat,lon,km:weight ? km/weight : null};
-    }).sort((a,b)=>a.km-b.km);
-    $("target").replaceChildren(...sites.map(s=>new Option(s.name + " · " + fmt(s.km,0," км"),s.name)));
-    if (sites.some(s=>s.name === selected)) $("target").value = selected;
-    $("target").disabled = !weight;
-    compare();
-  }
-  function compare() {
-    const best = sites[0], site = sites[$("target").selectedIndex];
-    show("distance", site?.km == null ? "Пока нет игрового времени с координатами." :
-      "Среднее расстояние до игроков: " + fmt(site.km,0," км") + ". Ближе всего — " + best.name +
-      (site === best ? "." : ", " + fmt(best.km,0," км") + "."));
+    const [first, second, third] = [...presets, ...near.map(c => c.slice(1,4))].map(([name,lat,lon]) =>
+      [name, cities.reduce((sum,c) => sum + c[5]*distance(lat,lon,c[2],c[3]),0) / weight]
+    ).sort((a,b) => a[1]-b[1]).map(([name,km]) => [name, fmt(km,0," км")]);
+    show("distance", `Ближе всего к игрокам: ${first[0]}, в среднем ${first[1]}. ` +
+      `Дальше: ${second.join(", ")}, и ${third.join(", ")}.`);
   }
 
   let selected = "";
@@ -161,12 +152,6 @@
         ctx.fillText(city[1],left,b+4);
       }
     }
-    const site = sites[$("target").selectedIndex];
-    if (site && site.km != null) {
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "#ffb13e";
-      ctx.strokeRect(x(site.lon)-6,y(site.lat)-6,12,12);
-    }
     describe(focus);
   }
 
@@ -262,7 +247,6 @@
     } else return;
     ev.preventDefault();
   };
-  $("target").onchange = () => { compare(); paint(); };
   window.addEventListener("resize",paint);
   view(1,0,0);
 
@@ -334,7 +318,6 @@
       ctx.clearRect(0,0,map.clientWidth,map.clientHeight);
       $("uniqueRows").replaceChildren();
       $("countries").replaceChildren();
-      $("target").replaceChildren();
       show("city","");
       show("distance","");
       show("uniqueCount","—");
