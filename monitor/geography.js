@@ -59,7 +59,7 @@
     for (const [id,days,seconds,ping] of report.rosters[index]) {
       const row = $("cityRows").insertRow();
       const nickname = row.insertCell();
-      nickname.textContent = players.get(id) || "—";
+      nickname.append(nick(players.get(id), id));
       const code = document.createElement("small");
       code.append(account(id));
       nickname.append(code);
@@ -83,11 +83,6 @@
     if (city) view(Math.max(zoom, 4),city[3],city[2]);
     selectCity(ev.target.value);
   };
-
-  function duration(seconds) {
-    if (seconds < 60) return fmt(Math.floor(seconds),0," с");
-    return Math.floor(seconds/3600) + " ч " + Math.floor(seconds%3600/60) + " мин";
-  }
 
   function describe(city) {
     city ??= report?.cities.find(c=>cityKey(c) === selected);
@@ -263,9 +258,10 @@
     show("uniqueCount", term ? rows.length + " из " + report.players.length : rows.length);
     $("uniqueRows").replaceChildren();
     rows.forEach(([id,name,days,seconds,ping,last,place],i) => {
-      const tr = row("uniqueRows", [i+1,name || "—","",place === "??" ? "—" : place,days,
+      const tr = row("uniqueRows", [i+1,"","",place === "??" ? "—" : place,days,
         duration(seconds),fmt(ping,0," мс"),
         new Date(last*86400000).toLocaleDateString("ru-RU",{timeZone:"UTC"})]);
+      tr.cells[1].append(nick(name, id));
       tr.cells[2].append(account(id));
     });
     if (!rows.length) row("uniqueRows",[term ? "Ничего не найдено" : "За период нет игроков"],true);

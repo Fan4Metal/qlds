@@ -278,14 +278,36 @@ function players(data) {
   const chosen = live.filter(s => !select.value || s.port === +select.value);
   const list = chosen.flatMap(s => s.players.map(p => ({...p, server:s.name})));
   if (order.key) list.sort(compare);
-  $("players").replaceChildren();
-  list.forEach((p, i) => {
-    const tr = row("players", [i + 1, p.name + (p.team === "spectator" ? " (набл.)" : ""),
-      p.server, p.ip || "—", p.steam, p.location || "—", fmt(p.ping, 0, " мс"), fmt(p.kbps, 1)]);
-    if (p.ping >= HIGH_PING) tr.cells[6].className = "warn";
-  });
-  if (!list.length) row("players", [chosen.length ? "Нет игроков" : "Нет свежих данных minqlx"], true);
+  playerTable(list, chosen.length ? "Нет игроков" : "Нет свежих данных minqlx");
   show("detail", data.geo ? "" : "База GeoIP не подключена, города неизвестны.");
+}
+
+// Rows are kept and updated in place, like those of the bans: they have a button.
+const playerRows = new Map();
+function playerTable(list, empty) {
+  const body = $("players"), keys = list.map(p => p.server + " " + p.steam);
+  for (const tr of [...body.rows]) if (!keys.includes(tr.dataset.key)) {
+    tr.remove();
+    playerRows.delete(tr.dataset.key);
+  }
+  list.forEach((p, i) => {
+    let tr = playerRows.get(keys[i]);
+    if (!tr) {
+      tr = document.createElement("tr");
+      tr.dataset.key = keys[i];
+      for (let n = 0; n < 8; n++) tr.insertCell();
+      tr.cells[1].append(nick(p.name, p.steam), node("span", ""));
+      playerRows.set(keys[i], tr);
+    }
+    if (body.rows[i] !== tr) body.insertBefore(tr, body.rows[i] || null);
+    const [button, note] = tr.cells[1].children;
+    if (button.textContent !== p.name) button.replaceWith(nick(p.name, p.steam));
+    note.textContent = p.team === "spectator" ? " (набл.)" : "";
+    const cells = [i + 1, null, p.server, p.ip || "—", p.steam, p.location || "—", fmt(p.ping, 0, " мс"), fmt(p.kbps, 1)];
+    cells.forEach((text, n) => { if (text != null && tr.cells[n].textContent !== String(text)) tr.cells[n].textContent = text; });
+    tr.cells[6].className = p.ping >= HIGH_PING ? "warn" : "";
+  });
+  if (!list.length) row("players", [empty], true);
 }
 
 function render(data) {
@@ -334,6 +356,7 @@ function render(data) {
   cards(data);
   players(data);
   banned(data);
+  playerNow();
   plot();
 }
 
@@ -425,6 +448,7 @@ function eventRow(id, e, full) {
   const cells = [stamp(e.start), kinds[e.kind], server, e.name || "—", describeEvent(e)];
   if (full) cells.push(percent(e.host), percent(e.core), lasting ? fmt(e.end - e.start, 1, " с") : "—");
   const tr = row(id, cells);
+  if (e.steam) tr.cells[3].replaceChildren(nick(e.name, e.steam));
   if (e.kind === "attack") tr.cells[1].className = "warn";
   if (e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) tr.cells[4].className = "warn";
   if (full && e.host >= 95) tr.cells[5].className = "warn";

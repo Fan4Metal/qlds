@@ -2,7 +2,7 @@ FROM python:3.13-slim
 WORKDIR /app
 RUN pip install --no-cache-dir waitress==3.0.2 maxminddb==2.8.2 \
     && mkdir /data && touch /data/.volume && chown 1000:1000 /data
-COPY bootstrap.py monitor.py health.py history.py notify.py geography.py geography.js world.json index.html chart.js dashboard.js style.css favicon.svg ./
+COPY bootstrap.py monitor.py health.py history.py notify.py geography.py geography.js world.json index.html chart.js dashboard.js player.js style.css favicon.svg ./
 # Large GROUP BY queries can spill to disk. The root filesystem is read-only.
 ENV SQLITE_TMPDIR=/data
 USER 1000:1000

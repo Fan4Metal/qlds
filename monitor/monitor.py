@@ -3,6 +3,7 @@ import base64
 from collections import deque
 from functools import lru_cache
 import hmac
+from http.client import HTTPException
 import json
 import logging
 import math
@@ -14,10 +15,11 @@ import socket
 import sqlite3
 import threading
 import time
+from urllib.request import Request, urlopen
 
 from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
-from health import Health, marks, memory, timeline
+from health import Health, departures, marks, memory, timeline
 import history
 from notify import Alerts, Telegram
 
@@ -27,6 +29,7 @@ PLAYERS = Path("/run/ql-players")
 XDP = Path("/run/xdp-rate-monitor")
 ARCHIVE = Path("/data/incidents.json")
 CONFIG = Path("/config")
+QLSTATS = "https://qlstats.net/elo/"
 
 
 def read(path):
@@ -136,6 +139,7 @@ class Monitor:
         self.available = False
         self.report_lock = threading.Lock()
         self.reports = {}
+        self.ratings = {}
 
     def report(self, period, export=False):
         if not self.available or period not in ("1", "7", "30", "90", "365", "0"):
@@ -156,6 +160,36 @@ class Monitor:
                 finally:
                     db.close()
             return body
+
+    def card(self, account):
+        """One player: the history of games with the reasons of leaving, as JSON or None."""
+        now = time.time()
+        db = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
+        try:
+            data = Geography.card(db, account, now)
+        finally:
+            db.close()
+        if data:
+            data["departures"] = departures(self.health_path, data["steam"]) if data["steam"] and self.health else []
+        return data and json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode()
+
+    def rating(self, steam):
+        """Elo of one player from QLStats, asked for by the button on the card."""
+        now = time.time()
+        # Repeated clicks must not reach the public service.
+        known = self.ratings.get(steam)
+        if not known or now - known[0] >= 600:
+            request = Request(QLSTATS + steam, headers={"User-Agent": "Mozilla/5.0 (qlds monitor)"})
+            with urlopen(request, timeout=6) as response:
+                data = json.loads(response.read(65536))
+            found = next((p for p in data["players"] if p["steamid"] == steam), {})
+            # A mode without games has a placeholder of 900.
+            modes = [(mode, value["elo"], value["games"]) for mode, value in found.items()
+                     if isinstance(value, dict) and value.get("games")]
+            known = now, sorted(modes, key=lambda mode: -mode[2])
+            fresh_ones = {key: value for key, value in list(self.ratings.items()) if now - value[0] < 600}
+            self.ratings = {**fresh_ones, steam: known}
+        return json.dumps(dict(time=known[0], modes=known[1])).encode()
 
     @lru_cache(maxsize=256)
     def lookup(self, ip):
@@ -389,6 +423,7 @@ def application(monitor, password):
         ("/chart.js", "chart.js", "text/javascript"),
         ("/dashboard.js", "dashboard.js", "text/javascript"),
         ("/geography.js", "geography.js", "text/javascript"),
+        ("/player.js", "player.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                ("Referrer-Policy", "no-referrer"),
@@ -461,6 +496,31 @@ def application(monitor, password):
             start("200 OK", headers + [("Content-Type", "text/csv; charset=utf-8"),
                                       ("Content-Disposition", f'attachment; filename="{filename}"')])
             return [body]
+        elif path == "/player":
+            account = re.fullmatch(r"[0-9]{17}|[0-9A-F]{12}", env["QUERY_STRING"])
+            if not account or not monitor.available:
+                start("503 Service Unavailable" if account else "400 Bad Request", headers)
+                return [b""]
+            body = monitor.card(account[0])
+            if not body:
+                start("404 Not Found", headers)
+                return [b""]
+            mime = "application/json"
+        elif path == "/rating":
+            # Only the panel itself may make this server ask QLStats.
+            if env.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin":
+                start("403 Forbidden", headers)
+                return [b""]
+            if not re.fullmatch(r"[0-9]{17}", env["QUERY_STRING"]):
+                start("400 Bad Request", headers)
+                return [b""]
+            try:
+                body = monitor.rating(env["QUERY_STRING"])
+            except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
+                logging.warning("QLStats unavailable: %s", type(error).__name__)
+                start("502 Bad Gateway", headers)
+                return [b""]
+            mime = "application/json"
         elif path == "/geography":
             body = monitor.report(env["QUERY_STRING"])
             mime = "application/json"

@@ -59,12 +59,15 @@ class Health:
             PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS events(
                 id TEXT PRIMARY KEY, kind TEXT, start REAL, end REAL, peak_at REAL,
-                port INTEGER, name TEXT, reason TEXT, host REAL, core REAL, players INTEGER
+                port INTEGER, name TEXT, reason TEXT, host REAL, core REAL, players INTEGER, steam TEXT
             );
             CREATE INDEX IF NOT EXISTS by_end ON events(end);
             -- Earlier versions also logged restarts of empty servers.
             DELETE FROM events WHERE kind='gap' AND players=0;
         """)
+        # Databases made before the panel had player cards.
+        if "steam" not in {c[1] for c in self.db.execute("PRAGMA table_info(events)")}:
+            self.db.execute("ALTER TABLE events ADD COLUMN steam TEXT")
         self.last = None
         self.last_time = 0
         self.cpu = None
@@ -133,16 +136,23 @@ class Health:
         if prev and prev[0] == server["time"]:
             return
         previous_stamp = prev[0] if prev else 0
+        # The game reports a departure by nickname. Look the account up among those
+        # who were just there, unless several of them share the name.
+        accounts = dict(prev[2]) if prev else {}
+        for p in server["players"]:
+            accounts[p.get("steam")] = p.get("name")
         for event in server.get("disconnects", []):
             stamp = event["time"]
             if stamp < previous_stamp or not math.isfinite(stamp) or not -1 <= now-stamp <= 90:
                 continue
+            who = [steam for steam, name in accounts.items() if steam and name and name[:64] == event["name"][:64]]
             self.db.execute("""
-                INSERT OR IGNORE INTO events(id,kind,start,end,port,name,reason,host,core)
-                VALUES (?, 'disconnect', ?, ?, ?, ?, ?, ?, ?)
+                INSERT OR IGNORE INTO events(id,kind,start,end,port,name,reason,host,core,steam)
+                VALUES (?, 'disconnect', ?, ?, ?, ?, ?, ?, ?, ?)
             """, (f"dc:{port}:{event['id']}", stamp, stamp, port, event["name"][:64],
-                  event["reason"], *self._peaks(stamp)))
-        self.servers[port] = server["time"], len(server["players"])
+                  event["reason"], *self._peaks(stamp), who[0] if len(who) == 1 else None))
+        self.servers[port] = server["time"], len(server["players"]), {
+            p.get("steam"): p.get("name") for p in server["players"]}
 
     def unbanned(self, now, names):
         # The address stays out of the journal, the filter has it in its own log.
@@ -192,6 +202,18 @@ def marks(path, since, until, step, incidents):
                          if i["end"] >= since and i["start"] <= until], lost=lost)
 
 
+def departures(path, steam):
+    """Disconnections of one player kept in the journal, newest first."""
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        return db.execute("""
+            SELECT start, port, reason FROM events
+            WHERE kind='disconnect' AND steam = ? ORDER BY start DESC LIMIT 1000
+        """, (steam,)).fetchall()
+    finally:
+        db.close()
+
+
 def timeline(path, now, hours, kind, page, incidents=()):
     """One page of the journal, newest first, with attacks merged in."""
     since = now - hours * 3600
@@ -209,7 +231,7 @@ def timeline(path, now, hours, kind, page, incidents=()):
             FROM events WHERE end >= ?
         """, (since,)).fetchone()
         rows = db.execute(f"""
-            SELECT kind,start,end,peak_at,port,name,reason,host,core,players
+            SELECT kind,start,end,peak_at,port,name,reason,host,core,players,steam
             FROM events WHERE end >= ? AND {KINDS[kind]}
             ORDER BY end DESC, rowid DESC LIMIT ?
         """, (since, page*50 + 51)).fetchall()

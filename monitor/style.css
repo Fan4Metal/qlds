@@ -209,3 +209,39 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
   .switch { max-width: 100% }
   .switch button { min-width: 0 }
 }
+
+.nick { min-width: 0; margin: -4px -6px; padding: 4px 6px; font: inherit; text-align: left; color: var(--input); overflow-wrap: anywhere }
+.nick:disabled { color: inherit; background: none; cursor: default }
+#players td:nth-child(2) span { color: var(--muted) }
+dialog { width: min(860px, calc(100vw - 16px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text) }
+dialog::backdrop { background: #000a }
+#playerCard { padding: 0 0 8px }
+#playerCard h3 { margin: 18px 18px 8px; font-size: 16px }
+#playerCard > small, #playerLeft { display: block; padding: 8px 18px 0 }
+.player-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 10px 0 18px; position: sticky; top: 0; background: var(--surface); z-index: 1 }
+.player-title h2 { overflow-wrap: anywhere }
+.player-title button { min-width: 40px }
+.player-links { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 4px 18px 12px; color: var(--muted); font-size: 13px }
+#playerNow { margin: 0 18px 12px; border: 1px solid var(--border); border-left: 4px solid var(--ok); border-radius: 6px }
+#playerNow div { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 10px 14px; color: var(--muted); font-size: 13px }
+#playerNow b { display: block; color: var(--text); font-size: 15px }
+#playerNow b.warn { color: var(--warn) }
+#playerElo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 0 18px 12px; color: var(--muted); font-size: 14px }
+#playerElo button { border: 1px solid #536375; padding: 5px 14px }
+#playerElo button:disabled { opacity: .6; cursor: default }
+#playerModes { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px }
+#playerModes:empty { display: none }
+#playerModes.warn { color: var(--warn) }
+#playerModes b { color: var(--text); font-size: 17px }
+#playerNote { padding: 0 18px 12px; color: var(--muted); font-size: 14px }
+#playerNote:empty, #playerLeft:empty { display: none }
+#playerStats .summary { border-width: 1px 0; border-radius: 0 }
+#playerStats .summary strong { font-size: 22px }
+#playerChart { display: flex; height: 96px; margin: 0 18px; border-bottom: 1px solid var(--border); touch-action: pan-y }
+#playerChart div { flex: 1; display: flex; align-items: flex-end; padding: 0 1px }
+#playerChart i { flex: 1; border-radius: 4px 4px 0 0; background: var(--pass) }
+#playerChart .chosen { background: #1b2530 }
+.player-axis { display: flex; justify-content: space-between; gap: 10px; padding: 4px 18px 0; color: var(--muted); font-size: 13px }
+.player-axis b { color: var(--text); font-weight: 400; text-align: center }
+#playerStats td { font-family: "Segoe UI", system-ui, sans-serif }
+@media (max-width: 720px) { #playerStats td, #playerStats th { padding: 6px 10px } }

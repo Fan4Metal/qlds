@@ -575,6 +575,92 @@ class MonitorTests(unittest.TestCase):
         g.flush(now+731*86400, lambda ip: None)
         self.assertEqual(g.db.execute("SELECT count(*) FROM player_names").fetchone()[0], 0)
 
+    def test_player_card(self):
+        now = time.time()
+        steam, other = "76561198000000001", "76561198000000002"
+        def server(port, t, *players, disconnects=()):
+            return dict(port=port, time=t, online=True, disconnects=list(disconnects),
+                        players=[dict(steam=s, name=n, ip="A", team=team, ping=ping) for s, n, team, ping in players])
+        lookup = lambda ip: ("DE", "Berlin", 52, 13)
+        g = geography.Geography(self.panel.path)
+        me = steam, "Me", "free", 40
+        # Two games on one server with a pause of 5 minutes, watching does not count.
+        for t in (0, 5, 10, 310, 315):
+            g.observe([server(27960, now-7200+t, me), server(27961, now-7200+t, (other, "Me", "free", 999))], lookup)
+        g.observe([server(27960, now-7200+318, (steam, "Me", "spectator", 40))], lookup)
+        g.flush(now-6000, lookup)
+        g.db.close()
+        # The restarted panel goes on with the session, a longer pause starts another.
+        g = geography.Geography(self.panel.path)
+        self.addCleanup(g.db.close)
+        for t in (320, 325, 2000, 2005):
+            g.observe([server(27960, now-7200+t, me)], lookup)
+            g.next_flush = 0
+            g.flush(now-7200+t, lookup)
+        card = g.card(g.db, steam, now)
+        start = int(now-7200)
+        self.assertEqual([(s[0]-start, s[2], round(s[3]), s[4] and round(s[4])) for s in card["sessions"]],
+                         [(2000, 27960, 5, 40), (0, 27960, 20, 40)])
+        self.assertEqual([(s[0], s[1], round(s[2])) for s in card["servers"]], [(27960, 2, 25)])
+        self.assertEqual((card["name"], card["steam"], round(card["seconds"]), round(card["ping"])), ("Me", steam, 25, 40))
+        self.assertEqual([(c[0], c[1], round(c[3])) for c in card["cities"]], [("Berlin", "DE", 25)])
+        self.assertIsNone(g.card(g.db, other, now)["ping"])
+        self.assertIsNone(g.card(g.db, "76561198000000003", now))
+        g.flush(now+731*86400, lookup)
+        self.assertEqual(g.db.execute("SELECT count(*) FROM sessions").fetchone()[0], 0)
+
+    def test_departures_belong_to_accounts(self):
+        t = time.time()
+        # A journal made before the panel had player cards.
+        db = health.sqlite3.connect(self.panel.health_path)
+        with db:
+            db.execute("""CREATE TABLE events(id TEXT PRIMARY KEY, kind TEXT, start REAL, end REAL, peak_at REAL,
+                port INTEGER, name TEXT, reason TEXT, host REAL, core REAL, players INTEGER)""")
+        db.close()
+        h = health.Health(self.panel.health_path)
+        self.addCleanup(h.db.close)
+        def server(offset, players, *left):
+            return [dict(port=27960, online=True, time=t+offset, players=[dict(steam=s, name=n) for s, n in players],
+                         disconnects=[dict(id=i, time=t+offset-1, name=n, reason=r) for i, n, r in left])]
+        h.update(t, server(0, [("1", "Solo"), ("2", "Twin"), ("3", "Twin")]))
+        h.update(t+3, server(3, [("3", "Twin")], (1, "Solo", "timeout"), (2, "Twin", "quit"), (3, "Stranger", "quit")))
+        self.assertEqual([d[2] for d in health.departures(self.panel.health_path, "1")], ["timeout"])
+        self.assertEqual(health.departures(self.panel.health_path, "2"), [])
+        rows = health.timeline(self.panel.health_path, t+3, 1, "disconnect", 0)["rows"]
+        self.assertEqual({r["name"]: r["steam"] for r in rows}, {"Solo": "1", "Twin": None, "Stranger": None})
+
+    def test_card_and_rating_over_http(self):
+        app = monitor.application(self.panel, b"example-password")
+        statuses = []
+        def get(path, query, **extra):
+            env = dict(PATH_INFO=path, QUERY_STRING=query, HTTP_AUTHORIZATION="Basic " +
+                       base64.b64encode(b"admin:example-password").decode(), **extra)
+            body = app(env, lambda status, headers: statuses.append(status[:3]))[0]
+            return statuses[-1], body
+        steam = "76561198000000001"
+        self.assertEqual(get("/player", steam)[0], "503")
+        geography.Geography(self.panel.path).db.close()
+        self.panel.available = True
+        self.assertEqual([get("/player", q)[0] for q in (steam, "ABCDEF012345", "x", steam + "0", "")],
+                         ["404", "404", "400", "400", "400"])
+        answer = dict(players=[dict(steamid=steam, duel=dict(games=0, elo=900), ca=dict(games=3, elo=950),
+                                    ffa=dict(games=70, elo=1648))])
+        calls = []
+        def urlopen(request, timeout):
+            calls.append(request.full_url)
+            if isinstance(answer, Exception):
+                raise answer
+            return io.BytesIO(json.dumps(answer).encode())
+        with patch.object(monitor, "urlopen", urlopen), self.assertLogs(level="WARNING"):
+            for _ in range(2):
+                status, body = get("/rating", steam)
+                self.assertEqual((status, json.loads(body)["modes"]), ("200", [["ffa", 1648, 70], ["ca", 950, 3]]))
+            self.assertEqual(calls, ["https://qlstats.net/elo/" + steam])
+            self.assertEqual(get("/rating", steam, HTTP_SEC_FETCH_SITE="cross-site")[0], "403")
+            self.assertEqual(get("/rating", "../x")[0], "400")
+            for answer in (URLError("down"), dict(error=1), [], None):
+                self.assertEqual(get("/rating", "76561198000000002")[0], "502")
+
     def test_steam_id_replaces_code_of_older_database(self):
         db = geography.sqlite3.connect(self.panel.path)
         player = dict(steam="76561198000000000", ip="A", name="Old", team="free", ping=40)

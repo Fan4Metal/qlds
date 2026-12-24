@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/style.css">
   <script defer src="/chart.js"></script>
   <script defer src="/dashboard.js"></script>
+  <script defer src="/player.js"></script>
   <script defer src="/geography.js"></script>
 </head>
 <body>
@@ -211,6 +212,48 @@
   </section>
 </div>
 </main>
+<dialog id="player" aria-labelledby="playerName">
+  <div id="playerCard">
+    <div class="player-title">
+      <h2 id="playerName"></h2>
+      <button id="playerClose" aria-label="Закрыть" title="Закрыть">✕</button>
+    </div>
+    <div class="player-links"><span id="playerId"></span><a id="playerSteam" target="_blank" rel="noreferrer">Профиль Steam</a><a id="playerRating" target="_blank" rel="noreferrer">Страница на QLStats</a></div>
+    <div id="playerNow" hidden></div>
+    <div id="playerElo"><span id="playerModes" role="status"></span><button id="playerAsk">Запросить Elo</button></div>
+    <div id="playerNote" role="status"></div>
+    <div id="playerStats" hidden>
+      <div class="summary">
+        <div>Время в игре<strong id="playerTime"></strong><span id="playerMonth"></span></div>
+        <div>Дней в игре<strong id="playerDays"></strong><span id="playerFirst"></span></div>
+        <div>Сессий<strong id="playerGames"></strong><span id="playerAverage"></span></div>
+        <div>Средний пинг<strong id="playerPing"></strong></div>
+      </div>
+      <h3>По дням <small id="playerMost"></small></h3>
+      <div id="playerChart" role="img" tabindex="0"></div>
+      <div class="player-axis"><span id="playerFrom"></span><b id="playerDay" role="status"></b><span id="playerTo"></span></div>
+      <h3>Последние сессии</h3>
+      <div class="scroll"><table>
+        <thead><tr><th>Начало</th><th>Сервер</th><th>В игре</th><th>Пинг</th><th>Чем закончилась</th></tr></thead>
+        <tbody id="playerSessions"></tbody>
+      </table></div>
+      <small id="playerLeft"></small>
+      <div class="pair">
+        <div><h3>Серверы</h3><div class="scroll"><table>
+          <thead><tr><th>Сервер</th><th>Сессий</th><th>Время</th><th>Доля</th></tr></thead>
+          <tbody id="playerServers"></tbody>
+        </table></div></div>
+        <div><h3>Города</h3><div class="scroll"><table>
+          <thead><tr><th>Город, страна</th><th>Дней</th><th>Время</th><th>Последний раз</th></tr></thead>
+          <tbody id="playerCities"></tbody>
+        </table></div></div>
+      </div>
+      <details><summary>Как считается</summary>
+        <p>Учитывается только время в игре, без наблюдения. Сессия — игра на одном сервере без перерывов дольше 10 минут. Время и города считаются с установки панели, сессии и причины отключений — с появления карточек.</p>
+        <p>Elo — классический рейтинг QLStats, тот же, что в приветствии на сервере. Панель запрашивает его только по кнопке и передаёт QLStats один Steam ID. Фраги и победы она не собирает.</p></details>
+    </div>
+  </div>
+</dialog>
 <footer>IPv4 интерфейса без белого списка · Время браузера · <a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a></footer>
 </body>
 </html>

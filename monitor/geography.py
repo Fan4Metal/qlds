@@ -69,6 +69,8 @@ def markers(places):
 
 # Small cohorts and identifiers stay out of the downloadable report.
 MIN_PLAYERS = 5
+# A longer pause, in seconds, starts a new session: a match and a map change are shorter.
+BREAK = 600
 
 
 def csv_label(value):
@@ -152,6 +154,11 @@ class Geography:
                 PRIMARY KEY(day, country)
             ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS checkpoint (ts INTEGER PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS sessions (
+                player BLOB, start INTEGER, port INTEGER, end INTEGER,
+                seconds REAL, ping REAL, measured REAL,
+                PRIMARY KEY(player, start, port)
+            ) WITHOUT ROWID;
         """)
         # Databases made before the panel kept Steam IDs. A row gets its ID
         # when the player comes back, until then the report shows the hash.
@@ -166,6 +173,13 @@ class Geography:
         self.seen = {}
         self.pending = {}
         self.names = {}
+        # Latest session of a player on a server. A restarted panel goes on with it.
+        self.sessions = {(player, port): [start, end, seconds, ping, measured]
+                         for player, port, start, end, seconds, ping, measured in self.db.execute("""
+            SELECT player, port, start, end, seconds, ping, measured FROM sessions
+            WHERE end > (SELECT max(end) FROM sessions) - ? ORDER BY end
+        """, (BREAK,))}
+        self.changed = set()
         self.next_flush = 0
 
     def observe(self, servers, lookup):
@@ -191,9 +205,18 @@ class Geography:
                 key = (int(t // 86400), player, *lookup(p["ip"]))
                 values = self.pending.setdefault(key, [0, 0, 0])
                 values[0] += dt
-                if isinstance(p["ping"], (int, float)) and 0 < p["ping"] < 999:
-                    values[1] += dt * p["ping"]
-                    values[2] += dt
+                measured = dt if isinstance(p["ping"], (int, float)) and 0 < p["ping"] < 999 else 0
+                ping = measured * p["ping"] if measured else 0
+                values[1] += ping
+                values[2] += measured
+                if dt:
+                    session = self.sessions.get((player, server["port"]))
+                    if not session or not 0 <= t - session[1] <= BREAK:
+                        session = self.sessions[player, server["port"]] = [int(prev), t, 0, 0, 0]
+                    session[1] = t
+                    for i, value in enumerate((dt, ping, measured), 2):
+                        session[i] += value
+                    self.changed.add((player, server["port"]))
         self.seen = current
 
     def flush(self, now, lookup):
@@ -223,6 +246,9 @@ class Geography:
                     seen=excluded.seen, steam=excluded.steam
                 WHERE excluded.seen > seen
             """, [(player, *values) for player, values in self.names.items()])
+            self.db.executemany("INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?,?,?)",
+                                [(player, start, port, int(end), *totals) for player, port in self.changed
+                                 for start, end, *totals in [self.sessions[player, port]]])
             if ts != self.last:
                 self.db.execute("DELETE FROM checkpoint")
                 self.db.execute("INSERT INTO checkpoint VALUES (?)", (ts,))
@@ -232,12 +258,44 @@ class Geography:
                 """, [(ts // 86400, code, n) for code, n in counts.items()])
             self.db.execute("DELETE FROM plays WHERE day < ?", (today - self.retention + 1,))
             self.db.execute("DELETE FROM denied WHERE day < ?", (today - self.retention + 1,))
+            self.db.execute("DELETE FROM sessions WHERE end < ?", ((today - self.retention + 1) * 86400,))
             self.db.execute("DELETE FROM player_names WHERE seen < ?",
                             ((today - self.retention + 1) * 86400,))
         self.last = ts
         self.names.clear()
         self.pending.clear()
+        self.changed.clear()
+        self.sessions = {key: s for key, s in self.sessions.items() if now - s[1] <= BREAK}
         return True
+
+    @staticmethod
+    def card(db, account, now):
+        """Everything kept about one player, found by Steam ID or by the short code."""
+        found = db.execute("""
+            SELECT player, name, steam, seen FROM player_names
+            WHERE steam = ? OR (steam IS NULL AND substr(hex(player),1,12) = ?)
+        """, (account, account)).fetchone()
+        if not found:
+            return None
+        player, name, steam, seen = found
+        days = db.execute("""
+            SELECT day, sum(seconds), sum(ping)/sum(measured) FROM plays WHERE player = ? GROUP BY day ORDER BY day
+        """, (player,)).fetchall()
+        ping = db.execute("SELECT sum(ping)/sum(measured) FROM plays WHERE player = ?", (player,)).fetchone()[0]
+        cities = db.execute("""
+            SELECT city, country, count(DISTINCT day), sum(seconds), max(day) FROM plays
+            WHERE player = ? GROUP BY city, country ORDER BY 4 DESC LIMIT 10
+        """, (player,)).fetchall()
+        servers = db.execute("""
+            SELECT port, count(*), sum(seconds) FROM sessions WHERE player = ? GROUP BY port ORDER BY 3 DESC
+        """, (player,)).fetchall()
+        sessions = db.execute("""
+            SELECT start, end, port, seconds, ping/nullif(measured,0) FROM sessions
+            WHERE player = ? ORDER BY end DESC LIMIT 20
+        """, (player,)).fetchall()
+        return dict(name=name, steam=steam, seen=seen, seconds=sum(d[1] for d in days), days=len(days),
+                    first=days[0][0] if days else None, ping=ping, daily=[d for d in days if d[0] > now // 86400 - 30],
+                    cities=cities, servers=servers, sessions=sessions, time=now)
 
     @staticmethod
     def report(db, now, days, retention):
