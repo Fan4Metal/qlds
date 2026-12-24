@@ -48,6 +48,8 @@ class Health:
                 port INTEGER, name TEXT, reason TEXT, host REAL, core REAL, players INTEGER
             );
             CREATE INDEX IF NOT EXISTS by_end ON events(end);
+            -- Earlier versions also logged restarts of empty servers.
+            DELETE FROM events WHERE kind='gap' AND players=0;
         """)
         self.last = None
         self.last_time = 0
@@ -146,8 +148,33 @@ class Health:
         return self.cpu
 
 
-def timeline(path, now, hours, kind, page):
+# A client that lost its connection is dropped only after a timeout.
+AFTERMATH = 60
+LOST = "reason IN ('timeout','lost')"
+KINDS = {"all": "1", "problems": f"(kind != 'disconnect' OR {LOST})",
+         "attack": "0", "disconnect": "kind='disconnect'", "cpu": "kind='cpu'", "gap": "kind='gap'"}
+
+
+def marks(path, now, period, step, incidents):
+    """Attacks, lost connections and silent servers to overlay on a chart."""
+    since = now - period
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        lost = db.execute(f"""
+            SELECT CAST(start/? AS INTEGER)*?, count(CASE WHEN {LOST} THEN 1 END),
+                   count(CASE WHEN kind='gap' THEN 1 END)
+            FROM events WHERE end >= ? AND start >= ? AND (kind='gap' OR {LOST})
+            GROUP BY 1 ORDER BY 1
+        """, (step, step, since, since)).fetchall()
+    finally:
+        db.close()
+    return dict(attacks=[(i["start"], i["end"]) for i in incidents if i["end"] >= since], lost=lost)
+
+
+def timeline(path, now, hours, kind, page, incidents=()):
+    """One page of the journal, newest first, with attacks merged in."""
     since = now - hours * 3600
+    attacks = [dict(i, kind="attack") for i in incidents if i["end"] >= since]
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     try:
@@ -155,15 +182,22 @@ def timeline(path, now, hours, kind, page):
             SELECT count(*) AS total,
                    count(CASE WHEN kind='disconnect' THEN 1 END) AS disconnects,
                    count(CASE WHEN reason='timeout' THEN 1 END) AS timeouts,
+                   count(CASE WHEN kind='gap' THEN 1 END) AS gaps,
                    count(CASE WHEN kind='cpu' AND host=100 THEN 1 END) AS full,
                    count(CASE WHEN kind='cpu' AND core=100 THEN 1 END) AS core_full
             FROM events WHERE end >= ?
         """, (since,)).fetchone()
-        rows = db.execute("""
+        rows = db.execute(f"""
             SELECT kind,start,end,peak_at,port,name,reason,host,core,players
-            FROM events WHERE end >= ? AND (?='all' OR kind=?)
-            ORDER BY end DESC, rowid DESC LIMIT 51 OFFSET ?
-        """, (since, kind, kind, page*50)).fetchall()
-        return dict(counts=dict(counts), more=len(rows)>50, rows=[dict(r) for r in rows[:50]])
+            FROM events WHERE end >= ? AND {KINDS[kind]}
+            ORDER BY end DESC, rowid DESC LIMIT ?
+        """, (since, page*50 + 51)).fetchall()
     finally:
         db.close()
+    rows = [dict(row, attack=any(a["start"] <= row["end"] and row["start"] <= a["end"] + AFTERMATH
+                                 for a in attacks)) for row in rows]
+    if kind in ("all", "problems", "attack"):
+        rows = sorted(rows + attacks, key=lambda row: -row["end"])
+    rows = rows[page*50:page*50 + 51]
+    counts = dict(counts, attacks=len(attacks), total=counts["total"] + len(attacks))
+    return dict(counts=counts, more=len(rows) > 50, rows=rows[:50])

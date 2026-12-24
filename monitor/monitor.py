@@ -16,7 +16,8 @@ import time
 
 from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
-from health import Health, timeline
+from health import Health, marks, timeline
+import history
 
 SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM"}
 ROOT = Path(__file__).parent
@@ -119,6 +120,10 @@ class Monitor:
         self.health_path = detector.archive.with_name("health.db")
         self.health = None
         self.health_retry = 0
+        self.minutes_path = detector.archive.with_name("history.db")
+        self.minutes = None
+        self.minutes_retry = 0
+        self.incidents = []
         self.retention = int(os.getenv("HISTORY_DAYS", "730"))
         self.available = False
         self.report_lock = threading.Lock()
@@ -160,6 +165,9 @@ class Monitor:
             data = read(PLAYERS / f"{port}.json")
             if not fresh(data, now, 10):
                 self.previous.pop(port, None)
+                # Tell a server that is not running from one that went silent.
+                if fresh(data, now, math.inf):
+                    row.update(seen=data["time"], left=len(data["players"]))
                 continue
             prev = self.previous.get(port)
             if prev and data["time"] > prev["time"]:
@@ -219,11 +227,13 @@ class Monitor:
             self.detector.finish(interrupted=True)
             self.last = None
         sources = {}
+        tick = None
         if sample:
             sources = sample.pop("sources")
             t = sample["time"]
             if self.last != t:
                 self.last = t
+                tick = sample
                 self.detector.add(sample)
                 dropped = sample["drop"] or (None, None)
                 self.history.append([t, *sample["pass"], *dropped])
@@ -237,11 +247,22 @@ class Monitor:
             except Exception:
                 logging.exception("Health monitoring unavailable")
                 self.health_retry = now + 30
+        if now >= self.minutes_retry:
+            try:
+                if self.minutes is None:
+                    self.minutes = history.History(self.minutes_path)
+                self.minutes.add(now, tick, servers)
+            except Exception:
+                logging.exception("Traffic history unavailable")
+                self.minutes_retry = now + 30
         for server in servers:
             server.pop("disconnects", None)
         d = self.detector
+        # A copy for HTTP threads, the detector keeps changing its own objects.
+        current = [dict(d.current, active=True)] if d.current and d.current["confirmed"] else []
+        self.incidents = current + list(d.events)
         return dict(time=now, servers=servers, cpu=cpu, geo=bool(self.geo), iface=self.iface,
-                    xdp=sample, alert=d.current, events=list(d.events)[:20],
+                    xdp=sample, alert=d.current,
                     limits=[d.mbps, d.pps])
 
     def run(self):
@@ -268,6 +289,16 @@ class Monitor:
                 time.sleep(2)
             time.sleep(.5)
 
+    def chart(self, period, metric):
+        now = time.time()
+        if (not self.minutes or now < self.minutes_retry
+                or not self.health or now < self.health_retry):
+            return None
+        length, step = history.PERIODS[period]
+        data = history.report(self.minutes_path, now, period, metric)
+        data["marks"] = marks(self.health_path, now, length, step, self.incidents)
+        return json.dumps(data, separators=(",", ":")).encode()
+
     def response(self, seconds, metric):
         with self.lock:
             if time.time() - self.status.get("time", 0) > 5:
@@ -275,7 +306,7 @@ class Monitor:
             # One peak per time bucket, keeping PASS and DROP from the same tick.
             cutoff = self.status["time"] - seconds
             points = {}
-            for row in self.history:
+            for row in self.history if seconds else ():
                 if row[0] < cutoff:
                     continue
                 passed, dropped = row[metric], row[metric + 2]
@@ -293,6 +324,7 @@ def application(monitor, password):
     auth = b"Basic " + base64.b64encode(b"admin:" + password)
     files = {path: ((ROOT / name).read_bytes(), mime) for path, name, mime in [
         ("/", "index.html", "text/html"), ("/style.css", "style.css", "text/css"),
+        ("/chart.js", "chart.js", "text/javascript"),
         ("/dashboard.js", "dashboard.js", "text/javascript"),
         ("/geography.js", "geography.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
@@ -307,13 +339,25 @@ def application(monitor, password):
         path = env["PATH_INFO"]
         if path == "/api":
             query = env["QUERY_STRING"].split("&")
-            body = monitor.response(3600 if "hour" in query else 300, 2 if "pps" in query else 1)
+            seconds = {"5m": 300, "1h": 3600}.get(query[0], 0)
+            body = monitor.response(seconds, 2 if "pps" in query else 1)
             if not body:
                 start("503 Service Unavailable", headers)
                 return [b""]
             mime = "application/json"
-        elif path == "/health":
-            query = re.fullmatch(r"(1|24|168|720)&(all|disconnect|cpu|gap)&([0-9]{1,3})", env["QUERY_STRING"])
+        elif path == "/history":
+            query = re.fullmatch(r"(5m|1h|24h|7d|30d)&(mbps|pps)", env["QUERY_STRING"])
+            if not query:
+                start("400 Bad Request", headers)
+                return [b""]
+            body = monitor.chart(*query.groups())
+            if not body:
+                start("503 Service Unavailable", headers)
+                return [b""]
+            mime = "application/json"
+        elif path == "/events":
+            query = re.fullmatch(r"(1|24|168|720)&(all|problems|attack|disconnect|cpu|gap)&([0-9]{1,3})",
+                                 env["QUERY_STRING"])
             if not query:
                 start("400 Bad Request", headers)
                 return [b""]
@@ -322,7 +366,8 @@ def application(monitor, password):
                 start("503 Service Unavailable", headers)
                 return [b""]
             hours, kind, page = query.groups()
-            body = json.dumps(timeline(monitor.health_path, now, int(hours), kind, int(page))).encode()
+            body = json.dumps(timeline(monitor.health_path, now, int(hours), kind, int(page),
+                                       monitor.incidents)).encode()
             mime = "application/json"
         elif path == "/statistics.csv":
             period = env["QUERY_STRING"]

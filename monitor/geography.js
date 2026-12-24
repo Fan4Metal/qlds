@@ -308,9 +308,7 @@
           count,fmt(seconds/3600,2),fmt(ping,0," мс"),denied || "—"]);
       }
       if (!rows.length) row("countries",["За период нет данных"],true);
-      show("geoStatus", data.days + " дн. UTC · В списке — страны из geoblock.conf, без исключений. " +
-        (data.sampling ? "" : "Нет свежей выборки геоблока. ") +
-        "* UDP DROP — сумма минутных выборок адресов, возможны повторы и подмена IP. На карте только игроки, без зрителей. Контуры Natural Earth.");
+      show("geoStatus", data.days + " дн. UTC." + (data.sampling ? "" : " Нет свежей выборки геоблока."));
     } catch {
       if (period !== $("days").value) return;
       report = null;

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Quake Live · Мониторинг</title>
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/chart.js"></script>
   <script defer src="/dashboard.js"></script>
   <script defer src="/geography.js"></script>
 </head>
@@ -14,24 +15,33 @@
     <path d="M1 15h9l5-12 6 22 5-15 3 5h8" stroke="currentColor" fill="none" stroke-width="2.4" stroke-linejoin="round"/>
   </svg>
   <h1>Quake Live <span>Мониторинг</span></h1>
+  <nav id="tabs" aria-label="Разделы">
+    <a href="#overview">Обзор</a><a href="#players">Игроки</a><a href="#geography">География</a><a href="#events">События</a>
+  </nav>
   <div id="status" role="status">Подключение…</div>
 </header>
+<div id="banner" role="alert" hidden></div>
 <main>
+<div class="tab" id="tab-overview">
   <section class="summary" aria-label="Сводка">
     <div>Онлайн<strong id="online">—</strong><span id="spec"></span></div>
     <div>Входящий<strong id="input">—</strong><span id="inputPps"></span></div>
     <div>Пропущено<strong id="pass">—</strong><span id="passPps"></span></div>
     <div>Отброшено<strong id="drop">—</strong><span id="dropPps"></span></div>
   </section>
+  <div id="cards" aria-label="Серверы"></div>
   <div class="grid">
-    <section class="chart">
+    <section class="chart" id="charts">
       <div class="heading">
-        <h2>Трафик IPv4</h2>
-        <div class="switch" id="units"><button aria-pressed="true">Мбит/с</button><button>PPS</button></div>
-        <div class="switch" id="period"><button aria-pressed="true">5 мин</button><button>1 ч</button></div>
+        <h2>Трафик IPv4 и онлайн</h2>
+        <div class="switch" id="period">
+          <button value="5m" aria-pressed="true">5 мин</button><button value="1h">1 ч</button><button value="24h">24 ч</button><button value="7d">7 дн</button><button value="30d">30 дн</button>
+        </div>
+        <div class="switch" id="units"><button value="mbps" aria-pressed="true">Мбит/с</button><button value="pps">PPS</button></div>
       </div>
-      <div class="plot"><canvas aria-label="Динамика трафика интерфейса"></canvas></div>
-      <div class="legend"><span>Входящий</span><span>Пропущено</span><span>Отброшено</span></div>
+      <div class="plot"><canvas id="traffic" aria-label="Трафик интерфейса. Стрелки влево и вправо показывают значения."></canvas><div class="tip" role="status" hidden></div></div>
+      <div class="legend"><span>Пропущено</span><span>Отброшено</span><span>Возможная атака</span><span>Игроки потеряли связь или сервер замолчал</span></div>
+      <div class="plot low"><canvas id="onlineChart" aria-label="Число игроков. Стрелки влево и вправо показывают значения."></canvas><div class="tip" role="status" hidden></div></div>
     </section>
     <section class="protection">
       <h2>Защита XDP <small id="iface"></small></h2>
@@ -43,51 +53,55 @@
       <div>Активные IP после XDP <b id="sources"></b></div>
       <div>Цикл демона <b id="tick"></b></div>
       <small id="limits"></small>
+      <h2>CPU хоста</h2>
+      <div>Весь сервер <b id="cpuHost">—</b></div>
+      <div>Самое занятое ядро <b id="cpuCore">—</b></div>
+      <div title="Доля времени, когда гипервизор не предоставлял процессор виртуальной машине">Steal <b id="cpuSteal">—</b></div>
     </section>
   </div>
-  <section id="health">
-    <div class="heading">
-      <h2>CPU и отключения</h2>
-      <div id="cpuNow">
-        <span>Сервер <b id="cpuHost">—</b></span>
-        <span>Занятое ядро <b id="cpuCore">—</b></span>
-        <span title="Доля времени, когда гипервизор не предоставлял процессор виртуальной машине">Steal <b id="cpuSteal">—</b></span>
-      </div>
-      <div class="health-controls">
-        <select id="healthHours" aria-label="Период журнала CPU и отключений">
-          <option value="1">За час</option><option value="24" selected>За сутки</option>
-          <option value="168">За 7 дней</option><option value="720">За 30 дней</option>
-        </select>
-        <select id="healthKind" aria-label="Тип события">
-          <option value="all">Все события</option><option value="disconnect">Отключения</option>
-          <option value="cpu">CPU от 95%</option><option value="gap">Потеря данных</option>
-        </select>
-      </div>
-    </div>
-    <div id="healthCounts" role="status"></div>
-    <div class="scroll"><table>
-      <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th><th>Пик CPU</th><th>Пик ядра</th><th>Длительность</th></tr></thead>
-      <tbody id="healthRows"></tbody>
+  <section>
+    <div class="heading"><h2>Проблемы за сутки</h2><a class="more" href="#events">Все события</a></div>
+    <div class="scroll"><table class="events">
+      <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th></tr></thead>
+      <tbody id="recent"></tbody>
     </table></div>
-    <div class="health-footer">
-      <small>Замер раз в секунду. Для отключений показаны максимумы за 30 с перед событием. Совпадение по времени не устанавливает причину.</small>
-      <div id="healthPages" hidden>
-        <button id="healthPrev">Новее</button><span id="healthPage"></span><button id="healthNext">Старее</button>
-      </div>
-    </div>
   </section>
+</div>
+<div class="tab" id="tab-players" hidden>
   <section>
     <div class="heading">
       <h2>Игроки</h2>
       <label>Сервер <select id="server"><option value="">Все серверы</option></select></label>
     </div>
-    <div id="games"></div>
     <div class="scroll"><table>
       <thead><tr><th>#</th><th>Никнейм</th><th>Сервер</th><th>IP-адрес</th><th>Steam ID</th><th>Город, страна</th><th>Пинг</th><th>Кбит/с по IP ↓</th></tr></thead>
       <tbody id="players"></tbody>
     </table></div>
     <small id="detail"></small>
+    <details><summary>Что означает трафик по IP</summary>
+      Весь пропущенный входящий трафик адреса, если он входит в топ-128. У игроков за общим NAT значения совпадают.</details>
   </section>
+  <section id="unique">
+    <div class="heading">
+      <h2>Уникальные игроки <span id="uniqueCount"></span></h2>
+      <select id="uniqueDays" aria-label="Период для уникальных игроков"></select>
+      <input type="search" id="uniqueSearch" placeholder="Ник, ID или город" aria-label="Поиск по нику, локальному ID или городу">
+      <select id="uniqueSort" aria-label="Сортировка игроков">
+        <option value="hours">По времени в игре</option>
+        <option value="last">По последней игре</option>
+        <option value="days">По активным дням</option>
+        <option value="name">По нику</option>
+      </select>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>#</th><th>Последний ник</th><th>Локальный ID</th><th>Город, страна</th><th>Дней в игре</th><th>Время в игре</th><th>Ср. пинг</th><th>Последняя игра · UTC</th></tr></thead>
+      <tbody id="uniqueRows"></tbody>
+    </table></div>
+    <details><summary>Как считаются игроки</summary>
+      Одна строка на аккаунт Steam за выбранный период на всех серверах. Боты и зрители исключены. Период общий с картой.</details>
+  </section>
+</div>
+<div class="tab" id="tab-geography" hidden>
   <section>
     <div class="heading">
       <h2>География игроков</h2>
@@ -130,34 +144,46 @@
         <tbody id="countries"></tbody>
       </table></div>
     </div>
-    <small id="exportNote">CSV за выбранный период включает все локации, группы по времени игры и пингу. Без ников и идентификаторов. В выгрузку входят группы от 5 игроков.</small>
     <small id="geoStatus"></small>
+    <details><summary>Пояснения к карте и выгрузке</summary>
+      <p>На карте только игроки, без зрителей. Контуры Natural Earth.</p>
+      <p>«В списке» — страны из geoblock.conf, без исключений.</p>
+      <p>* UDP DROP — сумма минутных выборок адресов, возможны повторы и подмена IP.</p>
+      <p>CSV за выбранный период включает все локации, группы по времени игры и пингу. Без ников и идентификаторов. В выгрузку входят группы от 5 игроков.</p>
+    </details>
   </section>
-  <section id="unique">
+</div>
+<div class="tab" id="tab-events" hidden>
+  <section>
     <div class="heading">
-      <h2>Уникальные игроки <span id="uniqueCount"></span></h2>
-      <select id="uniqueDays" aria-label="Период для уникальных игроков"></select>
-      <input type="search" id="uniqueSearch" placeholder="Ник, ID или город" aria-label="Поиск по нику, локальному ID или городу">
-      <select id="uniqueSort" aria-label="Сортировка игроков">
-        <option value="hours">По времени в игре</option>
-        <option value="last">По последней игре</option>
-        <option value="days">По активным дням</option>
-        <option value="name">По нику</option>
+      <h2>События</h2>
+      <select id="eventHours" aria-label="Период журнала">
+        <option value="1">За час</option><option value="24" selected>За сутки</option>
+        <option value="168">За 7 дней</option><option value="720">За 30 дней</option>
+      </select>
+      <select id="eventKind" aria-label="Тип события">
+        <option value="all">Все события</option><option value="problems">Только проблемы</option>
+        <option value="attack">Атаки</option><option value="disconnect">Отключения</option>
+        <option value="cpu">CPU от 95%</option><option value="gap">Сервер замолчал</option>
       </select>
     </div>
-    <div class="scroll"><table>
-      <thead><tr><th>#</th><th>Последний ник</th><th>Локальный ID</th><th>Город, страна</th><th>Дней в игре</th><th>Время в игре</th><th>Ср. пинг</th><th>Последняя игра · UTC</th></tr></thead>
-      <tbody id="uniqueRows"></tbody>
+    <div id="eventCounts" role="status"></div>
+    <div class="scroll"><table class="events">
+      <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th><th>Пик CPU</th><th>Пик ядра</th><th>Длительность</th></tr></thead>
+      <tbody id="eventRows"></tbody>
     </table></div>
-    <small>Одна строка на аккаунт Steam за выбранный период на всех серверах. Боты и зрители исключены. Период общий с картой.</small>
+    <div class="event-footer">
+      <details><summary>Как читать журнал</summary>
+        <p>CPU измеряется раз в секунду. Для отключений показаны максимумы за 30 с перед событием.</p>
+        <p>«Совпало с атакой» — событие произошло во время атаки или в течение минуты после неё. Совпадение по времени не устанавливает причину.</p>
+        <p>Хранятся события за 30 дней и последние 100 атак.</p>
+      </details>
+      <div id="eventPages" hidden>
+        <button id="eventPrev">Новее</button><span id="eventPage"></span><button id="eventNext">Старее</button>
+      </div>
+    </div>
   </section>
-  <section>
-    <div class="heading"><h2>Журнал инцидентов</h2></div>
-    <div class="scroll"><table>
-      <thead><tr><th>Начало</th><th>Длительность</th><th>Пик Мбит/с</th><th>Пик PPS</th><th>Вход, МБ</th><th>Пик IP после XDP</th><th>Баны</th><th>Отброшено</th></tr></thead>
-      <tbody id="events"></tbody>
-    </table></div>
-  </section>
+</div>
 </main>
 <footer>IPv4 интерфейса без белого списка · Время браузера · <a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a></footer>
 </body>

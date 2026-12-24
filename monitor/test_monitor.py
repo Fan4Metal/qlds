@@ -17,6 +17,7 @@ import bootstrap
 import gzip
 from datetime import datetime
 import health
+import history
 import monitor
 
 
@@ -43,8 +44,9 @@ class MonitorTests(unittest.TestCase):
         self.panel.path = self.root / "test.db"
 
     def tearDown(self):
-        if self.panel.health:
-            self.panel.health.db.close()
+        for store in (self.panel.health, self.panel.minutes):
+            if store:
+                store.db.close()
 
     def test_plugin_snapshot(self):
         class Plugin:
@@ -100,6 +102,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(panel.collect(now+7)["iface"], "eth0")
         self.assertEqual(len(panel.history), 1)
         panel.health.db.close()
+        panel.minutes.db.close()
 
     def test_monthly_geo_refresh(self):
         now = datetime(2026, 1, 5)
@@ -212,6 +215,64 @@ class MonitorTests(unittest.TestCase):
         h.update(t+health.RETENTION+4000, [])
         self.assertEqual(h.db.execute("SELECT count(*) FROM events WHERE kind='cpu'").fetchone()[0],0)
 
+    def test_minute_history(self):
+        path = self.root / "minutes.db"
+        h = history.History(path)
+        self.addCleanup(h.db.close)
+        t = 86400 * 20000
+        def server(port, *teams):
+            return dict(port=port, online=True, players=[dict(team=team) for team in teams])
+        def tick(passed, drop):
+            return {"pass": passed, "drop": drop}
+        h.add(t, tick([2, 900], [0, 0]), [server(27960, "free", "spectator"), server(27961, "red")])
+        h.add(t+5, tick([1, 100], [50, 40]), [])
+        # One server is restarting: its last count in this minute stays.
+        h.add(t+50, None, [server(27960, "free", "free"), dict(port=27961, online=False)])
+        h.add(t+60, tick([3, 10], None), [])
+        h.add(t+180, None, [])
+        h.add(t+240, None, [])
+        self.assertEqual(h.db.execute("SELECT count(*) FROM minutes").fetchone()[0], 2)
+        data = history.report(path, t+240, "1h", "mbps")
+        self.assertEqual(data["traffic"], [(t, 1, 50), (t+60, 3, None)])
+        self.assertEqual(data["online"], [(t, 3, {"27960": 2, "27961": 1})])
+        # The packet peak is another tick than the bandwidth peak.
+        self.assertEqual(history.report(path, t+240, "24h", "pps")["traffic"], [(t, 900, 0)])
+        h.add(t+history.RETENTION+120, tick([1, 1], None), [])
+        h.add(t+history.RETENTION+180, None, [])
+        self.assertEqual(h.db.execute("SELECT min(ts) FROM minutes").fetchone()[0], t+history.RETENTION+120)
+
+    def test_attacks_in_timeline_and_marks(self):
+        t = 10000000
+        h = health.Health(self.panel.health_path)
+        self.addCleanup(h.db.close)
+        with h.db:
+            for i, (reason, stamp) in enumerate([("quit", t+5), ("timeout", t+60), ("timeout", t+500)]):
+                h.db.execute("INSERT INTO events(id,kind,start,end,port,reason) VALUES(?,?,?,?,?,?)",
+                             (str(i), "disconnect", stamp, stamp, 27960, reason))
+        attack = dict(start=t, end=t+30, peak_mbps=400)
+        def rows(kind, page=0):
+            return health.timeline(self.panel.health_path, t+600, 1, kind, page, [attack])
+        result = rows("all")
+        self.assertEqual([(r["kind"], r["end"]-t, r.get("attack")) for r in result["rows"]],
+                         [("disconnect", 500, False), ("disconnect", 60, True),
+                          ("attack", 30, None), ("disconnect", 5, True)])
+        self.assertEqual((result["counts"]["attacks"], result["counts"]["total"]), (1, 4))
+        self.assertEqual([r.get("reason") for r in rows("problems")["rows"]], ["timeout", "timeout", None])
+        self.assertEqual([r["kind"] for r in rows("attack")["rows"]], ["attack"])
+        self.assertEqual(len(rows("disconnect")["rows"]), 3)
+        self.assertEqual(rows("all", 1)["rows"], [])
+        with h.db:
+            for i in range(60):
+                h.db.execute("INSERT INTO events(id,kind,start,end) VALUES(?,'gap',?,?)", (f"g{i}", t-i, t-i))
+        first, second = rows("all"), rows("all", 1)
+        self.assertTrue(first["more"])
+        self.assertFalse(second["more"])
+        self.assertEqual(len(first["rows"]) + len(second["rows"]), 64)
+        marks = health.marks(self.panel.health_path, t+600, 3600, 300, [attack])
+        self.assertEqual(marks["attacks"], [(t, t+30)])
+        self.assertEqual(sum(m[1] for m in marks["lost"]), 2)
+        self.assertEqual(sum(m[2] for m in marks["lost"]), 60)
+
     def test_detector(self):
         d = self.detector
         d.add(sample(1))
@@ -242,6 +303,8 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(self.panel.history), 1)
         data = self.panel.collect(t+11)
         self.assertFalse(data["servers"][0]["online"])
+        self.assertEqual((data["servers"][0]["seen"], data["servers"][0]["left"]), (t, 1))
+        self.assertNotIn("seen", data["servers"][1])
         self.assertIsNone(data["xdp"])
         self.assertIsNone(data["alert"])
 
@@ -253,13 +316,21 @@ class MonitorTests(unittest.TestCase):
         statuses = []
         def start(status, headers):
             statuses.append(status)
-        env = dict(PATH_INFO="/api", QUERY_STRING="pps")
+        env = dict(PATH_INFO="/api", QUERY_STRING="5m&pps")
         app(env, start)
         self.assertEqual(statuses[-1], "401 Unauthorized")
         env["HTTP_AUTHORIZATION"] = "Basic " + base64.b64encode(b"admin:example-password").decode()
         body = app(env, start)[0]
         self.assertEqual(statuses[-1], "200 OK")
         self.assertEqual(json.loads(body)["points"][0], [t, None, 300, None])
+        env["QUERY_STRING"] = "7d&pps"
+        self.assertEqual(json.loads(app(env, start)[0])["points"], [])
+        for path, query, status in [("/history", "7d&pps", "200 OK"), ("/history", "2h&pps", "400 Bad Request"),
+                                    ("/history", "7d&ts", "400 Bad Request"),
+                                    ("/events", "24&problems&0", "200 OK"), ("/events", "24&x&0", "400 Bad Request"),
+                                    ("/chart.js", "", "200 OK")]:
+            app(dict(env, PATH_INFO=path, QUERY_STRING=query), start)
+            self.assertEqual(statuses[-1], status, (path, query))
 
     def test_unique_across_days_servers_and_names(self):
         g = geography.Geography(self.panel.path)

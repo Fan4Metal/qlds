@@ -6,8 +6,9 @@
   --line: #27323c;
   --text: #f3f6fa;
   --muted: #afbecd;
-  --pass: #37e4b7;
-  --drop: #ff827f;
+  --ok: #37e4b7;
+  --pass: #3987e5;
+  --drop: #e66767;
   --input: #81c5ff;
   --warn: #ffb13e;
   font: 15px "Segoe UI", system-ui, sans-serif;
@@ -17,24 +18,23 @@
 }
 * { box-sizing: border-box }
 body { margin: auto; max-width: 1540px; padding: 0 16px }
-header, .heading, .switch, .legend, #games { display: flex; align-items: center }
+header, .heading, .switch, .legend, #tabs { display: flex; align-items: center }
 header { gap: 14px; padding: 12px 8px 16px; flex-wrap: wrap }
-header svg, #pass, #alarm { color: var(--pass) }
+header svg, #alarm { color: var(--ok) }
 h1, h2 { margin: 0; line-height: 1.3 }
 h1 { font-size: 25px }
 h1 span { color: var(--muted); font-weight: 400; margin-left: 6px }
 h2 { font-size: 20px }
-#status, #period { margin-left: auto }
+#status { margin-left: auto }
 #status::before { content: ""; display: inline-block; border-radius: 50%; width: 10px; height: 10px; margin-right: 8px; background: #54e77b }
 #status.warn::before { background: currentColor }
 .warn, #alarm.warn { color: var(--warn) }
-main, .grid, .summary { display: grid; gap: 14px; min-width: 0 }
+main, .tab, .grid, .summary { display: grid; gap: 14px; min-width: 0 }
 section { border: 1px solid var(--border); border-radius: 9px; background: var(--surface); min-width: 0; overflow: hidden }
 .summary { grid-template-columns: repeat(4,1fr); gap: 0; padding: 12px 0; color: var(--muted); font-size: 16px }
 .summary div { padding: 0 clamp(14px,2.1vw,36px) }
 .summary div + div { border-left: 1px solid var(--border) }
 .summary strong { font-size: clamp(22px,2.25vw,34px); display: block; color: var(--text); margin: 2px 0 }
-#drop { color: var(--drop) }
 .grid { grid-template-columns: minmax(0, 2.45fr) minmax(320px, 1fr) }
 .heading { gap: 24px; flex-wrap: wrap; padding: 12px 18px }
 .switch, select { border: 1px solid #536375; border-radius: 6px; background: var(--bg) }
@@ -60,12 +60,11 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 #zoomReset { font-size: 13px }
 #map:focus-visible { outline: 2px solid var(--input); outline-offset: -2px }
 #unique .heading { gap: 12px }
-#uniqueCount { color: var(--pass); padding-left: 6px }
+#uniqueCount { color: var(--ok); padding-left: 6px }
 #uniqueSearch { background: var(--bg); color: inherit; border: 1px solid #536375; border-radius: 6px; padding: 7px 12px; font: inherit; font-size: 14px; margin-left: auto }
 #unique .scroll { max-height: 420px }
 #unique th { position: sticky; top: 0 }
 #unique td:nth-child(2), #unique td:nth-child(4) { font-family: "Segoe UI", system-ui, sans-serif }
-#unique small { display: block; padding: 10px 18px }
 @media (max-width: 720px) {
   #unique .heading { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
   #unique .heading > * { min-width: 0; width: 100%; margin: 0 }
@@ -73,18 +72,17 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
   #uniqueSearch { grid-row: 3 }
   #unique select { padding: 6px 2px; font-size: 13px }
 }
-#city { padding: 10px 0; color: var(--pass) }
+#city { padding: 10px 0; color: var(--ok) }
 #distance { margin: 8px 0 }
 #target { max-width: 62%; min-width: 0 }
-#geoStatus, #exportNote { display: block; padding: 6px 18px 0 }
-#geoStatus { padding-bottom: 16px }
-#download { margin-left: auto; text-decoration: none; font-weight: 600; font-size: 14px; padding: 7px 14px; border: 1px solid #347766; border-radius: 6px; background: #12362f; color: var(--pass) }
+#geoStatus { display: block; padding: 6px 18px 0 }
+#download { margin-left: auto; text-decoration: none; font-weight: 600; font-size: 14px; padding: 7px 14px; border: 1px solid #347766; border-radius: 6px; background: #12362f; color: var(--ok) }
 #download:hover { background: #19493e }
 #citySelect { max-width: 100%; margin-left: 0 }
 #cityPanel { min-width: 0 }
 #cityPanel .scroll { max-height: 370px }
 .city-title { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding-bottom: 10px }
-.city-title h3 { margin: 0; color: var(--pass); font-size: 17px }
+.city-title h3 { margin: 0; color: var(--ok); font-size: 17px }
 #clearCity { border: 1px solid #536375; flex-shrink: 0 }
 #cityRows td:first-child { font-family: "Segoe UI", system-ui, sans-serif }
 #cityRows small { display: block; font: 12px Consolas, monospace }
@@ -99,21 +97,21 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 }
 @media (max-width: 1100px) { .atlas { grid-template-columns: 100% } }
 .legend { gap: 8px 24px; flex-wrap: wrap; padding: 12px 18px; font-size: 13px }
-.legend span::before { content: ""; display: inline-block; margin-right: 6px; width: 24px; height: 3px; border-radius: 2px; vertical-align: middle; background: var(--input) }
-.legend span:nth-child(2)::before { background: var(--pass) }
-.legend span:last-child::before { background: var(--drop) }
+.legend span::before { content: ""; display: inline-block; margin-right: 6px; width: 14px; height: 10px; border-radius: 2px; vertical-align: middle; background: var(--pass) }
+.legend span:nth-child(2)::before { background: var(--drop) }
+.legend span:nth-child(3)::before { background: var(--warn); opacity: .35 }
+.legend span:nth-child(4)::before { background: var(--warn); width: 10px; height: 8px; border-radius: 0; clip-path: polygon(0 0, 100% 0, 50% 100%) }
 .protection { padding: 14px 18px }
 #alarm { display: block; font-size: 17px; margin: 10px 0 }
 .protection div { display: flex; justify-content: space-between; padding: 7px 0 }
-progress { display: block; width: 100%; border: 0; border-radius: 4px; background: var(--pass); overflow: hidden; height: 14px; margin: 2px 0 12px; direction: rtl }
-progress::-webkit-progress-bar { background: var(--pass) }
+progress { display: block; width: 100%; border: 0; border-radius: 4px; background: var(--ok); overflow: hidden; height: 14px; margin: 2px 0 12px; direction: rtl }
+progress::-webkit-progress-bar { background: var(--ok) }
 progress::-webkit-progress-value { background: var(--drop) }
 progress::-moz-progress-bar { background: var(--drop) }
 progress.empty { opacity: .14; filter: grayscale(1) }
 progress ~ div { border-top: 1px solid var(--line) }
-small, footer, a, #games { color: var(--muted); font-size: 13px; font-weight: 400 }
+small, footer, a, details { color: var(--muted); font-size: 13px; font-weight: 400 }
 #iface { float: right; padding-top: 5px }
-#games { gap: 6px 20px; flex-wrap: wrap; padding: 0 18px 12px }
 #detail { display: block; padding: 10px 18px }
 .scroll { overflow-x: auto }
 table { width: 100%; border-collapse: collapse; white-space: nowrap; text-align: left; font-size: 14px }
@@ -140,29 +138,59 @@ footer { text-align: center; padding: 16px }
   .heading { padding: 12px; gap: 10px }
   .chart h2 { width: 100% }
   .legend { padding: 10px; font-size: 12px; gap: 8px }
-  .legend span::before { width: 12px }
   button { min-width: 50px; padding: 6px 10px }
   select { min-width: 132px }
 }
 
-#cpuNow, .health-controls, .health-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px }
-#cpuNow { color: var(--muted); font-size: 14px }
-#cpuNow b { color: var(--pass) }
-#cpuNow b.warn { color: var(--warn) }
-.health-controls { gap: 10px; margin-left: auto }
-.health-controls select { margin: 0; min-width: 120px }
-#healthCounts { padding: 0 18px 12px; color: var(--muted); font-size: 14px }
-#health .scroll { max-height: 265px }
-#health th { position: sticky; top: 0 }
-#healthRows td { font-family: "Segoe UI", system-ui, sans-serif }
-#healthRows td[colspan] { padding: 12px }
-.health-footer { padding: 10px 18px; justify-content: space-between }
-#healthPages button { border: 1px solid var(--border) }
-#healthPages button:disabled { color: #78838e; cursor: default }
-#healthPage { margin: 0 10px }
+[hidden] { display: none !important }
+#tabs { gap: 4px; margin-left: 12px }
+#tabs a { padding: 7px 14px; border-radius: 6px; font-size: 15px; font-weight: 600; text-decoration: none }
+#tabs a:hover { background: #1b2530 }
+#tabs a[aria-current] { color: var(--text); background: #344f71 }
+#banner { margin-bottom: 14px; padding: 12px 18px; border: 1px solid var(--warn); border-radius: 9px; background: #33240a; font-weight: 600 }
+a:focus-visible, button:focus-visible, canvas:focus-visible, summary:focus-visible { outline: 2px solid var(--input); outline-offset: -2px }
+details { padding: 10px 18px }
+details p { margin: 6px 0 0 }
+summary { cursor: pointer; width: max-content; max-width: 100% }
+.more { margin-left: auto }
+
+#cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px }
+.card { display: flex; flex-direction: column; gap: 5px; padding: 14px 18px; text-align: left; font-weight: 400; border: 1px solid var(--border); border-left-width: 4px; border-radius: 9px; background: var(--surface) }
+.card b { font-size: 18px }
+.card .state { margin-bottom: 4px; color: var(--muted) }
+.card.on { border-left-color: var(--ok) }
+.card.on .state { color: var(--ok) }
+.card.bad { border-color: var(--warn) }
+.card.bad .state { color: var(--warn) }
+.card.off { opacity: .6 }
+.fact { display: flex; justify-content: space-between; gap: 12px; color: var(--muted) }
+.fact i { font-style: normal; color: var(--text); overflow-wrap: anywhere; text-align: right }
+.fact i.warn { color: var(--warn) }
+
+.plot { min-height: 250px }
+.plot.low { flex: none; min-height: 130px; margin-bottom: 10px }
+.plot canvas { cursor: crosshair }
+.loading .plot { opacity: .5 }
+.tip { position: absolute; top: 32px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: #161d26f2; font-size: 13px; color: var(--muted); pointer-events: none; white-space: nowrap; z-index: 1 }
+.tip b { color: var(--text) }
+.tip i { display: inline-block; width: 12px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: middle }
+.protection h2 + div { border: 0 }
+.protection small + h2 { margin-top: 18px }
+.protection b.warn { color: var(--warn) }
+
+#eventCounts { padding: 0 18px 12px; color: var(--muted); font-size: 14px }
+.events td { font-family: "Segoe UI", system-ui, sans-serif }
+.events td:nth-child(5) { white-space: normal; min-width: 220px }
+#recent td:last-child, #recent + *, .events thead th:nth-child(5) { text-align: left }
+.event-footer { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; padding: 0 18px 10px 0 }
+#eventPages { padding-top: 8px }
+#eventPages button { border: 1px solid var(--border) }
+#eventPages button:disabled { color: #78838e; cursor: default }
+#eventPage { margin: 0 10px }
 @media (max-width: 720px) {
-  #cpuNow { gap: 6px 12px; font-size: 13px }
-  .health-controls { margin: 0; display: grid; width: 100%; grid-template-columns: 1fr 1.25fr }
-  .health-controls select { min-width: 0; padding: 6px }
-  #healthCounts { padding: 0 12px 10px; font-size: 13px }
+  #tabs { order: 1; width: 100%; margin: 0; justify-content: space-between }
+  #tabs a { padding: 7px 8px; font-size: 14px }
+  .card { padding: 12px }
+  .switch { max-width: 100% }
+  .switch button { min-width: 0 }
 }

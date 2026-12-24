@@ -3,122 +3,188 @@ const $ = id => document.getElementById(id);
 const show = (id, value) => { $(id).textContent = value; };
 const fmt = (n, digits = 0, unit = "") => n == null ? "—" :
   n.toLocaleString("ru-RU", {maximumFractionDigits: digits}) + unit;
+const percent = n => fmt(n, 1, "%");
 const clock = t => new Date(t * 1000).toLocaleTimeString("ru-RU");
+const stamp = t => new Date(t * 1000).toLocaleString("ru-RU");
 const ratio = (count, total) => total ? 100 * count / total : null;
-const colors = ["--input", "--pass", "--drop"].map(key =>
-  getComputedStyle(document.documentElement).getPropertyValue(key).trim());
-let latest, pps = false, hour = false, pending;
-
-function draw(data) {
-  const canvas = document.querySelector("canvas");
-  const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio;
-  canvas.width = w * dpr;
-  canvas.height = h * dpr;
-  const ctx = canvas.getContext("2d");
-  ctx.scale(dpr, dpr);
-  ctx.font = "12px Segoe UI, sans-serif";
-  const points = data.points;
-  const peak = Math.max(1, ...points.map(p => p[1] ?? p[2]));
-  const step = 10 ** Math.floor(Math.log10(peak / 5));
-  const top = 5 * Math.ceil(peak / (5 * step)) * step;
-  const span = hour ? 3600 : 300;
-  const left = Math.max(46, ctx.measureText(fmt(top, 2)).width + 20);
-  const width = w - left - 36, height = h - 54;
-  const x = t => w - 36 - (data.time - t) * width / span;
-  const y = n => height + 28 - n * height / top;
-  ctx.fillStyle = "#b8c5d1";
-  ctx.fillText(pps ? "PPS" : "Мбит/с", 16, 13);
-  ctx.strokeStyle = "#2a3540";
-  ctx.beginPath();
-  ctx.textAlign = "right";
-  for (let i = 0; i <= 5; i++) {
-    const n = i * top / 5;
-    ctx.fillText(fmt(n, 2), left - 8, y(n) + 4);
-    ctx.moveTo(left, y(n));
-    ctx.lineTo(w - 36, y(n));
-  }
-  ctx.textAlign = "center";
-  const count = Math.max(2, Math.min(10, Math.floor(width / 85)));
-  for (let i = 0; i <= count; i++) {
-    const t = data.time - span * i / count;
-    ctx.fillText(clock(t), x(t), h - 5);
-    ctx.moveTo(x(t), 28);
-    ctx.lineTo(x(t), y(0));
-  }
-  ctx.stroke();
-  if (!points.length) {
-    ctx.fillText("Нет данных XDP", w / 2, h / 2);
-    return;
-  }
-  colors.forEach((color, i) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.fillStyle = color + "24";
-    let first, last;
-    function finish() {
-      if (!last) return;
-      ctx.stroke();
-      ctx.lineTo(x(last), y(0));
-      ctx.lineTo(x(first), y(0));
-      ctx.fill();
-      last = null;
-    }
-    for (const point of points) {
-      const t = point[0], n = point[i+1];
-      if (n == null || t - last > Math.max(hour ? 21 : 4, (data.xdp?.interval || 1) * 3)) finish();
-      if (n == null) continue;
-      if (!last) {
-        ctx.beginPath();
-        first = t;
-        ctx.moveTo(x(t) - 1, y(n));
-      }
-      ctx.lineTo(x(t), y(n));
-      last = t;
-    }
-    finish();
-  });
-}
+const HIGH_PING = 120;
 
 function row(id, columns, empty = false) {
   const tr = $(id).insertRow();
   for (const text of columns) tr.insertCell().textContent = text;
   if (empty) tr.cells[0].colSpan = 8;
+  return tr;
+}
+
+function node(tag, text, className = "") {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  el.className = className;
+  return el;
+}
+
+// Tabs live in the URL hash, so reload and the back button keep the place.
+const tabs = Array.from(document.querySelectorAll("#tabs a"));
+function openTab() {
+  const current = tabs.find(a => a.hash === location.hash) || tabs[0];
+  for (const a of tabs) {
+    if (a === current) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+    $("tab-" + a.hash.slice(1)).hidden = a !== current;
+  }
+  // Canvases have no size while hidden, let them repaint.
+  window.dispatchEvent(new Event("resize"));
+}
+window.addEventListener("hashchange", openTab);
+
+/* Charts. /api brings the live state and the points of short periods every two
+   seconds, /history the stored minutes, player counts and marks. */
+const PERIODS = {"5m":300, "1h":3600, "24h":86400, "7d":604800, "30d":2592000};
+const drawTraffic = timeChart($("traffic")), drawOnline = timeChart($("onlineChart"));
+const color = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
+let latest, past, period = "5m", metric = "mbps", pending, historyTimer;
+const chartKey = () => period + "&" + metric;
+
+function plot() {
+  if (!latest) return;
+  const short = PERIODS[period] <= 3600, key = chartKey();
+  const stored = past?.key === key ? past : null;
+  const ready = short ? latest.key === key : stored;
+  $("charts").classList.toggle("loading", !ready || !stored);
+  const to = latest.time, from = to - PERIODS[period];
+  const middle = t => Math.min(to, Math.max(from, t + stored.step / 2));
+  const marks = stored?.marks;
+  const lost = (marks?.lost || []).map(([t, ...counts]) => [middle(t), ...counts]);
+
+  function notes(t, reach) {
+    const list = [];
+    if (marks?.attacks.some(([a, b]) => a - reach <= t && t <= b + reach)) list.push("⚠ Возможная атака");
+    const near = lost.filter(m => Math.abs(m[0] - t) <= Math.max(reach, stored.step / 2));
+    const players = near.reduce((n, m) => n + m[1], 0), silent = near.reduce((n, m) => n + m[2], 0);
+    if (players) list.push("Потеряли связь: " + players);
+    if (silent) list.push("Замолчал сервер: " + silent);
+    return list;
+  }
+
+  if (ready) {
+    const unit = metric === "pps" ? " PPS" : " Мбит/с", digits = metric === "pps" ? 0 : 2;
+    const points = short ? latest.points.map(p => [p[0], p[2], p[3]]) :
+      stored.traffic.map(p => [middle(p[0]), p[1], p[2]]);
+    drawTraffic({points, from, to, title:unit.trim(), empty:"Нет данных XDP", floor:1,
+      series:[{name:"пропущено", color:color("--pass")}, {name:"отброшено", color:color("--drop")}],
+      gap: short ? Math.max(period === "1h" ? 21 : 4, (latest.xdp?.interval || 1) * 3) : stored.step * 1.6,
+      format: n => fmt(n, digits, unit), limit: latest.limits[metric === "pps" ? 1 : 0],
+      attacks: marks?.attacks, lost,
+      notes: p => [...(p[2] == null ? [] : ["Всего " + fmt(p[1] + p[2], digits, unit)]),
+        ...notes(p[0], short ? 0 : stored.step / 2)]});
+  }
+  if (stored) {
+    const points = stored.online.map(([t, n, servers]) => [middle(t), n, servers]);
+    const live = latest.servers.filter(s => s.online);
+    if (short && live.length) {
+      const now = Object.fromEntries(live.map(s => [s.port, playing(s).length]));
+      points.push([to, Object.values(now).reduce((a, b) => a + b, 0), now]);
+    }
+    drawOnline({points, from, to, title:"Игроки", empty:"История ещё не накоплена", floor:5,
+      series:[{name:"в игре", color:color("--input")}], gap:stored.step * 1.6, format:n => fmt(n),
+      attacks: marks.attacks,
+      notes: p => Object.entries(p[2]).filter(([, n]) => n).map(([port, n]) =>
+        (latest.servers.find(s => s.port === +port)?.name || port) + " " + n)});
+  }
+}
+
+async function loadHistory() {
+  clearTimeout(historyTimer);
+  const key = chartKey();
+  try {
+    const res = await fetch("/history?" + key, {signal: AbortSignal.timeout(10000)});
+    if (!res.ok) throw Error(res.status);
+    const data = await res.json();
+    if (key === chartKey()) past = {...data, key};
+  } catch {
+    // Keep the previous picture, dimmed if it belongs to another period.
+  } finally {
+    if (key === chartKey()) {
+      plot();
+      clearTimeout(historyTimer);
+      historyTimer = setTimeout(loadHistory, document.hidden ? 120000 : past?.key === key ? 30000 : 3000);
+    }
+  }
+}
+
+/* Servers and players */
+const playing = s => s.players.filter(p => p.team !== "spectator");
+
+// An empty server restarts itself, a silent one with players is a failure.
+function serverState(s, now) {
+  if (s.online) {
+    const count = playing(s).length;
+    if (count) return ["on", "В игре " + count];
+    return s.players.length ? ["on", "Только зрители"] : ["idle", "Пусто"];
+  }
+  if (s.seen == null) return ["off", "Не запущен"];
+  const since = now - s.seen < 43200 ? clock(s.seen) : stamp(s.seen);
+  if (s.left) return ["bad", "⚠ Нет связи с " + since + " · было " + s.left];
+  return now - s.seen < 300 ? ["idle", "Перезапускается"] : ["bad", "⚠ Нет данных с " + since];
+}
+
+function cards(data) {
+  for (const s of data.servers) {
+    let card = $("card-" + s.port);
+    if (!card) {
+      card = node("button", "");
+      card.id = "card-" + s.port;
+      card.onclick = () => {
+        $("server").value = s.port;
+        players(latest);
+        location.hash = "players";
+      };
+      $("cards").append(card);
+    }
+    const [state, title] = serverState(s, data.time);
+    card.className = "card " + state;
+    const parts = [node("b", s.name), node("span", title, "state")];
+    if (s.online) {
+      const pings = playing(s).map(p => p.ping).filter(n => n > 0 && n < 999);
+      const worst = Math.max(...pings);
+      const facts = [["Карта", s.map],
+        ["Пинг", pings.length ? fmt(pings.reduce((a, b) => a + b, 0) / pings.length) +
+          " · макс. " + fmt(worst, 0, " мс") : "—", worst >= HIGH_PING],
+        ["CPU игры", percent(s.game_cpu), s.game_cpu >= 95],
+        ["Сеть, Кбит/с", "↓ " + fmt(s.rx_kbps) + " ↑ " + fmt(s.tx_kbps)]];
+      const watching = s.players.length - playing(s).length;
+      if (watching || s.bots) facts.push(["Зрители · боты", watching + " · " + s.bots]);
+      for (const [name, value, high] of facts) {
+        const line = node("span", name, "fact");
+        line.append(node("i", value, high ? "warn" : ""));
+        parts.push(line);
+      }
+    }
+    card.replaceChildren(...parts);
+  }
 }
 
 function players(data) {
-  const list = [], games = $("games"), select = $("server");
+  const select = $("server");
   if (select.options.length === 1) {
     for (const s of data.servers) select.add(new Option(s.name, s.port));
   }
-  games.replaceChildren();
+  const live = data.servers.filter(s => s.online);
+  const active = live.reduce((n, s) => n + playing(s).length, 0);
+  const everyone = live.reduce((n, s) => n + s.players.length, 0);
+  show("online", live.length ? active : "—");
+  show("spec", live.length ? "+ " + (everyone - active) + " наблюдают" : "Серверы недоступны");
+  const chosen = live.filter(s => !select.value || s.port === +select.value);
+  const list = chosen.flatMap(s => s.players.map(p => ({...p, server:s.name})));
+  list.sort((a, b) => (b.kbps ?? -1) - (a.kbps ?? -1));
   $("players").replaceChildren();
-  let active = 0, spectators = 0, live = 0;
-  for (const s of data.servers) {
-    const item = document.createElement("span");
-    item.textContent = s.name + " · ";
-    if (s.online) {
-      live++;
-      const spec = s.players.filter(p => p.team === "spectator").length;
-      const playing = s.players.length - spec;
-      active += playing;
-      spectators += spec;
-      item.textContent += [s.map, playing + " в игре", spec + " набл.", s.bots + " ботов",
-        "↓ " + fmt(s.rx_kbps) + " ↑ " + fmt(s.tx_kbps) + " Кбит/с"].join(" · ");
-      if (s.game_cpu != null) item.textContent += " · CPU игры " + percent(s.game_cpu);
-      for (const p of s.players) list.push({...p, server:s.name, port:s.port});
-    } else item.textContent += "нет данных";
-    if (!select.value || +select.value === s.port) games.append(item);
-  }
-  show("online", live ? active : "—");
-  show("spec", live ? "+ " + spectators + " наблюдают" : "Серверы недоступны");
-  const visible = list.filter(p => !select.value || p.port === +select.value);
-  visible.sort((a,b) => (b.kbps ?? -1) - (a.kbps ?? -1));
-  visible.forEach((p,i) => row("players", [i + 1, p.name + (p.team === "spectator" ? " (набл.)" : ""),
-    p.server, p.ip || "—", p.steam, p.location || "—", fmt(p.ping,0," мс"), fmt(p.kbps,1)]));
-  if (!visible.length) row("players", [data.servers.some(s => s.online && (!select.value ||
-    s.port === +select.value)) ? "Нет игроков" : "Нет свежих данных minqlx"], true);
-  show("detail", (data.geo ? "" : "База GeoIP не подключена. ") +
-    "По IP показан весь пропущенный входящий трафик адреса из топ-128. За общим NAT значения совпадают.");
+  list.forEach((p, i) => {
+    const tr = row("players", [i + 1, p.name + (p.team === "spectator" ? " (набл.)" : ""),
+      p.server, p.ip || "—", p.steam, p.location || "—", fmt(p.ping, 0, " мс"), fmt(p.kbps, 1)]);
+    if (p.ping >= HIGH_PING) tr.cells[6].className = "warn";
+  });
+  if (!list.length) row("players", [chosen.length ? "Нет игроков" : "Нет свежих данных minqlx"], true);
+  show("detail", data.geo ? "" : "База GeoIP не подключена, города неизвестны.");
 }
 
 function render(data) {
@@ -126,17 +192,22 @@ function render(data) {
   show("status", "Обновлено " + clock(data.time));
   $("status").className = "";
   const s = data.xdp;
-  const total = s?.drop ? s.pass.map((v,i) => v + s.drop[i]) : null;
+  const total = s?.drop ? s.pass.map((v, i) => v + s.drop[i]) : null;
   for (const [id, rate] of [["input", total], ["pass", s?.pass], ["drop", s?.drop]]) {
     show(id, fmt(rate?.[0], 2, " Мбит/с"));
     show(id + "Pps", fmt(rate?.[1], 0, " PPS"));
   }
   const share = total && ratio(s.drop[1], total[1]);
   show("iface", data.iface + (s?.dry_run ? " · DRY RUN" : ""));
-  show("alarm", !s ? "Нет свежих данных XDP" : data.alert?.confirmed ? "⚠ Возможная DDoS-атака" :
+  const attack = data.alert?.confirmed;
+  show("alarm", !s ? "Нет свежих данных XDP" : attack ? "⚠ Возможная DDoS-атака" :
     data.alert ? "⚠ Всплеск трафика" : !total ? "Нет счётчика DROP" : "В пределах порогов");
   $("alarm").className = data.alert || !total ? "warn" : "";
-  show("ratio", fmt(share, 1, "%"));
+  $("banner").hidden = !attack;
+  if (attack) show("banner", "⚠ Возможная DDoS-атака с " + clock(data.alert.start) + " · пик " +
+    fmt(data.alert.peak_mbps, 1, " Мбит/с") + ", " + fmt(data.alert.peak_pps, 0, " PPS"));
+  document.title = (attack ? "⚠ Атака · " : "") + "Quake Live · Мониторинг";
+  show("ratio", percent(share));
   const bar = document.querySelector("progress");
   bar.value = share || 0;
   bar.className = share == null ? "empty" : "";
@@ -146,93 +217,101 @@ function render(data) {
   show("sources", fmt(s?.active_sources) + (s?.scan_limited ? " (лимит)" : ""));
   show("tick", fmt(s?.tick_ms, 2, " мс"));
   show("limits", "Пороги " + fmt(data.limits[0], 2, " Мбит/с") + " или " + fmt(data.limits[1], 0, " PPS"));
-  for (const [id,value] of [["cpuHost",data.cpu?.host],["cpuCore",data.cpu?.core],["cpuSteal",data.cpu?.steal]]) {
+  for (const [id, value] of [["cpuHost", data.cpu?.host], ["cpuCore", data.cpu?.core], ["cpuSteal", data.cpu?.steal]]) {
     show(id, percent(value));
-    $(id).classList.toggle("warn",value >= 95);
+    $(id).classList.toggle("warn", value >= 95);
   }
+  cards(data);
   players(data);
-  draw(data);
-  $("events").replaceChildren();
-  const events = data.alert?.confirmed ? [data.alert, ...data.events] : data.events;
-  for (const e of events) {
-    const stamp = new Date(e.start * 1000).toLocaleString("ru-RU");
-    row("events", [stamp, fmt(e.end - e.start, 0, " с") +
-      (e === data.alert ? " · идёт" : e.interrupted ? " · обрыв" : ""),
-      (e.partial ? "≥ " : "") + fmt(e.peak_mbps, 2), (e.partial ? "≥ " : "") + fmt(e.peak_pps), (e.partial ? "≥ " : "") + fmt(e.megabytes, 2),
-      fmt(e.sources), fmt(e.bans) + (e.dry_run ? " (*)" : ""),
-      e.partial ? "—" : fmt(ratio(e.dropped, e.packets), 1, "%")]);
-  }
-  if (!events.length) row("events", ["Нет зарегистрированных инцидентов"], true);
+  plot();
 }
 
-let healthPage = 0, healthTimer, healthRequest = 0;
+/* Events: attacks, CPU load, lost players and silent servers in one list. */
 const reasons = {timeout:"Тайм-аут", lost:"Потеря соединения", kick:"Исключение",
   quit:"Отключение клиента", unknown:"Причина неизвестна"};
-const percent = n => fmt(n, 1, "%");
+const kinds = {attack:"Возможная атака", cpu:"Высокая нагрузка", gap:"Сервер замолчал", disconnect:"Отключение"};
 
-function renderHealth(data) {
-  const c = data.counts;
-  show("healthCounts", "За период · отключений " + c.disconnects + " · тайм-аутов " +
-    c.timeouts + " · весь CPU на 100% — " + c.full + " · хотя бы одно ядро на 100% — " + c.core_full);
-  $("healthRows").replaceChildren();
-  for (const e of data.rows) {
-    const cpu = e.kind === "cpu", gap = e.kind === "gap";
-    const server = latest?.servers.find(s => s.port === e.port);
-    const kind = cpu ? "Высокая нагрузка" : gap ? "Нет данных minqlx" : "Отключение";
-    const detail = cpu ? "Пик в " + clock(e.peak_at) : gap ? "Было на сервере " + e.players :
-      reasons[e.reason] || reasons.unknown;
-    row("healthRows", [new Date(e.start*1000).toLocaleString("ru-RU"),kind,
-      server?.name || e.port || "Хост", e.name || "—",detail,percent(e.host),percent(e.core),
-      cpu ? fmt(e.end-e.start,1," с") : "—"]);
-    const cells = $("healthRows").lastElementChild.cells;
-    if (e.host >= 95) cells[5].className = "warn";
-    if (e.core >= 95) cells[6].className = "warn";
-    if (gap || ["timeout","lost"].includes(e.reason)) cells[4].className = "warn";
+function describeEvent(e) {
+  if (e.kind === "attack") {
+    const least = e.partial ? "≥ " : "";
+    return ["до " + least + fmt(e.peak_mbps, 1, " Мбит/с") + " и " + least + fmt(e.peak_pps, 0, " PPS"),
+      "вход " + least + fmt(e.megabytes, 1, " МБ"),
+      "отброшено " + (e.partial ? "—" : percent(ratio(e.dropped, e.packets))),
+      "IP после XDP " + fmt(e.sources), "баны " + fmt(e.bans) + (e.dry_run ? " (симуляция)" : ""),
+      ...(e.active ? ["идёт сейчас"] : e.interrupted ? ["наблюдение прервано"] : [])].join(" · ");
   }
-  if (!data.rows.length) row("healthRows", ["За этот период событий не записано"], true);
-  $("healthPages").hidden = !healthPage && !data.more;
-  $("healthPrev").disabled = healthPage === 0;
-  $("healthNext").disabled = !data.more;
-  show("healthPage", healthPage+1);
+  return (e.kind === "cpu" ? "Пик в " + clock(e.peak_at) : e.kind === "gap" ? "Было на сервере " + e.players :
+    reasons[e.reason] || reasons.unknown) + (e.attack ? " · совпало с атакой" : "");
 }
 
-async function loadHealth() {
-  clearTimeout(healthTimer);
-  const request = ++healthRequest;
+function eventRow(id, e, full) {
+  const server = latest?.servers.find(s => s.port === e.port)?.name || e.port || "Хост";
+  const lasting = e.kind === "attack" || e.kind === "cpu";
+  const cells = [stamp(e.start), kinds[e.kind], server, e.name || "—", describeEvent(e)];
+  if (full) cells.push(percent(e.host), percent(e.core), lasting ? fmt(e.end - e.start, 1, " с") : "—");
+  const tr = row(id, cells);
+  if (e.kind === "attack") tr.cells[1].className = "warn";
+  if (e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) tr.cells[4].className = "warn";
+  if (full && e.host >= 95) tr.cells[5].className = "warn";
+  if (full && e.core >= 95) tr.cells[6].className = "warn";
+}
+
+async function fetchEvents(query) {
+  const res = await fetch("/events?" + query, {signal: AbortSignal.timeout(5000)});
+  if (!res.ok) throw Error(res.status);
+  return res.json();
+}
+
+let eventPage = 0, eventTimer, eventRequest = 0;
+async function loadEvents() {
+  clearTimeout(eventTimer);
+  const request = ++eventRequest;
   try {
-    const url = "/health?" + [$("healthHours").value, $("healthKind").value, healthPage].join("&");
-    const res = await fetch(url, {signal: AbortSignal.timeout(5000)});
-    if (!res.ok) throw Error(res.status);
-    const data = await res.json();
-    if (request === healthRequest) renderHealth(data);
+    const [recent, data] = await Promise.all([fetchEvents("24&problems&0"),
+      fetchEvents([$("eventHours").value, $("eventKind").value, eventPage].join("&"))]);
+    if (request !== eventRequest) return;
+    $("recent").replaceChildren();
+    recent.rows.slice(0, 6).forEach(e => eventRow("recent", e, false));
+    if (!recent.rows.length) row("recent", ["За сутки проблем не было"], true);
+    const c = data.counts;
+    show("eventCounts", "За период · атак " + c.attacks + " · отключений " + c.disconnects +
+      ", из них тайм-аутов " + c.timeouts + " · серверы замолкали " + c.gaps +
+      " · весь CPU на 100% — " + c.full + " · хотя бы одно ядро на 100% — " + c.core_full);
+    $("eventRows").replaceChildren();
+    data.rows.forEach(e => eventRow("eventRows", e, true));
+    if (!data.rows.length) row("eventRows", ["За этот период событий не записано"], true);
+    $("eventPages").hidden = !eventPage && !data.more;
+    $("eventPrev").disabled = eventPage === 0;
+    $("eventNext").disabled = !data.more;
+    show("eventPage", eventPage + 1);
   } catch {
-    if (request !== healthRequest) return;
-    show("healthCounts", "Журнал временно недоступен");
-    $("healthRows").replaceChildren();
-    $("healthPages").hidden = true;
+    if (request !== eventRequest) return;
+    show("eventCounts", "Журнал временно недоступен");
+    for (const id of ["recent", "eventRows"]) {
+      $(id).replaceChildren();
+      row(id, ["Журнал временно недоступен"], true);
+    }
+    $("eventPages").hidden = true;
   } finally {
-    if (request === healthRequest) healthTimer = setTimeout(loadHealth, document.hidden ? 60000 : 10000);
+    if (request === eventRequest) eventTimer = setTimeout(loadEvents, document.hidden ? 60000 : 10000);
   }
 }
-function healthNavigate(page) {
-  healthPage = page;
-  $("health").querySelector(".scroll").scrollTop = 0;
-  loadHealth();
+function eventNavigate(page) {
+  eventPage = page;
+  loadEvents();
 }
-$("healthHours").onchange = $("healthKind").onchange = () => healthNavigate(0);
-$("healthPrev").onclick = () => healthNavigate(healthPage-1);
-$("healthNext").onclick = () => healthNavigate(healthPage+1);
-loadHealth();
+$("eventHours").onchange = $("eventKind").onchange = () => eventNavigate(0);
+$("eventPrev").onclick = () => eventNavigate(eventPage - 1);
+$("eventNext").onclick = () => eventNavigate(eventPage + 1);
 
 async function refresh() {
   clearTimeout(pending);
-  const request = ++refresh.id;
+  const request = ++refresh.id, key = chartKey();
   try {
-    const res = await fetch("/api?" + (hour ? "hour" : "") + "&" + (pps ? "pps" : ""),
-      {signal: AbortSignal.timeout(5000)});
+    const res = await fetch("/api?" + key, {signal: AbortSignal.timeout(5000)});
     if (!res.ok) throw Error(res.status);
     const data = await res.json();
-    if (request === refresh.id) render(data);
+    if (request === refresh.id) render({...data, key});
   } catch {
     if (request !== refresh.id) return;
     show("status", "Связь потеряна · " + (latest ? clock(latest.time) : "нет данных"));
@@ -244,14 +323,24 @@ async function refresh() {
 refresh.id = 0;
 for (const id of ["units", "period"]) {
   const buttons = Array.from($(id).children);
-  buttons.forEach((button, i) => button.onclick = () => {
+  for (const button of buttons) button.onclick = () => {
     buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
-    if (id === "units") pps = i === 1;
-    else hour = i === 1;
+    if (id === "units") metric = button.value;
+    else period = button.value;
+    plot();
     refresh();
-  });
+    loadHistory();
+  };
 }
 $("server").onchange = () => latest && players(latest);
-window.onresize = () => latest && draw(latest);
-document.onvisibilitychange = refresh;
+document.onvisibilitychange = () => {
+  refresh();
+  if (!document.hidden) {
+    loadHistory();
+    loadEvents();
+  }
+};
+openTab();
 refresh();
+loadHistory();
+loadEvents();
