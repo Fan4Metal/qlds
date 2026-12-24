@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import geography
+import health
 import monitor
 
 
@@ -37,6 +38,10 @@ class MonitorTests(unittest.TestCase):
         self.detector = monitor.Detector(20, 20000, self.archive)
         self.panel = monitor.Monitor("eth0", self.detector)
         self.panel.path = self.root / "test.db"
+
+    def tearDown(self):
+        if self.panel.health:
+            self.panel.health.db.close()
 
     def test_plugin_snapshot(self):
         class Plugin:
@@ -63,6 +68,77 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(data["players"][0]["steam"], "76561198000000001")
         self.assertEqual(data["players"][0]["name"], "<test>")
         self.assertEqual(data["rx"], 100)
+
+    def test_disconnect_hook(self):
+        class Plugin:
+            def add_hook(self, event, callback):
+                if event == "player_disconnect":
+                    self.on_drop = callback
+
+        path = Path(__file__).resolve().parents[1] / "minqlx-plugins" / "monitoring.py"
+        spec = importlib.util.spec_from_file_location("monitoring", path)
+        mod = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, minqlx=SimpleNamespace(Plugin=Plugin)):
+            spec.loader.exec_module(mod)
+        mod.DIRECTORY = self.root
+        mod.network = lambda: (0, 0)
+        with patch.dict(os.environ, NET_PORT="27960"):
+            plugin = mod.monitoring()
+        plugin.players = lambda: []
+        plugin.get_cvar = lambda key: "campgrounds"
+        plugin.on_drop(SimpleNamespace(steam_id=90000000001), "timed out")
+        player = SimpleNamespace(steam_id=76561198000000001, clean_name="<test>")
+        for reason in ("timed out", "kicked: private text", "disconnected", None):
+            plugin.on_drop(player, reason)
+        plugin.sample()
+        now = time.time()
+        self.panel.status = self.panel.collect(now)
+        self.assertNotIn("disconnects", self.panel.status["servers"][0])
+        self.assertIsNotNone(self.panel.status["servers"][0]["process_cpu"])
+        self.panel.collect(now + 1)
+        self.panel.collect(now + 12)
+        self.panel.collect(now + 13)
+        self.panel.health.db.close()
+        self.panel.health = None
+        self.panel.collect(now)
+        result = health.timeline(self.panel.health_path, now+14, 24, "all", 0)
+        self.assertEqual(result["counts"]["disconnects"], 4)
+        self.assertEqual(result["counts"]["timeouts"], 1)
+        self.assertEqual(sum(r["kind"] == "gap" for r in result["rows"]), 1)
+        self.assertNotIn("private text", str(result))
+        self.assertNotIn(str(player.steam_id), str(result))
+        self.assertEqual({r["reason"] for r in result["rows"]},
+                         {None, "kick", "timeout", "quit", "unknown"})
+
+    def test_cpu_episodes(self):
+        t = 10000000
+        h = health.Health(self.panel.health_path)
+        self.addCleanup(h.db.close)
+        zero = {k: (0,0,0) for k in ("cpu", "cpu0", "cpu1")}
+        single = {"cpu":(100,100,0), "cpu0":(100,0,0), "cpu1":(0,100,0)}
+        full = {"cpu":(300,100,0), "cpu0":(200,0,0), "cpu1":(100,100,0)}
+        low = {"cpu":(310,290,50), "cpu0":(205,95,25), "cpu1":(105,195,25)}
+        self.assertEqual(health.rates(full, low), {"host":5, "core":5, "steal":25})
+        self.assertIsNone(health.rates(full, zero))
+        with patch.object(health, "counters", side_effect=[zero,single,full,low,low]):
+            h.update(t, [])
+            self.assertEqual(h.update(t+1, [])["host"],50)
+            counts = health.timeline(self.panel.health_path,t+1,1,"all",0)["counts"]
+            self.assertEqual((counts["full"],counts["core_full"]), (0,1))
+            h.update(t+2, [])
+            event = dict(id=1, time=t+2.2, reason="timeout", name="Bob")
+            server = dict(port=27960, time=t+3, players=[], online=True, disconnects=[event])
+            h.update(t+3, [server])
+            h.update(t+4, [dict(server,time=t+4)])
+        result = health.timeline(self.panel.health_path,t+4,1,"all",0)
+        self.assertEqual(result["counts"]["full"], 1)
+        self.assertEqual(result["counts"]["total"], 2)
+        self.assertEqual(result["rows"][0]["host"], 100)
+        self.assertEqual(result["rows"][1]["peak_at"], t+2)
+        self.assertEqual(result["rows"][1]["end"]-result["rows"][1]["start"], 2)
+        self.assertIsNone(h._peaks(t+40)[0])
+        h.update(t+health.RETENTION+4000, [])
+        self.assertEqual(h.db.execute("SELECT count(*) FROM events WHERE kind='cpu'").fetchone()[0],0)
 
     def test_detector(self):
         d = self.detector

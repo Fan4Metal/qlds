@@ -1,0 +1,166 @@
+"""Sample host CPU and keep a bounded, private timeline of availability events."""
+from collections import deque
+import math
+from pathlib import Path
+import sqlite3
+
+RETENTION = 30 * 86400
+HIGH = 95
+
+
+def counters():
+    result = {}
+    with Path("/proc/stat").open() as stream:
+        for line in stream:
+            if not line.startswith("cpu"):
+                break
+            key, *raw = line.split()
+            # Guest times are already included in user/nice. Treat I/O wait
+            # and hypervisor steal separately from work performed by this VM.
+            user, nice, system, idle, wait, irq, softirq, steal = map(int, raw[:8])
+            busy = user + nice + system + irq + softirq
+            result[key] = (busy, idle + wait + steal, steal)
+    return result
+
+
+def rates(prev, current):
+    usage = {}
+    for key in prev.keys() & current.keys():
+        work, rest, steal = (a-b for a, b in zip(current[key], prev[key]))
+        total = work + rest
+        if total > 0 and min(work, rest, steal) >= 0:
+            # Do not round a partial sample up to an apparent 100%.
+            usage[key] = (work * 1000 // total / 10, steal * 1000 // total / 10)
+    if "cpu" not in usage:
+        return None
+    host, steal = usage.pop("cpu")
+    return dict(host=host, core=max((v[0] for v in usage.values()), default=None), steal=steal)
+
+
+class Health:
+    def __init__(self, path):
+        self.db = sqlite3.connect(path)
+        self.db.executescript("""
+            PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=NORMAL;
+            CREATE TABLE IF NOT EXISTS events(
+                id TEXT PRIMARY KEY, kind TEXT, start REAL, end REAL, peak_at REAL,
+                port INTEGER, name TEXT, reason TEXT, host REAL, core REAL, players INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS by_end ON events(end);
+        """)
+        self.last = None
+        self.last_time = 0
+        self.cpu = None
+        self.recent = deque(maxlen=40)
+        self.episode = None
+        self.servers = {}
+        self.cleanup = 0
+
+    def _save_peak(self):
+        e = self.episode
+        self.db.execute("""
+            INSERT OR REPLACE INTO events(id,kind,start,end,peak_at,host,core)
+            VALUES (?, 'cpu', ?, ?, ?, ?, ?)
+        """, (e["id"], e["start"], e["end"], e["peak_at"], e["host"], e["core"]))
+        e["saved"] = e["end"]
+
+    def sample(self, now, current):
+        start = self.last_time
+        dt = now - start
+        self.cpu = rates(self.last, current) if self.last and 0 < dt <= 3 else None
+        self.last_time, self.last = now, current
+        if not self.cpu:
+            self.recent.clear()
+        else:
+            self.recent.append((start, now, self.cpu))
+        if self.cpu and max(self.cpu["host"], self.cpu["core"] or 0) >= HIGH:
+            host, core = self.cpu["host"], self.cpu["core"]
+            if not self.episode:
+                self.episode = dict(id=f"cpu:{start}", start=start, end=now, peak_at=now,
+                                    host=host, core=core)
+                self._save_peak()
+            else:
+                e = self.episode
+                e["end"] = now
+                higher = host > e["host"] or (core or 0) > (e["core"] or 0)
+                if host > e["host"] or (host == e["host"] and (core or 0) > (e["core"] or 0)):
+                    e["peak_at"] = now
+                e["host"] = max(e["host"], host)
+                if core is not None:
+                    e["core"] = max(e["core"] or 0, core)
+                if higher or now - e["saved"] >= 10:
+                    self._save_peak()
+        elif self.episode:
+            self._save_peak()
+            self.episode = None
+
+    def _peaks(self, t):
+        window = [cpu for begin, end, cpu in self.recent if begin <= t and end > t-30]
+        return tuple(max((c[k] for c in window if c[k] is not None), default=None)
+                     for k in ("host", "core"))
+
+    def _server(self, now, server):
+        port = server["port"]
+        prev = self.servers.get(port)
+        if not server["online"]:
+            if prev:
+                self.servers.pop(port)
+                self.db.execute("""
+                    INSERT OR IGNORE INTO events(id,kind,start,end,port,host,core,players)
+                    VALUES (?, 'gap', ?, ?, ?, ?, ?, ?)
+                """, (f"gap:{port}:{prev[0]}", now, now, port, *self._peaks(now), prev[1]))
+            return
+        if prev and prev[0] == server["time"]:
+            return
+        previous_stamp = prev[0] if prev else 0
+        for event in server.get("disconnects", []):
+            stamp = event["time"]
+            if stamp < previous_stamp or not math.isfinite(stamp) or not -1 <= now-stamp <= 90:
+                continue
+            self.db.execute("""
+                INSERT OR IGNORE INTO events(id,kind,start,end,port,name,reason,host,core)
+                VALUES (?, 'disconnect', ?, ?, ?, ?, ?, ?, ?)
+            """, (f"dc:{port}:{event['id']}", stamp, stamp, port, event["name"][:64],
+                  event["reason"], *self._peaks(stamp)))
+        self.servers[port] = server["time"], len(server["players"])
+
+    def update(self, now, servers):
+        with self.db:
+            if now - self.last_time >= 1 or now < self.last_time:
+                try:
+                    current = counters()
+                except (OSError, ValueError):
+                    current = {}
+                self.sample(now, current)
+            for server in servers:
+                self._server(now, server)
+            if now >= self.cleanup:
+                self.db.execute("DELETE FROM events WHERE end < ?", (now - RETENTION,))
+                self.db.execute("""DELETE FROM events WHERE rowid IN
+                    (SELECT rowid FROM events ORDER BY end DESC LIMIT -1 OFFSET 10000)""")
+                self.cleanup = now + 3600
+        return self.cpu
+
+
+def timeline(path, now, hours, kind, page):
+    since = now - hours * 3600
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        counts = db.execute("""
+            SELECT count(*) AS total,
+                   count(CASE WHEN kind='disconnect' THEN 1 END) AS disconnects,
+                   count(CASE WHEN reason='timeout' THEN 1 END) AS timeouts,
+                   count(CASE WHEN kind='cpu' AND host=100 THEN 1 END) AS full,
+                   count(CASE WHEN kind='cpu' AND core=100 THEN 1 END) AS core_full
+            FROM events WHERE end >= ?
+        """, (since,)).fetchone()
+        rows = db.execute("""
+            SELECT kind,start,end,peak_at,port,name,reason,host,core,players
+            FROM events WHERE end >= ? AND (?='all' OR kind=?)
+            ORDER BY end DESC, rowid DESC LIMIT 51 OFFSET ?
+        """, (since, kind, kind, page*50)).fetchall()
+        return dict(counts=dict(counts), more=len(rows)>50, rows=[dict(r) for r in rows[:50]])
+    finally:
+        db.close()

@@ -45,6 +45,37 @@
       <small id="limits"></small>
     </section>
   </div>
+  <section id="health">
+    <div class="heading">
+      <h2>CPU и отключения</h2>
+      <div id="cpuNow">
+        <span>Сервер <b id="cpuHost">—</b></span>
+        <span>Занятое ядро <b id="cpuCore">—</b></span>
+        <span title="Доля времени, когда гипервизор не предоставлял процессор виртуальной машине">Steal <b id="cpuSteal">—</b></span>
+      </div>
+      <div class="health-controls">
+        <select id="healthHours" aria-label="Период журнала CPU и отключений">
+          <option value="1">За час</option><option value="24" selected>За сутки</option>
+          <option value="168">За 7 дней</option><option value="720">За 30 дней</option>
+        </select>
+        <select id="healthKind" aria-label="Тип события">
+          <option value="all">Все события</option><option value="disconnect">Отключения</option>
+          <option value="cpu">CPU от 95%</option><option value="gap">Потеря данных</option>
+        </select>
+      </div>
+    </div>
+    <div id="healthCounts" role="status"></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th><th>Пик CPU</th><th>Пик ядра</th><th>Длительность</th></tr></thead>
+      <tbody id="healthRows"></tbody>
+    </table></div>
+    <div class="health-footer">
+      <small>Замер раз в секунду. Для отключений показаны максимумы за 30 с перед событием. Совпадение по времени не устанавливает причину.</small>
+      <div id="healthPages" hidden>
+        <button id="healthPrev">Новее</button><span id="healthPage"></span><button id="healthNext">Старее</button>
+      </div>
+    </div>
+  </section>
   <section>
     <div class="heading">
       <h2>Игроки</h2>

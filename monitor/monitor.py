@@ -14,6 +14,7 @@ import threading
 import time
 
 from geography import Geography, locate, statistics_csv
+from health import Health, timeline
 
 SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM"}
 ROOT = Path(__file__).parent
@@ -110,7 +111,10 @@ class Monitor:
         self.previous = {}
         self.lock = threading.Lock()
         self.status = {}
-        self.path = ARCHIVE.with_name("geography.db")
+        self.path = detector.archive.with_name("geography.db")
+        self.health_path = detector.archive.with_name("health.db")
+        self.health = None
+        self.health_retry = 0
         self.retention = int(os.getenv("HISTORY_DAYS", "730"))
         self.available = False
         self.report_lock = threading.Lock()
@@ -156,6 +160,10 @@ class Monitor:
             prev = self.previous.get(port)
             if prev and data["time"] > prev["time"]:
                 dt = data["time"] - prev["time"]
+                if "process_cpu" in data and "process_cpu" in prev:
+                    cpu = data["process_cpu"] - prev["process_cpu"]
+                    if 0 <= cpu and dt <= 10:
+                        data["game_cpu"] = round(cpu*100/dt, 1)
                 for key in ("rx", "tx"):
                     delta = data[key] - prev[key]
                     if delta >= 0 and dt <= 10:
@@ -190,8 +198,19 @@ class Monitor:
                 dropped = sample["drop"] or (None, None)
                 self.history.append([t, *sample["pass"], *dropped])
         servers = self.servers(now, sources)
+        cpu = None
+        if now >= self.health_retry:
+            try:
+                if self.health is None:
+                    self.health = Health(self.health_path)
+                cpu = self.health.update(now, servers)
+            except Exception:
+                logging.exception("Health monitoring unavailable")
+                self.health_retry = now + 30
+        for server in servers:
+            server.pop("disconnects", None)
         d = self.detector
-        return dict(time=now, servers=servers, geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, cpu=cpu, geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=d.current, events=list(d.events)[:20],
                     limits=[d.mbps, d.pps])
 
@@ -262,6 +281,18 @@ def application(monitor, password):
             if not body:
                 start("503 Service Unavailable", headers)
                 return [b""]
+            mime = "application/json"
+        elif path == "/health":
+            query = re.fullmatch(r"(1|24|168|720)&(all|disconnect|cpu|gap)&([0-9]{1,3})", env["QUERY_STRING"])
+            if not query:
+                start("400 Bad Request", headers)
+                return [b""]
+            now = time.time()
+            if not monitor.health or now < monitor.health_retry or now - monitor.status.get("time", 0) > 5:
+                start("503 Service Unavailable", headers)
+                return [b""]
+            hours, kind, page = query.groups()
+            body = json.dumps(timeline(monitor.health_path, now, int(hours), kind, int(page))).encode()
             mime = "application/json"
         elif path == "/statistics.csv":
             period = env["QUERY_STRING"]

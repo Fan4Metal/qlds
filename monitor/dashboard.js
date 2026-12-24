@@ -104,6 +104,7 @@ function players(data) {
       spectators += spec;
       item.textContent += [s.map, playing + " в игре", spec + " набл.", s.bots + " ботов",
         "↓ " + fmt(s.rx_kbps) + " ↑ " + fmt(s.tx_kbps) + " Кбит/с"].join(" · ");
+      if (s.game_cpu != null) item.textContent += " · CPU игры " + percent(s.game_cpu);
       for (const p of s.players) list.push({...p, server:s.name, port:s.port});
     } else item.textContent += "нет данных";
     if (!select.value || +select.value === s.port) games.append(item);
@@ -145,6 +146,10 @@ function render(data) {
   show("sources", fmt(s?.active_sources) + (s?.scan_limited ? " (лимит)" : ""));
   show("tick", fmt(s?.tick_ms, 2, " мс"));
   show("limits", "Пороги " + fmt(data.limits[0], 2, " Мбит/с") + " или " + fmt(data.limits[1], 0, " PPS"));
+  for (const [id,value] of [["cpuHost",data.cpu?.host],["cpuCore",data.cpu?.core],["cpuSteal",data.cpu?.steal]]) {
+    show(id, percent(value));
+    $(id).classList.toggle("warn",value >= 95);
+  }
   players(data);
   draw(data);
   $("events").replaceChildren();
@@ -159,6 +164,65 @@ function render(data) {
   }
   if (!events.length) row("events", ["Нет зарегистрированных инцидентов"], true);
 }
+
+let healthPage = 0, healthTimer, healthRequest = 0;
+const reasons = {timeout:"Тайм-аут", lost:"Потеря соединения", kick:"Исключение",
+  quit:"Отключение клиента", unknown:"Причина неизвестна"};
+const percent = n => fmt(n, 1, "%");
+
+function renderHealth(data) {
+  const c = data.counts;
+  show("healthCounts", "За период · отключений " + c.disconnects + " · тайм-аутов " +
+    c.timeouts + " · весь CPU на 100% — " + c.full + " · хотя бы одно ядро на 100% — " + c.core_full);
+  $("healthRows").replaceChildren();
+  for (const e of data.rows) {
+    const cpu = e.kind === "cpu", gap = e.kind === "gap";
+    const server = latest?.servers.find(s => s.port === e.port);
+    const kind = cpu ? "Высокая нагрузка" : gap ? "Нет данных minqlx" : "Отключение";
+    const detail = cpu ? "Пик в " + clock(e.peak_at) : gap ? "Было на сервере " + e.players :
+      reasons[e.reason] || reasons.unknown;
+    row("healthRows", [new Date(e.start*1000).toLocaleString("ru-RU"),kind,
+      server?.name || e.port || "Хост", e.name || "—",detail,percent(e.host),percent(e.core),
+      cpu ? fmt(e.end-e.start,1," с") : "—"]);
+    const cells = $("healthRows").lastElementChild.cells;
+    if (e.host >= 95) cells[5].className = "warn";
+    if (e.core >= 95) cells[6].className = "warn";
+    if (gap || ["timeout","lost"].includes(e.reason)) cells[4].className = "warn";
+  }
+  if (!data.rows.length) row("healthRows", ["За этот период событий не записано"], true);
+  $("healthPages").hidden = !healthPage && !data.more;
+  $("healthPrev").disabled = healthPage === 0;
+  $("healthNext").disabled = !data.more;
+  show("healthPage", healthPage+1);
+}
+
+async function loadHealth() {
+  clearTimeout(healthTimer);
+  const request = ++healthRequest;
+  try {
+    const url = "/health?" + [$("healthHours").value, $("healthKind").value, healthPage].join("&");
+    const res = await fetch(url, {signal: AbortSignal.timeout(5000)});
+    if (!res.ok) throw Error(res.status);
+    const data = await res.json();
+    if (request === healthRequest) renderHealth(data);
+  } catch {
+    if (request !== healthRequest) return;
+    show("healthCounts", "Журнал временно недоступен");
+    $("healthRows").replaceChildren();
+    $("healthPages").hidden = true;
+  } finally {
+    if (request === healthRequest) healthTimer = setTimeout(loadHealth, document.hidden ? 60000 : 10000);
+  }
+}
+function healthNavigate(page) {
+  healthPage = page;
+  $("health").querySelector(".scroll").scrollTop = 0;
+  loadHealth();
+}
+$("healthHours").onchange = $("healthKind").onchange = () => healthNavigate(0);
+$("healthPrev").onclick = () => healthNavigate(healthPage-1);
+$("healthNext").onclick = () => healthNavigate(healthPage+1);
+loadHealth();
 
 async function refresh() {
   clearTimeout(pending);
