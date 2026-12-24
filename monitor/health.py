@@ -186,20 +186,19 @@ KINDS = {"all": "1", "problems": f"(kind NOT IN ('disconnect','unban') OR {LOST}
          "unban": "kind='unban'"}
 
 
-def marks(path, since, until, step, incidents):
+def marks(path, since, until, incidents):
     """Attacks, lost connections and silent servers to overlay on a chart."""
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     try:
         lost = db.execute(f"""
-            SELECT CAST(start/? AS INTEGER)*?, count(CASE WHEN {LOST} THEN 1 END),
-                   count(CASE WHEN kind='gap' THEN 1 END)
-            FROM events WHERE end >= ? AND start BETWEEN ? AND ? AND (kind='gap' OR {LOST})
-            GROUP BY 1 ORDER BY 1
-        """, (step, step, since, since, until)).fetchall()
+            SELECT start, kind, port, name, reason, players, steam FROM events
+            WHERE end >= ? AND start BETWEEN ? AND ? AND (kind='gap' OR {LOST})
+            ORDER BY start DESC LIMIT 2000
+        """, (since, since, until)).fetchall()
     finally:
         db.close()
     return dict(attacks=[(i["start"], i["end"]) for i in incidents
-                         if i["end"] >= since and i["start"] <= until], lost=lost)
+                         if i["end"] >= since and i["start"] <= until], lost=lost[::-1])
 
 
 def departures(path, steam):

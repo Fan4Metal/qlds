@@ -390,7 +390,7 @@ class Monitor:
                 or not self.health or now < self.health_retry):
             return None
         data = history.report(self.minutes_path, now, period, metric)
-        data["marks"] = marks(self.health_path, data["since"], data["until"], data["step"], self.incidents)
+        data["marks"] = marks(self.health_path, data["since"], data["until"], self.incidents)
         return json.dumps(data, separators=(",", ":")).encode()
 
     def response(self, seconds, metric):

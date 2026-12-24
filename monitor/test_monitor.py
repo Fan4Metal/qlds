@@ -376,13 +376,13 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(first["more"])
         self.assertFalse(second["more"])
         self.assertEqual(len(first["rows"]) + len(second["rows"]), 64)
-        marks = health.marks(self.panel.health_path, t-3000, t+600, 300, [attack])
+        marks = health.marks(self.panel.health_path, t-3000, t+600, [attack])
         self.assertEqual(marks["attacks"], [(t, t+30)])
-        self.assertEqual(sum(m[1] for m in marks["lost"]), 2)
-        later = health.marks(self.panel.health_path, t+40, t+100, 60, [attack])
-        self.assertEqual((later["attacks"], sum(m[1] for m in later["lost"])), ([], 1))
-        self.assertEqual(health.marks(self.panel.health_path, t-100, t-1, 60, [attack])["attacks"], [])
-        self.assertEqual(sum(m[2] for m in marks["lost"]), 60)
+        self.assertEqual([m[4] for m in marks["lost"] if m[1] == "disconnect"], ["timeout", "timeout"])
+        self.assertEqual((len(marks["lost"]), marks["lost"][-1][0]), (62, t+500))
+        later = health.marks(self.panel.health_path, t+40, t+100, [attack])
+        self.assertEqual((later["attacks"], [m[0] for m in later["lost"]]), ([], [t+60]))
+        self.assertEqual(health.marks(self.panel.health_path, t-100, t-1, [attack])["attacks"], [])
 
     def test_attack_messages(self):
         sent = []

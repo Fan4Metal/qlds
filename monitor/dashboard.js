@@ -86,6 +86,14 @@ function controls() {
     button.disabled = button.value === "reset" ? !range : button.value === "later" && range?.to == null;
 }
 
+// One line about a yellow mark: when, who, where and why.
+function lostEvent(e) {
+  const line = node("div", clock(e.start) + " ");
+  line.append(e.kind === "gap" ? node("b", "Сервер замолчал") : nick(e.name, e.steam),
+    " · " + serverName(e.port) + " · " + describeEvent(e));
+  return line;
+}
+
 function plot() {
   if (!latest) return;
   const short = !range && PERIODS[period] <= 3600, key = chartKey();
@@ -100,15 +108,13 @@ function plot() {
   const days = range && (date(from) !== date(latest.time) || date(to) !== date(latest.time)) ?
     " · " + [...new Set([date(from), date(to)])].join(" – ") : "";
   const marks = stored?.marks;
-  const lost = (marks?.lost || []).map(([t, ...counts]) => [middle(t), ...counts]);
+  const lost = (marks?.lost || []).map(([start, kind, port, name, reason, players, steam]) =>
+    ({start, kind, port, name, reason, players, steam,
+      attack: marks.attacks.some(([a, b]) => a <= start && start <= b + 60)}));
 
   function notes(t, reach) {
     const list = [];
     if (marks?.attacks.some(([a, b]) => a - reach <= t && t <= b + reach)) list.push("⚠ Возможная атака");
-    const near = lost.filter(m => Math.abs(m[0] - t) <= Math.max(reach, stored.step / 2));
-    const players = near.reduce((n, m) => n + m[1], 0), silent = near.reduce((n, m) => n + m[2], 0);
-    if (players) list.push("Потеряли связь: " + players);
-    if (silent) list.push("Замолчал сервер: " + silent);
     return list;
   }
 
@@ -120,7 +126,7 @@ function plot() {
       series:[{name:"пропущено", color:color("--pass")}, {name:"отброшено", color:color("--drop")}],
       gap: short ? Math.max(period === "1h" ? 21 : 4, (latest.xdp?.interval || 1) * 3) : stored.step * 1.6,
       format: n => fmt(n, digits, unit), limit: latest.limits[metric === "pps" ? 1 : 0],
-      attacks: marks?.attacks, lost,
+      attacks: marks?.attacks, lost, event: lostEvent,
       notes: p => [...(p[2] == null ? [] : ["Всего " + fmt(p[1] + p[2], digits, unit)]),
         ...notes(p[0], short ? 0 : stored.step / 2)]});
   }

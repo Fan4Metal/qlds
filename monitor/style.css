@@ -188,6 +188,9 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 .loading .plot { opacity: .5 }
 .tip { position: absolute; top: 32px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: #161d26f2; font-size: 13px; color: var(--muted); pointer-events: none; white-space: nowrap; z-index: 1 }
 .tip b { color: var(--text) }
+.tip.pinned { pointer-events: auto; max-height: calc(100% - 40px); max-width: calc(100% - 24px); overflow: auto; scrollbar-width: thin; scrollbar-gutter: stable; white-space: normal; border-color: var(--warn); z-index: 2 }
+.tip .close { float: right; min-width: 0; margin: -4px -6px 0 10px; padding: 2px 8px }
+.tip .nick:disabled { color: var(--text) }
 .tip i { display: inline-block; width: 12px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: middle }
 .protection h2 + div { border: 0 }
 .protection small + h2 { margin-top: 18px }

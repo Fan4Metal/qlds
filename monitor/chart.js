@@ -10,6 +10,8 @@ function timeChart(canvas, move) {
   const css = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
   const ink = css("--muted"), grid = css("--line"), warn = css("--warn"), text = css("--text");
   let view, hover = null, scale, seen = [];
+  // Yellow marks: events closer than their width share one. A click pins its list.
+  let marks = [], pinned = null, listed = "";
 
   const day = date => date.toLocaleDateString("ru-RU", {day:"2-digit", month:"2-digit"});
   function label(t) {
@@ -26,7 +28,8 @@ function timeChart(canvas, move) {
 
   // view: points [[t, value, ...]], series [{name, color}] from the bottom up,
   // from, to, gap (longest distance between connected points), title, format,
-  // floor (smallest top of the axis), lines (do not stack the series), limit, attacks, lost, notes(point).
+  // floor (smallest top of the axis), lines (do not stack the series), limit, attacks, notes(point),
+  // lost [{start, ...}] in the order of time and event(item) that describes one of them.
   function draw(next) {
     if (next) view = next;
     const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -108,10 +111,16 @@ function timeChart(canvas, move) {
     }
     ctx.restore();
 
+    marks = [];
+    for (const item of view.lost || []) {
+      if (item.start < from || item.start > to) continue;
+      const last = marks.at(-1), a = x(item.start);
+      if (last && a - last.first <= 10) last.items.push(item);
+      else marks.push({first:a, items:[item]});
+    }
     ctx.fillStyle = warn;
-    for (const [t] of view.lost || []) {
-      if (t < from || t > to) continue;
-      const a = x(t);
+    for (const mark of marks) {
+      const a = mark.x = (mark.first + x(mark.items.at(-1).start)) / 2;
       ctx.beginPath();
       ctx.moveTo(a - 5, 19);
       ctx.lineTo(a + 5, 19);
@@ -136,21 +145,49 @@ function timeChart(canvas, move) {
   const nearest = t => seen.reduce((best, p) =>
     !best || Math.abs(p[0] - t) < Math.abs(best[0] - t) ? p : best, null);
 
+  const markAt = (a, reach) => marks.filter(m => Math.abs(m.x - a) <= reach)
+    .sort((m, n) => Math.abs(m.x - a) - Math.abs(n.x - a))[0];
+  const small = value => {
+    const el = document.createElement("small");
+    el.textContent = value;
+    return el;
+  };
+
   function inspect() {
-    const point = hover == null ? null : nearest(hover);
-    tip.hidden = !point;
-    if (!point) return;
-    const a = scale.x(point[0]);
+    const held = pinned && marks.find(m => m.items.some(i => i.start === pinned.start && i.name === pinned.name));
+    if (!held) pinned = null;
+    tip.classList.toggle("pinned", !!held);
+    const near = held || (hover == null ? null : markAt(scale.x(hover), 8));
+    const point = held || hover == null ? null : nearest(hover);
+    tip.hidden = !point && !near;
+    if (tip.hidden) return;
+    const a = near ? near.x : scale.x(point[0]);
     ctx.strokeStyle = text;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(a, 28);
     ctx.lineTo(a, canvas.clientHeight - 26);
     ctx.stroke();
-    const head = document.createElement("small");
-    head.textContent = label(point[0]);
-    tip.replaceChildren(head);
-    view.series.forEach((s, i) => {
+    const right = a > scale.left + scale.width / 2;
+    tip.style.left = right ? "auto" : a + 12 + "px";
+    tip.style.right = right ? canvas.clientWidth - a + 12 + "px" : "auto";
+    if (held) {
+      // The list has buttons: leave it alone until its events change.
+      const key = held.items.map(i => i.start + " " + i.name).join();
+      if (key === listed) return;
+      listed = key;
+      const close = document.createElement("button");
+      close.textContent = "✕";
+      close.title = "Закрыть";
+      close.className = "close";
+      close.onclick = () => pin(null);
+      const days = [...new Set([held.items[0], held.items.at(-1)].map(i => day(new Date(i.start * 1000))))];
+      tip.replaceChildren(close, small(days.join(" – ") + " · событий " + held.items.length), ...held.items.map(view.event));
+      return;
+    }
+    listed = "";
+    tip.replaceChildren(small(label(point ? point[0] : near.items[0].start)));
+    if (point) view.series.forEach((s, i) => {
       const line = document.createElement("div"), value = document.createElement("b");
       const key = document.createElement("i");
       key.style.background = s.color;
@@ -158,14 +195,21 @@ function timeChart(canvas, move) {
       line.append(key, value, " " + s.name);
       tip.append(line);
     });
-    for (const note of view.notes?.(point) || []) {
+    for (const note of point && view.notes?.(point) || []) {
       const line = document.createElement("div");
       line.textContent = note;
       tip.append(line);
     }
-    const right = a > scale.left + scale.width / 2;
-    tip.style.left = right ? "auto" : a + 12 + "px";
-    tip.style.right = right ? canvas.clientWidth - a + 12 + "px" : "auto";
+    if (near) {
+      tip.append(...near.items.slice(0, 5).map(view.event));
+      if (near.items.length > 5) tip.append(small("и ещё " + (near.items.length - 5) + ", щёлкните метку"));
+    }
+  }
+
+  function pin(mark) {
+    pinned = mark?.items[0] || null;
+    listed = "";
+    draw();
   }
 
   function point(t) {
@@ -192,6 +236,7 @@ function timeChart(canvas, move) {
   canvas.onpointermove = ev => {
     if (!scale) return;
     if (!pointers.has(ev.pointerId)) {
+      canvas.style.cursor = ev.offsetY < 34 && markAt(ev.offsetX, 8) ? "pointer" : "";
       if (!pointers.size) point(time(ev.offsetX));
       return;
     }
@@ -208,7 +253,13 @@ function timeChart(canvas, move) {
     const from = time(a) - (c - scale.left) * span / scale.width;
     move(from, from + span);
   };
-  canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = ev => pointers.delete(ev.pointerId);
+  canvas.onpointerup = ev => {
+    // A finger needs more room than a mouse.
+    const wide = ev.pointerType === "mouse" ? 0 : 8;
+    if (pointers.delete(ev.pointerId) && !dragged && !pointers.size)
+      pin(ev.offsetY < 34 + wide ? markAt(ev.offsetX, 8 + wide) : null);
+  };
+  canvas.onpointercancel = canvas.onlostpointercapture = ev => pointers.delete(ev.pointerId);
   canvas.onpointerleave = canvas.onblur = () => { if (!pointers.size) point(null); };
   // The page keeps scrolling over a chart until it is clicked.
   canvas.addEventListener("wheel", ev => {
@@ -232,6 +283,8 @@ function timeChart(canvas, move) {
     } else if ("+=".includes(ev.key)) zoom(1 / 1.5, hover ?? view.to);
     else if (ev.key === "-") zoom(1.5, hover ?? view.to);
     else if (ev.key === "Home") move();
+    else if (ev.key === "Enter" && hover != null) pin(markAt(scale.x(hover), 8));
+    else if (ev.key === "Escape" && pinned) pin(null);
     else return;
     ev.preventDefault();
   };
