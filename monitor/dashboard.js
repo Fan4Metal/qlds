@@ -374,7 +374,10 @@ function playerTable(list, empty) {
 }
 
 function render(data) {
+  const first = !latest;
   latest = data;
+  // The journal may have come before the names of the servers.
+  if (first) loadEvents();
   show("status", "Обновлено " + clock(data.time));
   $("status").className = "";
   const s = data.xdp;
