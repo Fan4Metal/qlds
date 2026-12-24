@@ -289,6 +289,24 @@ class MonitorTests(unittest.TestCase):
         g.flush(now+731*86400, lambda ip: None)
         self.assertEqual(g.db.execute("SELECT count(*) FROM player_names").fetchone()[0], 0)
 
+    def test_moved_city_is_one_marker(self):
+        g = geography.Geography(self.panel.path)
+        self.addCleanup(g.db.close)
+        with g.db:
+            for day, player, city, lat, lon, seconds in [
+                    (100, b"a", "Berlin", 52.5, 13.4, 100), (101, b"a", "Berlin", 52.6, 13.3, 300),
+                    (100, b"b", "Berlin", 52.5, 13.4, 500), (101, b"a", "Neustadt", 49.4, 8.1, 10),
+                    (101, b"b", "Neustadt", 54.1, 10.8, 20)]:
+                g.db.execute("INSERT INTO plays VALUES(?,?,?,?,?,?,?,?,?)",
+                             (day, player, "DE", city, lat, lon, seconds, seconds*40, seconds))
+        report = g.report(g.db, 101*86400, 0, 730)
+        # The latest coordinates win, namesakes far apart stay separate.
+        self.assertEqual(report["cities"], [("DE", "Berlin", 52.6, 13.3, 2, 900, 40),
+                                            ("DE", "Neustadt", 54.1, 10.8, 1, 20, 40),
+                                            ("DE", "Neustadt", 49.4, 8.1, 1, 10, 40)])
+        a, b = (player.hex().upper() for player in (b"a", b"b"))
+        self.assertEqual(report["rosters"][0], [(b, 1, 500, 40), (a, 2, 400, 40)])
+
     def test_statistics_csv(self):
         g = geography.Geography(self.panel.path)
         self.addCleanup(g.db.close)

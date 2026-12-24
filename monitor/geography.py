@@ -43,6 +43,27 @@ def locate(db, ip):
     return country, city, round(lat, 1), round(lon, 1)
 
 
+def markers(places):
+    """Map every (country, city, lat, lon) to one marker per actual city.
+
+    A monthly GeoIP release may move the coordinates of a city. Nearby points
+    with the same name share the first of them, so pass the latest ones first.
+    Namesakes further apart remain separate cities.
+    """
+    known, result = {}, {}
+    for cc, city, lat, lon in places:
+        points = known.setdefault((cc, city), [])
+        for a, b in points:
+            # Degrees of latitude, 0.5 is about 55 km.
+            if math.hypot(lat - a, (lon - b) * math.cos(math.radians(lat))) < 0.5:
+                break
+        else:
+            a, b = lat, lon
+            points.append((a, b))
+        result[cc, city, lat, lon] = cc, city, a, b
+    return result
+
+
 # Small cohorts and identifiers stay out of the downloadable report.
 MIN_PLAYERS = 5
 
@@ -223,23 +244,29 @@ class Geography:
             countries.setdefault(cc, [0, 0, None, 0])[3] = n
         # Derive the marker and its roster from the same location-specific
         # records. A player's last known city may differ from earlier visits.
-        locations = {}
-        for cc, city, lat, lon, pid, active, sec, ping, measured in db.execute("""
-            SELECT country, city, lat, lon, substr(hex(player),1,12),
+        # One query: the sampler may add a city between two of them.
+        visits = db.execute("""
+            SELECT country, city, lat, lon, max(day), substr(hex(player),1,12),
                    count(*), sum(seconds), sum(ping), sum(measured)
             FROM plays WHERE day >= ? AND lat IS NOT NULL
-            GROUP BY country, city, lat, lon, player ORDER BY sum(seconds) DESC
-        """, (since,)):
-            point = locations.setdefault((cc, city, lat, lon), [0, 0, 0, []])
-            point[0] += sec
-            point[1] += ping
-            point[2] += measured
-            point[3].append((pid, active, sec, ping / measured if measured else None))
+            GROUP BY country, city, lat, lon, player
+        """, (since,)).fetchall()
+        marker = markers(v[:4] for v in sorted(visits, key=lambda v: (-v[4], v[2], v[3])))
+        locations = {}
+        for cc, city, lat, lon, _, pid, active, sec, ping, measured in visits:
+            roster = locations.setdefault(marker[cc, city, lat, lon], {})
+            # A day of one player in a city is a single row, so days add up.
+            totals = roster.setdefault(pid, [0, 0, 0, 0])
+            for i, value in enumerate((active, sec, ping, measured)):
+                totals[i] += value
         cities, rosters = [], []
-        for place, (sec, ping, measured, roster) in sorted(
-                locations.items(), key=lambda item: -item[1][0])[:1000]:
+        for place, roster in sorted(locations.items(),
+                                    key=lambda item: -sum(v[1] for v in item[1].values()))[:1000]:
+            _, sec, ping, measured = map(sum, zip(*roster.values()))
             cities.append((*place, len(roster), sec, ping / measured if measured else None))
-            rosters.append(roster)
+            rosters.append([(pid, active, sec, ping / measured if measured else None)
+                            for pid, (active, sec, ping, measured) in
+                            sorted(roster.items(), key=lambda item: -item[1][1])])
         # One account across all servers and locations. Keep the day count
         # independent of the number of cities visited on the same day.
         players = db.execute("""
