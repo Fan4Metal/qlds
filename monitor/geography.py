@@ -16,12 +16,15 @@ RULES = Path("/config-geoblock/geoblock.conf")
 
 
 def policy():
+    """Allowed countries, if known, and whether denied addresses are sampled."""
     try:
         # Never execute config from the host.
-        match = re.search(r'^GEOBLOCK_COUNTRIES="([a-zA-Z\s]+)"', RULES.read_text(), re.M)
-        return match[1].upper().split() if match else None
+        text = RULES.read_text()
     except OSError:
-        return None
+        return None, False
+    match = re.search(r'^GEOBLOCK_COUNTRIES="([a-zA-Z\s]+)"', text, re.M)
+    sample = re.search(r"""^GEOBLOCK_SAMPLE=["']?1\b""", text, re.M)
+    return match[1].upper().split() if match else None, bool(sample)
 
 
 def locate(db, ip):
@@ -295,6 +298,8 @@ class Geography:
             ORDER BY t.duration DESC, t.player
         """, (since,)).fetchall()
         last = db.execute("SELECT coalesce(max(ts),0) FROM checkpoint").fetchone()[0]
+        allowed, sampled = policy()
+        # sampling is None when the optional sample is off: nothing is missing.
         return dict(days=days, players=players, countries=countries, cities=cities,
-                    rosters=rosters, allowed=policy(),
-                    sampling=0 <= now-last < 150, time=now)
+                    rosters=rosters, allowed=allowed,
+                    sampling=0 <= now-last < 150 if sampled else None, time=now)

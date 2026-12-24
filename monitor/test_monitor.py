@@ -670,6 +670,13 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(report["days"], 730)
         self.assertEqual(report["countries"]["DE"], [1, 9, 33, 1])
         self.assertEqual(report["allowed"], ["RU", "DE"])
+        for line, now, sampling in (("", t, None), ("GEOBLOCK_SAMPLE=0", t, None),
+                                    ("GEOBLOCK_SAMPLE=1", t, True),
+                                    ('GEOBLOCK_SAMPLE="1"', t + 150, False)):
+            geography.RULES.write_text('GEOBLOCK_COUNTRIES="ru"\n' + line + "\n")
+            self.assertIs(geography.Geography.report(g.db, now, 0, 730)["sampling"], sampling)
+        geography.RULES.unlink()
+        self.assertEqual(geography.policy(), (None, False))
         self.assertEqual(report["cities"][0][:4], ["DE", "Berlin", 52.5, 13.4])
         for file in self.root.glob("test.db*"):
             self.assertNotIn(b"192.0.2.", file.read_bytes())

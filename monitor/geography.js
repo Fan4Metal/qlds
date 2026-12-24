@@ -21,19 +21,23 @@
     const selected = $("target").value;
     const cities = report.cities;
     const weight = cities.reduce((sum,c) => sum+c[5],0);
-    const candidates = new Map(presets.map(site=>[site[0],site]));
-    for (const [cc,name,lat,lon] of cities.slice(0,100)) {
-      if (!candidates.has(name)) candidates.set(name + ", " + cc, [name + ", " + cc,lat,lon]);
-    }
-    sites = [...candidates.values()].map(([name,lat,lon]) => {
+    // GeoIP often names a district or a suburb: the big city stands for them.
+    const near = cities.slice(0,100).filter(c =>
+      !presets.some(([,lat,lon]) => distance(lat,lon,c[2],c[3]) < 50));
+    sites = [...presets, ...near.map(([cc,name,lat,lon]) => [name + ", " + cc,lat,lon])].map(([name,lat,lon]) => {
       const km = cities.reduce((sum,c) => sum + c[5]*distance(lat,lon,c[2],c[3]),0);
       return {name,lat,lon,km:weight ? km/weight : null};
     }).sort((a,b)=>a.km-b.km);
     $("target").replaceChildren(...sites.map(s=>new Option(s.name + " · " + fmt(s.km,0," км"),s.name)));
     if (sites.some(s=>s.name === selected)) $("target").value = selected;
-    show("distance", weight ? "Минимум среди площадок — " + sites[0].name + ". Среднее расстояние взвешено по времени в игре. Это не прогноз пинга." :
-      "Пока нет игрового времени с координатами.");
     $("target").disabled = !weight;
+    compare();
+  }
+  function compare() {
+    const best = sites[0], site = sites[$("target").selectedIndex];
+    show("distance", site?.km == null ? "Пока нет игрового времени с координатами." :
+      "Среднее расстояние до игроков: " + fmt(site.km,0," км") + ". Ближе всего — " + best.name +
+      (site === best ? "." : ", " + fmt(best.km,0," км") + "."));
   }
 
   let selected = "";
@@ -258,7 +262,7 @@
     } else return;
     ev.preventDefault();
   };
-  $("target").onchange = paint;
+  $("target").onchange = () => { compare(); paint(); };
   window.addEventListener("resize",paint);
   view(1,0,0);
 
@@ -320,7 +324,7 @@
           count,fmt(seconds/3600,2),fmt(ping,0," мс"),denied || "—"]);
       }
       if (!rows.length) row("countries",["За период нет данных"],true);
-      show("geoStatus", data.days + " дн. UTC." + (data.sampling ? "" : " Нет свежей выборки геоблока."));
+      show("geoStatus", data.days + " дн. UTC." + (data.sampling === false ? " Нет свежей выборки геоблока." : ""));
     } catch {
       if (period !== $("days").value) return;
       report = null;
