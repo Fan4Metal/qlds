@@ -427,5 +427,6 @@ The dashboard starts automatically at `127.0.0.1:8787`. Connect via SSH tunnel
 as `admin`. Run `docker compose exec -T monitor python bootstrap.py` for the
 password. City data updates monthly. Daily history defaults to 730 days.
 Installing the geo-blocking rules enables a timer for sampling denied UDP sources.
+Optional Telegram messages report attacks, silent servers and mass disconnects.
 Set `MONITORING=0` in `.env` before deployment to omit the dashboard.
 [Updates, disabling, configuration and metrics (Russian)](monitor/README.md).

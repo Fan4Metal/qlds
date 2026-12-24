@@ -16,6 +16,7 @@ services:
       HISTORY_DAYS: ${HISTORY_DAYS:-730}
       ALERT_MBPS: ${ALERT_MBPS:-20}
       ALERT_PPS: ${ALERT_PPS:-20000}
+      ALERT_LOST: ${ALERT_LOST:-3}
     volumes:
       - players:/run/ql-players:ro
       - /run/xdp-rate-monitor:/run/xdp-rate-monitor:ro

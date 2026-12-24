@@ -18,6 +18,7 @@ from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
 from health import Health, marks, timeline
 import history
+from notify import Alerts, Telegram
 
 SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM"}
 ROOT = Path(__file__).parent
@@ -105,7 +106,7 @@ class Detector:
 
 
 class Monitor:
-    def __init__(self, iface, detector, geo=None):
+    def __init__(self, iface, detector, geo=None, telegram=None, lost=3):
         if not re.fullmatch(r"[a-zA-Z0-9._-]{1,15}", iface):
             raise ValueError("Invalid interface")
         self.iface, self.detector, self.geo = iface, detector, geo
@@ -124,6 +125,9 @@ class Monitor:
         self.minutes = None
         self.minutes_retry = 0
         self.incidents = []
+        self.telegram = telegram
+        self.telegram_error = None
+        self.alerts = Alerts(telegram.send, lost) if telegram else None
         self.retention = int(os.getenv("HISTORY_DAYS", "730"))
         self.available = False
         self.report_lock = threading.Lock()
@@ -255,14 +259,20 @@ class Monitor:
             except Exception:
                 logging.exception("Traffic history unavailable")
                 self.minutes_retry = now + 30
+        d = self.detector
+        if self.alerts:
+            try:
+                self.alerts.check(now, d.current if d.current and d.current["confirmed"] else None, servers)
+            except Exception:
+                logging.exception("Cannot prepare notifications")
         for server in servers:
             server.pop("disconnects", None)
-        d = self.detector
         # A copy for HTTP threads, the detector keeps changing its own objects.
         current = [dict(d.current, active=True)] if d.current and d.current["confirmed"] else []
         self.incidents = current + list(d.events)
         return dict(time=now, servers=servers, cpu=cpu, geo=bool(self.geo), iface=self.iface,
-                    xdp=sample, alert=d.current,
+                    xdp=sample, alert=d.current, telegram=bool(self.telegram),
+                    telegram_error=self.telegram.error if self.telegram else self.telegram_error,
                     limits=[d.mbps, d.pps])
 
     def run(self):
@@ -401,11 +411,22 @@ if __name__ == "__main__":
     geo, current = cached_city(ARCHIVE.parent, CONFIG, auto)
     detector = Detector(float(os.getenv("ALERT_MBPS", "20")),
                         float(os.getenv("ALERT_PPS", "20000")), ARCHIVE)
-    monitor = Monitor(os.getenv("XDP_IFACE", "auto"), detector, geo)
+    telegram = telegram_error = None
+    try:
+        telegram = Telegram.load(CONFIG / "telegram.json")
+    except ValueError as error:
+        # A typo in an optional feature must not take the dashboard down.
+        telegram_error = str(error)
+        logging.error("Notifications are off: %s", error)
+    monitor = Monitor(os.getenv("XDP_IFACE", "auto"), detector, geo, telegram,
+                      int(os.getenv("ALERT_LOST", "3")))
+    monitor.telegram_error = telegram_error
     app = application(monitor, password(ARCHIVE.parent, CONFIG))
     if auto:
         threading.Thread(target=maintain_city, args=(ARCHIVE.parent, current, monitor.geo_updates),
                          daemon=True).start()
+    if telegram:
+        threading.Thread(target=telegram.run, daemon=True).start()
     threading.Thread(target=monitor.run, daemon=True).start()
     serve(app, host="0.0.0.0", port=8787, threads=2, connection_limit=32,
           max_request_body_size=1024, max_request_header_size=8192)

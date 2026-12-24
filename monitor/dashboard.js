@@ -221,6 +221,9 @@ function render(data) {
     show(id, percent(value));
     $(id).classList.toggle("warn", value >= 95);
   }
+  show("telegram", "Уведомления в Telegram " + (data.telegram_error ? "не работают: " + data.telegram_error :
+    data.telegram ? "включены" : "не настроены"));
+  $("telegram").className = data.telegram_error ? "warn" : "";
   cards(data);
   players(data);
   plot();

@@ -178,7 +178,7 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 .protection small + h2 { margin-top: 18px }
 .protection b.warn { color: var(--warn) }
 
-#eventCounts { padding: 0 18px 12px; color: var(--muted); font-size: 14px }
+#eventCounts, #telegram { padding: 0 18px 12px; color: var(--muted); font-size: 14px }
 .events td { font-family: "Segoe UI", system-ui, sans-serif }
 .events td:nth-child(5) { white-space: normal; min-width: 220px }
 #recent td:last-child, #recent + *, .events thead th:nth-child(5) { text-align: left }

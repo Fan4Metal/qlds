@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 import geography
 import bootstrap
@@ -19,6 +20,7 @@ from datetime import datetime
 import health
 import history
 import monitor
+import notify
 
 
 def sample(t, drop=(30, 20000)):
@@ -276,6 +278,107 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(marks["attacks"], [(t, t+30)])
         self.assertEqual(sum(m[1] for m in marks["lost"]), 2)
         self.assertEqual(sum(m[2] for m in marks["lost"]), 60)
+
+    def test_attack_messages(self):
+        sent = []
+        alerts = notify.Alerts(sent.append)
+        def wave(start):
+            return dict(start=start, end=start+10, peak_mbps=1234.5, peak_pps=90000, packets=1000,
+                        dropped=900, bans=4, megabytes=50, partial=False, dry_run=False)
+        first, second = wave(1000), wave(1060)
+        alerts.check(1003, first, [])
+        first["peak_mbps"] = 2000
+        alerts.check(1010, first, [])
+        alerts.check(1030, None, [])
+        alerts.check(1065, second, [])
+        alerts.check(1189, None, [])
+        self.assertEqual(len(sent), 1)
+        self.assertIn("1 234,5 Мбит/с", sent[0])
+        alerts.check(1190, None, [])
+        alerts.check(1300, None, [])
+        self.assertEqual(len(sent), 2)
+        for part in ("1 мин, волн 2", "2 000,0 Мбит/с", "90,0%", "банов 8"):
+            self.assertIn(part, sent[1])
+        alerts.check(2000, dict(wave(2000), interrupted=True), [])
+        alerts.check(2200, None, [])
+        self.assertIn("Данные фильтра пропали", sent[3])
+
+    def test_server_messages(self):
+        sent = []
+        alerts = notify.Alerts(sent.append)
+        def on(port, t, players=0):
+            return dict(port=port, name=f"S{port}", online=True, time=t, players=[{}]*players)
+        def off(port):
+            return dict(port=port, name=f"S{port}", online=False)
+        # Never seen by this process: not news.
+        alerts.check(100, None, [off(1), off(2)])
+        alerts.check(1000, None, [on(1, 1000, 4), on(2, 1000)])
+        alerts.check(1011, None, [off(1), off(2)])
+        alerts.check(1012, None, [off(1), off(2)])
+        self.assertEqual(sent, ["🔴 S1 не отвечает. На сервере было людей: 4"])
+        alerts.check(1060, None, [on(1, 1060), on(2, 1060)])
+        self.assertEqual(sent[1:], ["✅ S1 снова на связи, перерыв 1 мин"])
+        alerts.check(1361, None, [on(1, 1361), off(2)])
+        alerts.check(1400, None, [on(1, 1400), off(2)])
+        self.assertEqual(sent[2:], ["🔴 S2 не отвечает уже 5 мин. Сервер был пуст"])
+
+    def test_lost_players_message(self):
+        sent = []
+        alerts = notify.Alerts(sent.append)
+        def game(name, *events):
+            return dict(port=len(name), name=name, online=True, time=0, players=[],
+                        disconnects=[dict(id=i, time=t, reason=r, name="Secret") for i, t, r in events])
+        alerts.check(1000, None, [game("FFA", (1, 990, "timeout"), (2, 1000, "timeout"), (3, 1000, "quit"))])
+        three = game("FFA", (2, 1000, "timeout"), (4, 1001, "lost"))
+        alerts.check(1002, None, [three, game("Duel", (2, 1002, "timeout"))])
+        alerts.check(1005, None, [three, game("Duel", (2, 1002, "timeout"), (5, 1004, "timeout"))])
+        self.assertEqual(sent, [])
+        alerts.check(1012, None, [])
+        self.assertEqual(sent, ["⚠️ Игроки теряют связь: 4 за минуту\nFFA 2, Duel 2"])
+        alerts.check(1100, None, [game("FFA", *((i, 1100, "timeout") for i in range(10, 20)))])
+        alerts.check(1111, None, [])
+        self.assertEqual(len(sent), 1)
+
+    def test_telegram_delivery(self):
+        def reply(code, **body):
+            return HTTPError("https://secret", code, "", {}, io.BytesIO(json.dumps(body).encode()))
+        path = self.root / "telegram.json"
+        self.assertIsNone(notify.Telegram.load(path))
+        for bad in ("{", "[]", "{}", '{"token": "1:a b"}', '{"token": "1:a", "chat_id": "x y"}'):
+            path.write_text(bad)
+            with self.assertRaises(ValueError):
+                notify.Telegram.load(path)
+        path.write_text('{"token": "1:SECRET", "chat_id": -100, "name": "ql4"}')
+        bot = notify.Telegram.load(path)
+        bot.send("text")
+        bot.send("other")
+        delays = []
+        answers = [URLError("no route"), reply(429, description="slow down", parameters={"retry_after": 40}),
+                   io.BytesIO(b'{"ok":true,"result":{}}'), reply(401, description="Unauthorized")]
+        with patch.object(notify, "urlopen", side_effect=answers) as post, self.assertLogs(level="WARNING") as logs:
+            bot.process(*bot.queue.get(), delays.append)
+            self.assertIsNone(bot.error)
+            bot.process(*bot.queue.get(), delays.append)
+        self.assertEqual(delays, [5, 40])
+        self.assertEqual(bot.error, "Unauthorized")
+        self.assertNotIn("SECRET", str(logs.output))
+        message = json.loads(post.call_args_list[2].args[0].data)
+        self.assertEqual((message["chat_id"], message["text"]), (-100, "ql4: text"))
+        with patch.object(notify, "urlopen", side_effect=URLError("down")), self.assertLogs(level="WARNING"):
+            bot.process(time.time() - notify.EXPIRE - 1, "old", delays.append)
+        self.assertEqual(len(delays), 2)
+
+    def test_collect_sends_notifications(self):
+        bot = notify.Telegram("1:a", 5)
+        panel = monitor.Monitor("eth0", self.detector, telegram=bot)
+        self.panel = panel
+        t = time.time()
+        for i in range(3):
+            (self.root / "eth0.json").write_text(json.dumps(sample(t+i)))
+            data = panel.collect(t+i)
+        self.assertTrue(data["telegram"])
+        self.assertIn("Возможная DDoS-атака", bot.queue.get_nowait()[1])
+        self.assertTrue(bot.queue.empty())
 
     def test_detector(self):
         d = self.detector
