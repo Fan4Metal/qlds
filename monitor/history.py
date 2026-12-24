@@ -13,7 +13,8 @@ def window(period, now):
     """Start, end and bucket width of a named period or of "START-END" in Unix time."""
     if period in PERIODS:
         length, step = PERIODS[period]
-        since, until = now - length, now
+        # One more bucket leads the line to the left edge of the chart.
+        since, until = now - length - step, now
     else:
         since, until = map(int, period.split("-"))
         length = until - since

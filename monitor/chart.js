@@ -30,9 +30,11 @@ function timeChart(canvas, move) {
 
   // view: points [[t, value, ...]], series [{name, color}] from the bottom up,
   // from, to, gap (longest distance between connected points), title, format,
+  // early [time, gap] (points before that time are further apart),
   // floor (smallest top of the axis), lines (do not stack the series), limit, notes(point),
   // attacks [[start, end, ...]], calm (fit the axis to the time outside them, give or take reach),
   // lost [{start, ...}] in the order of time and event(item) that describes one of them.
+  const gapAt = p => view.early && p[0] < view.early[0] ? view.early[1] : view.gap;
   function draw(next) {
     if (next) view = next;
     const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -98,7 +100,7 @@ function timeChart(canvas, move) {
     const runs = [];
     for (const p of points) {
       const run = runs.at(-1);
-      if (run && p[0] - run.at(-1)[0] <= view.gap) run.push(p);
+      if (run && p[0] - run.at(-1)[0] <= gapAt(run.at(-1))) run.push(p);
       else runs.push([p]);
     }
     // Upper layers first: an empty one stays hidden behind the layer below.
@@ -155,7 +157,7 @@ function timeChart(canvas, move) {
   function caption(peak, highest, right, room) {
     const at = hover == null && guide != null ? nearest(guide) : null;
     let texts;
-    if (at && Math.abs(at[0] - guide) <= 2 * view.gap) {
+    if (at && Math.abs(at[0] - guide) <= 2 * gapAt(at)) {
       const values = view.series.map((s, i) => [view.format(at[i+1]), s.name]);
       texts = [label(at[0]) + " · " + values.map(([n, name]) => n + " " + name).join(" · "),
         values.map(([n]) => n).join(" · ")];

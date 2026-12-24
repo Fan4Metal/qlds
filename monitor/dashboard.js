@@ -188,19 +188,24 @@ function plot() {
       attack: marks.attacks.some(([a, b]) => a <= start && start <= b + 60)}));
 
   const unit = metric === "pps" ? " PPS" : " Мбит/с", digits = metric === "pps" ? 0 : 2;
-  const reach = short || !stored ? 0 : stored.step / 2, attacks = marks?.attacks;
+  // The short periods come from the memory of the panel. What it does not have after
+  // a restart is filled with the stored minutes.
+  const since = live => live[0]?.[0] ?? Infinity;
+  const fill = (old, live) => [...old.filter(p => p[0] < since(live)), ...live];
+  const early = live => stored && [since(live), stored.step * 1.6];
+  const reach = stored && !(short && since(latest.points) <= from + 60) ? stored.step / 2 : 0, attacks = marks?.attacks;
   $("calm").disabled = !attacks?.some(([a, b]) => b >= from && a <= to);
   const notes = t => (attacks || []).filter(([a, b]) => a - reach <= t && t <= b + reach)
     .map(([a, b, mbps, pps]) => "⚠ Возможная атака " + clock(a) + "–" + clock(b) + ", пик " +
       fmt(metric === "pps" ? pps : mbps, metric === "pps" ? 0 : 1, unit));
 
   if (ready) {
-    const points = short ? latest.points.map(p => [p[0], p[2], p[3]]) :
-      stored.traffic.map(p => [middle(p[0]), p[1], p[2]]);
+    const old = (stored?.traffic || []).map(p => [middle(p[0]), p[1], p[2]]);
+    const points = short ? fill(old, latest.points.map(p => [p[0], p[2], p[3]])) : old;
     drawTraffic({points, from, to, title:unit.trim() + days, empty:"Нет данных XDP", floor:1,
       series:[{name:"пропущено", color:color("--pass")}, {name:"отброшено", color:color("--drop")}],
       gap: short ? Math.max(period === "1h" ? 21 : 4, (latest.xdp?.interval || 1) * 3) : stored.step * 1.6,
-      format: n => fmt(n, digits, unit), limit: latest.limits[metric === "pps" ? 1 : 0],
+      early: short && early(latest.points), format: n => fmt(n, digits, unit), limit: latest.limits[metric === "pps" ? 1 : 0],
       attacks, reach, calm, lost, event: lostEvent,
       notes: p => [...(p[2] == null ? [] : ["Всего " + fmt(p[1] + p[2], digits, unit)]), ...notes(p[0])]});
   }
@@ -223,9 +228,10 @@ function plot() {
   const live = short && period === "5m";
   $("load").classList.toggle("loading", live ? latest.key !== key : !stored || partial);
   if (live ? latest.key === key : stored) {
-    const load = live ? latest.load : stored.load.map(([t, ...values]) => [middle(t), ...values]);
+    const old = (stored?.load || []).map(([t, ...values]) => [middle(t), ...values]);
+    const load = live ? fill(old, latest.load) : old;
     const view = {from, to, empty:"История ещё не накоплена", floor:100, lines:true, format:percent,
-      gap: live ? 4 : stored.step * 1.6, attacks};
+      gap: live ? 4 : stored.step * 1.6, early: live && early(latest.load), attacks};
     drawCpu({...view, title:"CPU, %" + days, points: load.filter(p => p[1] != null).map(p => p.slice(0, 3)),
       series:[{name:"весь сервер", color:color("--pass")}, {name:"самое занятое ядро", color:color("--core")}]});
     drawRam({...view, title:"Память, %" + days, points: load.filter(p => p[3] != null).map(p => [p[0], p[3]]),

@@ -305,6 +305,10 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(data["online"], [(t, 3, {"27960": 2, "27961": 1})])
         # The packet peak is another tick than the bandwidth peak.
         self.assertEqual(history.report(path, t+240, "24h", "pps")["traffic"], [(t, 900, 0)])
+        # Points stand in the middle of a bucket, the first one must reach the left edge.
+        for period, (length, step) in history.PERIODS.items():
+            for now in (t, t+1, t+59, t+3599):
+                self.assertLessEqual(history.window(period, now)[0] + step/2, now - length)
         # A window chosen on the chart: only its minutes, finer when it is short.
         data = history.report(path, t+240, f"{t+30}-{t+90}", "mbps")
         self.assertEqual((data["since"], data["until"], data["step"]), (t, t+90, 60))
