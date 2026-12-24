@@ -1,6 +1,7 @@
 "use strict";
+/* The map with its lists and the unique players: both come from /geography. */
 (() => {
-  const map = $("map");
+  const map = $("map"), tip = $("mapTip");
   const ctx = map.getContext("2d");
   const names = new Intl.DisplayNames("ru", {type:"region"});
   const presets = [
@@ -9,8 +10,8 @@
     ["Хельсинки",60.17,24.94], ["Амстердам",52.37,4.90], ["Стамбул",41.01,28.98],
     ["Алматы",43.24,76.95]
   ];
-  let world, report, dots = [], focus, timer;
-  let zoom = 1, centerLon = 0, centerLat = 0;
+  // A city is [country, name, lat, lon, players, seconds, ping].
+  let world, report, dots = [], focus, timer, drawn;
   const rad = n => n * Math.PI / 180;
   function distance(lat, lon, a, b) {
     const h = Math.sin(rad(a-lat)/2)**2 +
@@ -31,93 +32,205 @@
       `Дальше: ${second.join(", ")}, и ${third.join(", ")}.`);
   }
 
-  let selected = "";
-  const cityKey = city => JSON.stringify(city.slice(0,4));
+  /* Mercator projection. The world is a unit square: u goes east from 180° W,
+     v goes south from 78° N to 58° S. */
+  const merc = lat => Math.log(Math.tan(Math.PI/4 + rad(Math.min(85, Math.max(-85, lat)))/2));
+  const TOP = merc(78), SPAN = TOP - merc(-58), ASPECT = 2*Math.PI/SPAN;
+  const project = (lat, lon) => [(lon+180)/360, (TOP-merc(lat))/SPAN];
+  let zoom = 1, center = [.5,.5], preset = "players", frame;
+  const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+  // How much higher the canvas is than the world of the same width: a phone has a tall one.
+  const tall = () => map.clientWidth ? map.clientHeight*ASPECT/map.clientWidth : 1;
 
-  function renderCity() {
-    const index = report ? report.cities.findIndex(city=>cityKey(city) === selected) : -1;
+  function view(z, [u, v], name = "") {
+    zoom = clamp(z, 1, 32);
+    const a = .5/zoom, b = Math.min(.5, tall()/zoom/2);
+    center = [clamp(u, a, 1-a), clamp(v, b, 1-b)];
+    preset = name;
+    show("zoomReset", fmt(zoom, 1) + "×");
+    $("zoomIn").disabled = zoom === 32;
+    $("zoomOut").disabled = zoom === 1;
+    for (const button of $("region").children) button.setAttribute("aria-pressed", String(button.value === preset));
+    focus = null;
+    if (!frame) frame = requestAnimationFrame(() => { frame = null; paint(); });
+  }
+  function fit(cities, name) {
+    if (!cities.length) return view(1, [.5,.5], name);
+    const [u, v] = [0,1].map(i => cities.map(c => project(c[2],c[3])[i]).sort((a,b) => a-b));
+    const middle = side => (side[0]+side.at(-1))/2, size = side => side.at(-1)-side[0];
+    view(Math.min(10, .82/size(u), .8*tall()/size(v)), [middle(u),middle(v)], name);
+  }
+  // Rare visits from the other end of the world would leave everybody else in one spot.
+  function regulars() {
+    const cities = report?.cities || [], total = cities.reduce((sum,c) => sum+c[5],0);
+    let sum = 0;
+    return cities.filter(c => {
+      const needed = sum < total*.97;
+      sum += c[5];
+      return needed;
+    });
+  }
+  function go(name) {
+    if (name === "players") fit(regulars(), name);
+    else if (name === "europe") view(360/84, project(53,28), name);
+    else view(1, [.5,.5], name);
+  }
+  function transform(factor, from = [.5,.5], to = from) {
+    const z = clamp(zoom*factor, 1, 32), high = tall();
+    view(z, [center[0] + (from[0]-.5)/zoom - (to[0]-.5)/z,
+      center[1] + ((from[1]-.5)/zoom - (to[1]-.5)/z)*high]);
+  }
+
+  /* The lists: countries, cities (of all countries or a chosen one), players of a city. */
+  let list = "countries", country = "", selected = "";
+  const cityKey = city => JSON.stringify(city.slice(0,4));
+  const cityName = city => city[1] + ", " + city[0];
+  const countryName = cc => /^[A-Z]{2}$/.test(cc) ? names.of(cc) : "Неизвестно";
+  const sortCountries = sorting("countrySort", lists), sortCities = sorting("citySort", lists);
+  const sortRoster = sorting("rosterSort", lists);
+
+  function link(text, action) {
+    const button = node("button", text, "nick");
+    button.onclick = action;
+    return button;
+  }
+  function lists() {
+    const index = report ? report.cities.findIndex(c => cityKey(c) === selected) : -1;
     const city = report?.cities[index];
     if (!city) selected = "";
-    $("citySelect").value = selected;
-    $("cityPanel").hidden = !city;
-    $("countryPanel").hidden = !!city;
-    $("cityRows").replaceChildren();
-    if (!city) return;
-    show("cityTitle", city[1] + ", " + city[0] + " · " + city[4]);
-    const players = new Map(report.players.map(([id,name])=>[id,name]));
-    for (const [id,days,seconds,ping] of report.rosters[index]) {
-      const row = $("cityRows").insertRow();
-      const nickname = row.insertCell();
-      nickname.append(nick(players.get(id), id));
-      const code = document.createElement("small");
-      code.append(account(id));
-      nickname.append(code);
-      row.insertCell().textContent = days;
-      row.insertCell().textContent = duration(seconds);
-      row.insertCell().textContent = fmt(ping,0," мс");
+    const level = !report ? "countries" : city ? "roster" : list;
+    for (const button of $("placeList").children)
+      button.setAttribute("aria-pressed", String((button.value === "countries") === (level === "countries")));
+    $("countryPanel").hidden = level !== "countries";
+    $("cityPanel").hidden = level !== "cities";
+    $("rosterPanel").hidden = level !== "roster";
+    show("placeTitle", city ? cityName(city) : level === "cities" && country ? countryName(country) : "");
+    $("placeBack").hidden = !$("placeTitle").textContent;
+    for (const id of ["countries", "cities", "cityRows"]) $(id).replaceChildren();
+    if (!report) return row("countries", ["Статистика временно недоступна"], true);
+    if (level === "roster") rosterList(index);
+    else if (level === "cities") cityList();
+    else countryList();
+  }
+  function rosterList(index) {
+    const players = new Map(report.players.map(([id,name]) => [id,name]));
+    for (const p of sortRoster(report.rosters[index].map(([id,days,seconds,ping]) =>
+      ({id, name:players.get(id), days, seconds, ping})))) {
+      const tr = row("cityRows", ["", p.days, duration(p.seconds), fmt(p.ping,0," мс")]), code = node("small", "");
+      code.append(account(p.id));
+      tr.cells[0].append(nick(p.name, p.id), code);
     }
   }
-
-  function selectCity(key) {
-    selected = key;
-    focus = null;
-    renderCity();
-    $("cityPanel").querySelector(".scroll").scrollTop = 0;
-    paint();
+  function cityList() {
+    const rows = report.cities.filter(c => !country || c[0] === country)
+      .map(c => ({city:c, name:c[1], cc:c[0], count:c[4], seconds:c[5], ping:c[6]}));
+    for (const c of sortCities(rows)) {
+      const tr = row("cities", ["", c.cc, c.count, duration(c.seconds), fmt(c.ping,0," мс")]);
+      tr.cells[0].append(link(c.name, () => {
+        view(Math.max(zoom, 6), project(c.city[2], c.city[3]));
+        selectCity(c.city);
+      }));
+    }
+    if (!rows.length) row("cities", ["За период нет городов"], true);
+  }
+  function countryList() {
+    const known = new Set(report.cities.map(c => c[0])), {allowed} = report;
+    const rows = Object.entries(report.countries).map(([cc,[count,seconds,ping,denied]]) =>
+      ({cc, name:countryName(cc), allowed:allowed && cc !== "??" ? (allowed.includes(cc) ? "Да" : "Нет") : null,
+        count:count || null, seconds:count ? seconds : null, ping, denied:denied || null}))
+      .sort((a,b) => (b.seconds ?? -1)-(a.seconds ?? -1) || b.denied-a.denied);
+    for (const c of sortCountries(rows)) {
+      const tr = row("countries", ["", c.allowed || "—", fmt(c.count), c.count ? duration(c.seconds) : "—",
+        fmt(c.ping,0," мс"), fmt(c.denied)]);
+      tr.cells[0].append(known.has(c.cc) ? link(c.name, () => selectCountry(c.cc)) : c.name);
+    }
+    if (!rows.length) row("countries", ["За период нет данных"], true);
+    $("countryTable").classList.toggle("no-allowed", !allowed);
+    $("countryTable").classList.toggle("no-denied", rows.every(c => !c.denied));
   }
 
-  $("clearCity").onclick = () => selectCity("");
-  $("citySelect").onchange = ev => {
-    const city = report?.cities.find(c=>cityKey(c) === ev.target.value);
-    if (city) view(Math.max(zoom, 4),city[3],city[2]);
-    selectCity(ev.target.value);
+  function selectCity(city) {
+    selected = cityKey(city);
+    if (city[0] !== country) country = "";
+    list = "cities";
+    focus = null;
+    lists();
+    $("rosterPanel").scrollTop = 0;
+    paint();
+  }
+  function selectCountry(cc) {
+    [list, country, selected] = ["cities", cc, ""];
+    fit(report.cities.filter(c => c[0] === cc), "");
+    lists();
+  }
+  for (const button of $("placeList").children) button.onclick = () => {
+    [list, country, selected] = [button.value, "", ""];
+    lists();
+    paint();
+  };
+  $("placeBack").onclick = () => {
+    if (selected) selected = "";
+    else country = "";
+    lists();
+    paint();
   };
 
-  function describe(city) {
-    city ??= report?.cities.find(c=>cityKey(c) === selected);
-    show("city", city ? city[1] + ", " + city[0] + " · игроков " + city[4] + " · " +
-      fmt(city[5]/3600,2," ч") + " · пинг " + fmt(city[6],0," мс") :
-      "Размер точки — время в игре. Выберите город на карте.");
+  // Who is on the servers now, by city as the live list names it.
+  function present() {
+    const cities = new Map();
+    for (const p of latest?.servers.filter(s => s.online).flatMap(s => s.players) || [])
+      cities.set(p.location, [...cities.get(p.location) || [], p.name]);
+    return cities;
   }
 
   function paint() {
-    if (!world || !report) return;
+    if (!world || !report || !map.clientWidth) return;
     const w = map.clientWidth, h = map.clientHeight;
     map.width = w * devicePixelRatio;
     map.height = h * devicePixelRatio;
     ctx.scale(devicePixelRatio,devicePixelRatio);
-    const x = lon => ((lon-centerLon)*zoom/360+.5)*w;
-    const y = lat => ((centerLat-lat)*zoom/180+.5)*h;
+    const spot = ([u,v]) => [((u-center[0])*zoom+.5)*w, (v-center[1])*zoom*w/ASPECT + h/2];
     ctx.lineWidth = .65;
     ctx.strokeStyle = "#435361";
     ctx.fillStyle = "#21303e";
     for (const poly of world) {
       ctx.beginPath();
-      for (const [lon,lat] of poly) ctx.lineTo(x(lon),y(lat));
+      for (const point of poly) ctx.lineTo(...spot(point));
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
     }
     dots = [];
+    ctx.lineWidth = 1;
+    const here = present();
     for (const city of report.cities) {
-      const a = x(city[3]), b = y(city[2]);
+      const [a, b] = spot(project(city[2],city[3]));
       if (a < 0 || a > w || b < 0 || b > h) continue;
       const r = 3 + 9*Math.sqrt(city[5]/Math.max(1,report.cities[0][5]));
-      dots.push({a,b,r,city});
+      const chosen = cityKey(city) === selected, aside = country && city[0] !== country;
+      dots.push({a,b,r,city,aside});
+      ctx.globalAlpha = aside ? .3 : 1;
       ctx.beginPath();
       ctx.arc(a,b,r,0,Math.PI*2);
-      ctx.fillStyle = cityKey(city) === selected ? "#81c5ff" : "#37e4b79c";
+      ctx.fillStyle = chosen ? "#81c5ff" : "#37e4b79c";
       ctx.fill();
       ctx.strokeStyle = "#76fdd8";
       ctx.stroke();
-      if (cityKey(city) === selected) {
+      if (here.has(cityName(city))) {
+        ctx.beginPath();
+        ctx.arc(a,b,Math.max(1.5,r*.4),0,Math.PI*2);
+        ctx.fillStyle = "#fff";
+        ctx.fill();
+      }
+      if (chosen) {
         ctx.beginPath();
         ctx.arc(a,b,r+4,0,Math.PI*2);
         ctx.strokeStyle = "#b8dfff";
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     }
-    if (zoom >= 3) {
+    if (zoom >= 2.5) {
       ctx.font = "12px Segoe UI, sans-serif";
       ctx.lineWidth = 3;
       ctx.strokeStyle = "#090c10";
@@ -125,6 +238,7 @@
       const boxes = [];
       for (const dot of dots) {
         const {a,b,r,city} = dot;
+        if (dot.aside) continue;
         const length = ctx.measureText(city[1]).width;
         const left = a+r+length+8 < w ? a+r+4 : a-r-4-length;
         if (b < 9 || b > h-9 || left < 0 || (left+length > w-52 && b < 128)) continue;
@@ -136,40 +250,38 @@
         ctx.fillText(city[1],left,b+4);
       }
     }
-    describe(focus);
+    describe();
   }
 
-  function inspect(ev) {
-    const d = dot => Math.hypot(ev.offsetX-dot.a, ev.offsetY-dot.b);
-    const hit = dots.filter(dot=>d(dot)<=dot.r+5).sort((a,b)=>d(a)-d(b))[0];
-    focus = hit?.city ?? dots.find(({label}) => label && ev.offsetX >= label[0] &&
+  // The city under the cursor, next to its point.
+  function describe() {
+    const dot = focus && dots.find(d => d.city === focus);
+    tip.hidden = !dot;
+    if (!dot) return;
+    const [,,,, count, seconds, ping] = focus, here = present().get(cityName(focus));
+    const known = new Map(report.players.map(([id,name]) => [id,name]));
+    const roster = report.rosters[report.cities.indexOf(focus)].map(([id]) => known.get(id)).filter(Boolean);
+    const few = people => people.slice(0,5).join(", ") + (people.length > 5 ? " и ещё " + (people.length-5) : "");
+    tip.replaceChildren(node("b", cityName(focus)),
+      node("div", "Игроков " + count + " · " + duration(seconds) + " · пинг " + fmt(ping,0," мс")),
+      ...(roster.length ? [node("div", few(roster))] : []),
+      ...(here ? [node("div", "Сейчас на сервере: " + few(here), "here")] : []));
+    const right = dot.a > map.clientWidth/2, low = dot.b > map.clientHeight/2;
+    tip.style.left = right ? "auto" : dot.a + dot.r + 8 + "px";
+    tip.style.right = right ? map.clientWidth - dot.a + dot.r + 8 + "px" : "auto";
+    tip.style.top = low ? "auto" : dot.b + 8 + "px";
+    tip.style.bottom = low ? map.clientHeight - dot.b + 8 + "px" : "auto";
+  }
+
+  function hit(ev) {
+    const d = dot => Math.hypot(ev.offsetX-dot.a, ev.offsetY-dot.b), reach = ev.pointerType === "mouse" ? 5 : 12;
+    const near = dots.filter(dot=>d(dot)<=dot.r+reach).sort((a,b)=>d(a)-d(b))[0];
+    return near?.city ?? dots.find(({label}) => label && ev.offsetX >= label[0] &&
       ev.offsetX <= label[1] && Math.abs(ev.offsetY-label[2]) <= 8)?.city;
-    describe(focus);
-    return focus;
   }
   // Coordinates use fractions of the canvas, independent of pixel density.
   const pointers = new Map();
-  let dragged = false, origin, frame;
-  const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
-  function view(z, lon, lat) {
-    zoom = clamp(z, 1, 32);
-    centerLon = clamp(lon, -180+180/zoom, 180-180/zoom);
-    centerLat = clamp(lat, -90+90/zoom, 90-90/zoom);
-    $("zoomReset").textContent = fmt(zoom, 1) + "×";
-    $("zoomIn").disabled = zoom === 32;
-    $("zoomOut").disabled = zoom === 1;
-    const [worldButton, europeButton] = $("region").children;
-    worldButton.setAttribute("aria-pressed", String(zoom === 1));
-    europeButton.setAttribute("aria-pressed", String(zoom === 360/84 && centerLon === 28 && centerLat === 53));
-    focus = null;
-    if (!frame) frame = requestAnimationFrame(() => { frame = null; paint(); });
-  }
-
-  function transform(factor, from = [.5,.5], to = from) {
-    const z = clamp(zoom*factor, 1, 32);
-    view(z, centerLon + 360*((from[0]-.5)/zoom - (to[0]-.5)/z),
-            centerLat - 180*((from[1]-.5)/zoom - (to[1]-.5)/z));
-  }
+  let dragged = false, origin;
   function position(ev) {
     const box = map.getBoundingClientRect();
     return [(ev.clientX-box.left)/box.width, (ev.clientY-box.top)/box.height];
@@ -191,7 +303,10 @@
   };
   map.onpointermove = ev => {
     if (!pointers.has(ev.pointerId)) {
-      if (!pointers.size && ev.pointerType === "mouse") inspect(ev);
+      if (pointers.size || ev.pointerType !== "mouse") return;
+      focus = hit(ev);
+      map.style.cursor = focus ? "pointer" : "";
+      describe();
       return;
     }
     if (!dragged && Math.hypot(ev.clientX-origin[0],ev.clientY-origin[1]) < 4) return;
@@ -202,12 +317,14 @@
     transform(after.gap/before.gap, before.center, after.center);
   };
   map.onpointerup = ev => {
-    if (pointers.delete(ev.pointerId) && !dragged) {
-      const hit = inspect(ev);
-      if (hit) selectCity(cityKey(hit));
-    }
+    if (!pointers.delete(ev.pointerId) || dragged) return;
+    const city = hit(ev);
+    if (city) selectCity(city);
   };
-  map.onpointerleave = () => { if (!pointers.size) describe(null); };
+  map.onpointerleave = () => {
+    focus = null;
+    describe();
+  };
   map.onpointercancel = map.onlostpointercapture = ev => pointers.delete(ev.pointerId);
   map.addEventListener("wheel", ev => {
     if (!ev.deltaY || (zoom === 1 && ev.deltaY > 0)) return;
@@ -218,21 +335,21 @@
   map.ondblclick = ev => transform(2,position(ev));
   $("zoomIn").onclick = () => transform(1.5);
   $("zoomOut").onclick = () => transform(1/1.5);
-  $("zoomReset").onclick = $("region").firstElementChild.onclick = () => view(1,0,0);
-  $("region").lastElementChild.onclick = () => view(360/84,28,53);
+  $("zoomReset").onclick = () => go("world");
+  for (const button of $("region").children) button.onclick = () => go(button.value);
   map.onkeydown = ev => {
-    const moves = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]};
+    const moves = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
     if (ev.key === "+" || ev.key === "=") transform(1.5);
     else if (ev.key === "-") transform(1/1.5);
-    else if (ev.key === "Home") view(1,0,0);
+    else if (ev.key === "Home") go("players");
     else if (Object.hasOwn(moves,ev.key)) {
       const [x,y] = moves[ev.key];
-      view(zoom, centerLon+x*30/zoom, centerLat+y*15/zoom);
+      view(zoom, [center[0]+x*.1/zoom, center[1]+y*.1/zoom]);
     } else return;
     ev.preventDefault();
   };
-  window.addEventListener("resize",paint);
-  view(1,0,0);
+  // The canvas has no size while its tab is hidden: a chosen region is fitted when it opens.
+  window.addEventListener("resize", () => preset ? go(preset) : paint());
 
   const sortUnique = sorting("uniqueSort", uniquePlayers);
   function uniquePlayers() {
@@ -261,56 +378,45 @@
       tr.cells[7].classList.toggle("here", here);
     }
   }
-  document.addEventListener("online", whoIsHere);
-  $("uniqueDays").replaceChildren(...Array.from($("days").options,o=>o.cloneNode(true)));
-  $("uniqueSearch").oninput = uniquePlayers;
-  $("uniqueDays").onchange = () => {
-    $("days").value = $("uniqueDays").value;
-    load();
-  };
+  document.addEventListener("online", () => {
+    whoIsHere();
+    paint();
+  });
+
   async function load() {
     clearTimeout(timer);
     const period = $("days").value;
     $("uniqueDays").value = period;
     $("download").hidden = true;
     try {
-      if (!world) world = await (await fetch("/world.json")).json();
+      if (!world) world = (await (await fetch("/world.json")).json())
+        .map(poly => poly.map(([lon,lat]) => project(lat,lon)));
       const response = await fetch("/geography?" + period);
       const data = await response.json();
       if (period !== $("days").value) return;
       if (!data) throw Error();
+      for (const cc of data.allowed || []) data.countries[cc] ??= [0,0,null,0];
       report = data;
       focus = null;
-      const cities = [...data.cities].sort((a,b)=>a[1].localeCompare(b[1],"ru"));
-      $("citySelect").replaceChildren(new Option("Все города",""),
-        ...cities.map(c=>new Option(c[1]+", "+c[0]+" · "+c[4],cityKey(c))));
-      renderCity();
       $("download").href = "/statistics.csv?" + period;
       $("download").hidden = false;
       uniquePlayers();
       rank();
-      paint();
-      $("countries").replaceChildren();
-      for (const cc of data.allowed || []) data.countries[cc] ??= [0,0,null,0];
-      const rows = Object.entries(data.countries).sort((a,b)=>b[1][1]-a[1][1] || b[1][3]-a[1][3]);
-      for (const [cc,[count,seconds,ping,denied]] of rows) {
-        const known = /^[A-Z]{2}$/.test(cc);
-        row("countries",[known ? names.of(cc) + " · " + cc : "Неизвестно",
-          known && data.allowed ? (data.allowed.includes(cc) ? "Да" : "Нет") : "—",
-          count,fmt(seconds/3600,2),fmt(ping,0," мс"),denied || "—"]);
-      }
-      if (!rows.length) row("countries",["За период нет данных"],true);
-      show("geoStatus", data.days + " дн. UTC." + (data.sampling === false ? " Нет свежей выборки геоблока." : ""));
+      lists();
+      // Later updates of the same period leave the map where it is.
+      if (drawn !== period && preset) go(preset);
+      else paint();
+      drawn = period;
+      show("geoStatus", "За " + data.days + " дн., дни по UTC." +
+        (data.sampling === false ? " Нет свежей выборки геоблока." : ""));
     } catch {
       if (period !== $("days").value) return;
-      report = null;
-      $("download").hidden = true;
-      $("citySelect").replaceChildren(new Option("Все города",""));
-      renderCity();
+      report = drawn = null;
       ctx.clearRect(0,0,map.clientWidth,map.clientHeight);
+      dots = [];
+      describe();
+      lists();
       $("uniqueRows").replaceChildren();
-      $("countries").replaceChildren();
-      show("city","");
       show("distance","");
       show("uniqueCount","—");
       row("uniqueRows",["Статистика временно недоступна"],true);
@@ -319,6 +425,14 @@
       if (period === $("days").value) timer = setTimeout(load,60000);
     }
   }
-  $("days").onchange = load;
+  const days = saved("days");
+  if (Array.from($("days").options).some(o => o.value === days)) $("days").value = days;
+  $("uniqueDays").replaceChildren(...Array.from($("days").options,o=>o.cloneNode(true)));
+  $("uniqueSearch").oninput = uniquePlayers;
+  $("days").onchange = $("uniqueDays").onchange = ev => {
+    $("days").value = ev.target.value;
+    save("days", ev.target.value);
+    load();
+  };
   load();
 })();

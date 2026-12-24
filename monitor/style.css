@@ -55,11 +55,11 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 .plot canvas:active { cursor: grabbing }
 #window button:not(:last-child) { min-width: 38px; padding: 6px 8px }
 #window button:disabled { color: #74808a; background: none; cursor: default }
-.atlas { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(530px, 1fr); gap: 18px; padding: 0 18px }
-.atlas .scroll { max-height: 425px }
+.atlas { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(480px, 1fr); gap: 18px; padding: 0 18px }
+.atlas .scroll { max-height: 440px }
 .atlas th, .atlas td { padding: 6px 8px }
-.atlas th { position: sticky; top: 0 }
-#map { display: block; width: 100%; aspect-ratio: 2; background: var(--bg); border-radius: 6px; cursor: grab; touch-action: none }
+.atlas th { position: sticky; top: 0; z-index: 1 }
+#map { display: block; width: 100%; aspect-ratio: 1.8; background: var(--bg); border-radius: 6px; cursor: grab; touch-action: none }
 #map:active { cursor: grabbing }
 .map-frame { position: relative; overflow: hidden; border-radius: 6px }
 .map-tools { display: grid; position: absolute; top: 9px; right: 9px; border: 1px solid #536375; border-radius: 6px; background: #0a1018ed }
@@ -80,26 +80,24 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
   #unique h2 { grid-column: 1 / -1 }
   #unique select { padding: 6px 2px; font-size: 13px }
 }
-#city { padding: 10px 0; color: var(--ok) }
 #distance { margin: 8px 0 }
 #geoStatus { display: block; padding: 6px 18px 0 }
 #download { margin-left: auto; text-decoration: none; font-weight: 600; font-size: 14px; padding: 7px 14px; border: 1px solid #347766; border-radius: 6px; background: #12362f; color: var(--ok) }
 #download:hover { background: #19493e }
-#citySelect { max-width: 100%; margin-left: 0 }
-#cityPanel { min-width: 0 }
-#cityPanel .scroll { max-height: 370px }
-.city-title { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding-bottom: 10px }
-.city-title h3 { margin: 0; color: var(--ok); font-size: 17px }
-#clearCity { border: 1px solid #536375; flex-shrink: 0 }
+.keys.map-keys { padding: 10px 0 0; color: var(--muted) }
+.keys.map-keys span::before { width: 11px; height: 11px; border: 1px solid #76fdd8; border-radius: 50%; background: #37e4b79c }
+.keys.map-keys span:nth-child(2)::before { background: radial-gradient(#fff 0 2.5px, #37e4b79c 3px) }
+.map-frame .tip { max-width: min(300px, 48%); white-space: normal }
+.places { min-width: 0 }
+.places-title { display: flex; align-items: center; gap: 12px; padding-bottom: 10px }
+.places-title h3 { margin: 0; color: var(--ok); font-size: 17px; overflow-wrap: anywhere }
+#placeBack { margin-left: auto; min-width: 40px; border: 1px solid #536375; flex-shrink: 0 }
 #cityRows small { display: block; font: 12px Consolas, monospace }
-#cityPanel > small { display: block; padding-top: 8px }
+.no-allowed :is(td, th):nth-child(2):not([colspan]), .no-denied :is(td, th):nth-child(6) { display: none }
 @media (max-width: 720px) {
   #download { margin: 0; text-align: center; flex: 1 1 100% }
-  #citySelect { min-width: 0; flex: 1; width: 140px }
-  #cityPanel td, #cityPanel th { padding: 6px 4px; font-size: 12px }
-  #cityRows small { font-size: 11px }
-  #cityPanel th:first-child, #cityRows td:first-child { white-space: normal; overflow-wrap: anywhere; max-width: 108px }
-  #cityPanel td:last-child, #cityPanel th:last-child { padding-left: 2px }
+  #map { aspect-ratio: 1.2 }
+  .atlas th, .atlas td { padding: 6px }
 }
 @media (max-width: 1100px) { .atlas { grid-template-columns: 100% } }
 .legend, .keys { display: flex; align-items: center; gap: 8px 24px; flex-wrap: wrap; padding: 12px 18px; font-size: 13px }

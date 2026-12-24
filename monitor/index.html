@@ -131,42 +131,46 @@
         <option value="90">90 дней</option><option value="365">365 дней</option>
         <option value="0">Весь период</option>
       </select>
-      <div class="switch" id="region"><button aria-pressed="true">Мир</button><button>Европа</button></div>
-      <select id="citySelect" aria-label="Игроки по городу"><option value="">Все города</option></select>
+      <div class="switch" id="region" role="group" aria-label="Область карты"><button value="players" aria-pressed="true">Игроки</button><button value="europe">Европа</button><button value="world">Мир</button></div>
       <a id="download" download hidden>Скачать сводку CSV</a>
     </div>
     <div class="atlas">
       <div>
         <div class="map-frame">
-          <canvas id="map" tabindex="0" aria-label="Карта игроков. Плюс и минус меняют масштаб, стрелки перемещают карту, Home возвращает обзор мира."></canvas>
+          <canvas id="map" tabindex="0" aria-label="Карта игроков, те же города есть в списке. Плюс и минус меняют масштаб, стрелки перемещают карту, Home возвращает к игрокам."></canvas>
           <div class="map-tools">
             <button id="zoomIn" aria-label="Приблизить" title="Приблизить">+</button>
             <button id="zoomOut" aria-label="Отдалить" title="Отдалить">−</button>
-            <button id="zoomReset" aria-label="Сбросить масштаб" title="Сбросить масштаб">1×</button>
+            <button id="zoomReset" aria-label="Показать весь мир" title="Показать весь мир">1×</button>
           </div>
+          <div class="tip" id="mapTip" hidden></div>
         </div>
-        <div id="city"></div>
+        <div class="keys map-keys"><span>Город, размер — время в игре</span><span>Кто-то из города сейчас на сервере</span></div>
         <p id="distance"></p>
       </div>
-      <div id="cityPanel" hidden>
-        <div class="city-title">
-          <h3 id="cityTitle" aria-live="polite"></h3>
-          <button id="clearCity">Все страны</button>
+      <div class="places">
+        <div class="places-title">
+          <div class="switch" id="placeList" role="group" aria-label="Список"><button value="countries" aria-pressed="true">Страны</button><button value="cities" aria-pressed="false">Города</button></div>
+          <h3 id="placeTitle" aria-live="polite"></h3>
+          <button id="placeBack" aria-label="Назад" title="Назад" hidden>✕</button>
         </div>
-        <div class="scroll"><table>
-          <thead><tr><th>Ник · Steam ID</th><th class="num">Дней</th><th class="num">Время</th><th class="num">Ср. пинг</th></tr></thead>
+        <div class="scroll" id="countryPanel"><table id="countryTable">
+          <thead class="sort" id="countrySort"><tr><th><button value="name">Страна</button></th><th class="wide"><button value="allowed">В списке</button></th><th class="num"><button value="count">Игроки</button></th><th class="num"><button value="seconds">Время</button></th><th class="num"><button value="ping">Пинг</button></th><th class="num wide"><button value="denied">UDP DROP*</button></th></tr></thead>
+          <tbody id="countries"></tbody>
+        </table></div>
+        <div class="scroll" id="cityPanel" hidden><table>
+          <thead class="sort" id="citySort"><tr><th><button value="name">Город</button></th><th class="wide"><button value="cc">Страна</button></th><th class="num"><button value="count">Игроки</button></th><th class="num"><button value="seconds">Время</button></th><th class="num"><button value="ping">Пинг</button></th></tr></thead>
+          <tbody id="cities"></tbody>
+        </table></div>
+        <div class="scroll" id="rosterPanel" hidden><table>
+          <thead class="sort" id="rosterSort"><tr><th><button value="name">Ник · Steam ID</button></th><th class="num"><button value="days">Дней</button></th><th class="num"><button value="seconds">Время</button></th><th class="num"><button value="ping">Ср. пинг</button></th></tr></thead>
           <tbody id="cityRows"></tbody>
         </table></div>
-        <small>Только игры из выбранного города за этот период.</small>
       </div>
-      <div class="scroll" id="countryPanel"><table>
-        <thead><tr><th>Страна</th><th class="wide">В списке</th><th class="num">Игроки</th><th class="num">Часы</th><th class="num">Пинг</th><th class="num wide">UDP DROP*</th></tr></thead>
-        <tbody id="countries"></tbody>
-      </table></div>
     </div>
-    <small id="geoStatus"></small>
+    <small id="geoStatus">Загрузка…</small>
     <details><summary>Пояснения к карте и выгрузке</summary>
-      <p>На карте только игроки, без зрителей. Контуры Natural Earth.</p>
+      <p>На карте только игроки, без зрителей. У выбранного города показаны игры из него за этот период. Контуры Natural Earth.</p>
       <p>«Ближе всего к игрокам» — города, где серверу было бы ближе до игроков. Расстояние по прямой, с учётом времени в игре, это не прогноз пинга. Города ближе 50 км к крупному считаются им.</p>
       <p>«В списке» — страны из geoblock.conf, без исключений.</p>
       <p>* UDP DROP — сумма минутных выборок адресов, возможны повторы и подмена IP.</p>
