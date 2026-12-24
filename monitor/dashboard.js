@@ -509,7 +509,7 @@ function describeEvent(e) {
     return ["до " + least + fmt(e.peak_mbps, 1, " Мбит/с") + " и " + least + fmt(e.peak_pps, 0, " PPS"),
       "вход " + least + fmt(e.megabytes, 1, " МБ"),
       "отброшено " + (e.partial ? "—" : percent(ratio(e.dropped, e.packets))),
-      "IP после XDP " + fmt(e.sources), "баны " + fmt(e.bans) + (e.dry_run ? " (симуляция)" : ""),
+      "пропускались до " + fmt(e.sources) + " IP одновременно", "выдано банов " + fmt(e.bans) + (e.dry_run ? " (симуляция)" : ""),
       ...(e.active ? ["идёт сейчас"] : e.interrupted ? ["наблюдение прервано"] : [])].join(" · ");
   }
   if (e.kind === "unban") return "Вручную из панели";
