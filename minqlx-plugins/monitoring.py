@@ -1,4 +1,4 @@
-"""Local read-only telemetry for the optional monitoring Compose overlay."""
+"""Local read-only telemetry for the local monitoring dashboard."""
 from collections import deque
 import json
 import os
@@ -26,7 +26,7 @@ def network():
 class monitoring(minqlx.Plugin):
     def __init__(self):
         super().__init__()
-        if DIRECTORY.is_dir():
+        if os.getenv("MONITORING", "1") == "1" and DIRECTORY.is_dir():
             self.port = int(os.environ["NET_PORT"])
             self.next_sample = self.next_error = 0
             self.departures = deque(maxlen=64)

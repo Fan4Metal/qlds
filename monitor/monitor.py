@@ -8,11 +8,13 @@ import logging
 import math
 import os
 from pathlib import Path
+from queue import SimpleQueue
 import re
 import sqlite3
 import threading
 import time
 
+from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
 from health import Health, timeline
 
@@ -106,6 +108,8 @@ class Monitor:
         if not re.fullmatch(r"[a-zA-Z0-9._-]{1,15}", iface):
             raise ValueError("Invalid interface")
         self.iface, self.detector, self.geo = iface, detector, geo
+        self.auto_iface = iface == "auto"
+        self.geo_updates = SimpleQueue()
         self.history = deque(maxlen=4000)
         self.last = None
         self.previous = {}
@@ -179,11 +183,37 @@ class Monitor:
                 player["kbps"] = sources[ip][0] * 1000 if ip in sources else None
         return result
 
+    def network_sample(self, now):
+        paths = XDP.glob("*.json") if self.auto_iface else [XDP / (self.iface + ".json")]
+        active = {}
+        for path in paths:
+            sample = read(path)
+            if not isinstance(sample, dict) or sample.get("version") != 1:
+                continue
+            interval = sample.get("interval")
+            if (isinstance(interval, (float, int)) and interval > 0
+                    and fresh(sample, now, max(5, interval * 3))
+                    and all(key in sample for key in ("sources", "pass", "drop", "elapsed",
+                                                       "active_sources", "new_bans", "dry_run"))):
+                active[path.stem] = sample
+        # Do not silently aggregate or mix measurements from different NICs.
+        if len(active) != 1:
+            return None
+        iface, sample = active.popitem()
+        if self.iface != iface:
+            self.detector.finish(interrupted=True)
+            self.history.clear()
+            self.last = None
+            self.iface = iface
+        return sample
+
     def collect(self, now):
-        sample = read(XDP / (self.iface + ".json"))
-        if sample and (sample.get("version") != 1 or
-                       not fresh(sample, now, max(5, sample["interval"] * 3))):
-            sample = None
+        while not self.geo_updates.empty():
+            old, self.geo = self.geo, self.geo_updates.get()
+            self.lookup.cache_clear()
+            if old:
+                old.close()
+        sample = self.network_sample(now)
         if not sample or (self.last and (sample["time"] < self.last or
                                          sample["time"] - self.last > max(5, sample["interval"] * 3))):
             self.detector.finish(interrupted=True)
@@ -320,14 +350,17 @@ def application(monitor, password):
 
 if __name__ == "__main__":
     from waitress import serve
-    import maxminddb
 
-    db = CONFIG / "city.mmdb"
-    geo = maxminddb.open_database(str(db)) if db.is_file() else None
+    logging.basicConfig(level=logging.INFO)
+    auto = os.getenv("GEOIP_AUTO", "1") == "1"
+    geo, current = cached_city(ARCHIVE.parent, CONFIG, auto)
     detector = Detector(float(os.getenv("ALERT_MBPS", "20")),
                         float(os.getenv("ALERT_PPS", "20000")), ARCHIVE)
-    monitor = Monitor(os.getenv("XDP_IFACE", "eth0"), detector, geo)
-    app = application(monitor, (CONFIG / "password").read_bytes().strip())
+    monitor = Monitor(os.getenv("XDP_IFACE", "auto"), detector, geo)
+    app = application(monitor, password(ARCHIVE.parent, CONFIG))
+    if auto:
+        threading.Thread(target=maintain_city, args=(ARCHIVE.parent, current, monitor.geo_updates),
+                         daemon=True).start()
     threading.Thread(target=monitor.run, daemon=True).start()
     serve(app, host="0.0.0.0", port=8787, threads=2, connection_limit=32,
           max_request_body_size=1024, max_request_header_size=8192)

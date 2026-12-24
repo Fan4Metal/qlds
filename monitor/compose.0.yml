@@ -1,0 +1,2 @@
+# Monitoring disabled. No dashboard service, port or database.
+services: {}

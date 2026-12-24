@@ -13,6 +13,9 @@ import unittest
 from unittest.mock import patch
 
 import geography
+import bootstrap
+import gzip
+from datetime import datetime
 import health
 import monitor
 
@@ -55,8 +58,10 @@ class MonitorTests(unittest.TestCase):
         with patch.dict(sys.modules, minqlx=SimpleNamespace(Plugin=Plugin)):
             spec.loader.exec_module(mod)
         mod.DIRECTORY = self.root
+        with patch.dict(os.environ, MONITORING="0"):
+            self.assertFalse(hasattr(mod.monitoring(), "event"))
         mod.network = lambda: (100, 200)
-        with patch.dict(os.environ, NET_PORT="27960"):
+        with patch.dict(os.environ, NET_PORT="27960", MONITORING="1"):
             plugin = mod.monitoring()
         plugin.players = lambda: [SimpleNamespace(steam_id=90000000001), SimpleNamespace(
             steam_id=76561198000000001, ip="192.0.2.1", clean_name="<test>", team="free", ping=30)]
@@ -68,6 +73,60 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(data["players"][0]["steam"], "76561198000000001")
         self.assertEqual(data["players"][0]["name"], "<test>")
         self.assertEqual(data["rx"], 100)
+
+    def test_password_survives_restart_and_honors_existing_config(self):
+        config = self.root / "manual"
+        config.mkdir()
+        secret = bootstrap.password(self.root, config)
+        self.assertGreaterEqual(len(secret), 32)
+        if os.name == "posix":
+            self.assertEqual((self.root / "password").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(bootstrap.password(self.root, config), secret)
+        (config / "password").write_bytes(b"existing-secret-credential\n")
+        self.assertEqual(bootstrap.password(self.root, config), b"existing-secret-credential")
+
+    def test_auto_interface(self):
+        panel = monitor.Monitor("auto", self.detector)
+        now = time.time()
+        def publish(name, stamp):
+            (self.root / (name + ".json")).write_text(json.dumps(sample(stamp)))
+        (self.root / "incomplete.json").write_text('{"version":1}')
+        publish("eth0", now-30)
+        publish("ens3", now)
+        self.assertEqual(panel.collect(now)["iface"], "ens3")
+        publish("eth0", now+1)
+        self.assertIsNone(panel.collect(now+1)["xdp"])
+        publish("eth0", now+7)
+        self.assertEqual(panel.collect(now+7)["iface"], "eth0")
+        self.assertEqual(len(panel.history), 1)
+        panel.health.db.close()
+
+    def test_monthly_geo_refresh(self):
+        now = datetime(2026, 1, 5)
+        refresh = bootstrap.refresh_city
+        updates = self.panel.geo_updates
+        with patch.object(bootstrap, "download_city", side_effect=[OSError(), "reader"]) as fetch:
+            with self.assertLogs(level="WARNING"):
+                name = refresh(self.root, None, now, updates)
+            self.assertEqual(name, "city-2025-12.mmdb")
+            self.assertEqual(updates.get_nowait(), "reader")
+            self.assertEqual(fetch.call_count, 2)
+        with patch.object(bootstrap, "download_city", return_value="new") as fetch:
+            name = refresh(self.root, name, now, updates)
+            self.assertEqual(name, "city-2026-01.mmdb")
+            self.assertEqual(refresh(self.root, name, now, updates), name)
+            fetch.assert_called_once()
+        self.assertFalse(self.panel.geo)
+        self.assertTrue(self.panel.collect(time.time())["geo"])
+
+    def test_broken_geo_download_preserves_previous_file(self):
+        old = self.root / "city-2025-12.mmdb"
+        old.write_bytes(b"old")
+        with patch.object(bootstrap, "urlopen", return_value=io.BytesIO(gzip.compress(b"broken"))), \
+             patch.object(bootstrap, "open_city", side_effect=ValueError()):
+            with self.assertRaises(ValueError):
+                bootstrap.download_city(self.root, "2026-01")
+        self.assertEqual(list(self.root.iterdir()), [old])
 
     def test_disconnect_hook(self):
         class Plugin:
@@ -82,7 +141,7 @@ class MonitorTests(unittest.TestCase):
             spec.loader.exec_module(mod)
         mod.DIRECTORY = self.root
         mod.network = lambda: (0, 0)
-        with patch.dict(os.environ, NET_PORT="27960"):
+        with patch.dict(os.environ, NET_PORT="27960", MONITORING="1"):
             plugin = mod.monitoring()
         plugin.players = lambda: []
         plugin.get_cvar = lambda key: "campgrounds"

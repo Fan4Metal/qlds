@@ -24,7 +24,7 @@ servers), or `all` (every server). Which ones start by default is set by
 
 ## Requirements
 
-- [Docker](https://docs.docker.com/get-docker/) and the Docker Compose plugin
+- [Docker](https://docs.docker.com/get-docker/) and the Docker Compose plugin with `include` support
 - Open the following ports on your host/firewall (see [Ports](#ports))
 
 ## Quick start
@@ -40,8 +40,8 @@ cp access.txt.example access.txt
 # 2. Edit the secret.cfg files -> set passwords, your SteamID64 (qlx_owner) and hostname
 # 3. Edit access.txt           -> set your SteamID64 as admin
 
-# 4. Start it (this starts FFA only; see "Running the servers" for the others)
-docker compose up -d
+# 4. Start it (this starts FFA and monitoring; see "Running the servers" for the others)
+docker compose up -d --build
 
 # View logs / follow startup
 docker compose logs -f ffa
@@ -423,9 +423,9 @@ trademark of id Software / ZeniMax.
 
 ## Private monitoring
 
-[Setup and metric definitions (Russian)](monitor/README.md). The optional
-[Compose overlay](compose.monitor.yml) adds a loopback-only dashboard for player
-sessions, traffic, XDP incidents, the country allowlist and a city map. Use the
-SSH tunnel and the generated admin password. The monitor stores daily aggregates
-for 730 days by default. IP sampling for blocked game UDP is separate, opt-in and
-never counted as players. The dashboard cannot change firewall rules.
+The dashboard starts automatically at `127.0.0.1:8787`. Connect via SSH tunnel
+as `admin`. Run `docker compose exec -T monitor python bootstrap.py` for the
+password. City data updates monthly. Daily history defaults to 730 days.
+Installing the geo-blocking rules enables a timer for sampling denied UDP sources.
+Set `MONITORING=0` in `.env` before deployment to omit the dashboard.
+[Updates, disabling, configuration and metrics (Russian)](monitor/README.md).

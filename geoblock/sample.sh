@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called every minute by cron as root. No firewall changes.
+# Called every minute by the systemd timer as root. No firewall changes.
 set -euo pipefail
 dir=/run/qlds-geoblock
 gid=${1:-1000}

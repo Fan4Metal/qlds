@@ -48,6 +48,7 @@ MIN_V4_ENTRIES=1000
 
 UNIT=qlds-geoblock
 UPDATE_UNIT=qlds-geoblock-update
+SAMPLE_UNIT=qlds-geoblock-sample
 UNIT_DIR=/etc/systemd/system
 
 PRIVATE4=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16)
@@ -70,6 +71,8 @@ source "$CONF"
 : "${GEOBLOCK_PORTS:?is empty in geoblock.conf}"
 GEOBLOCK_ALLOW_HOSTS="${GEOBLOCK_ALLOW_HOSTS:-}"
 GEOBLOCK_IPV6="${GEOBLOCK_IPV6:-1}"
+GEOBLOCK_SAMPLE="${GEOBLOCK_SAMPLE:-1}"
+GEOBLOCK_SAMPLE_GID="${GEOBLOCK_SAMPLE_GID:-1000}"
 
 need_root() {
     [[ $EUID -eq 0 ]] || die "run as root: sudo bash geoblock/geoblock.sh $*"
@@ -214,14 +217,19 @@ set_rules() { # family
         hook iptables DOCKER-USER
         # Optional bounded sample of IPv4 sources denied on game UDP ports.
         # Install only AFTER all DROP rules. SET continues to the original DROP.
-        if [[ ${GEOBLOCK_SAMPLE:-0} == 1 ]]; then
-            ipset create "$SAMPLES" hash:ip family inet timeout 65 maxelem 1024 -exist
+        if [[ $GEOBLOCK_SAMPLE == 1 ]]; then
+            ipset create "$SAMPLES" hash:ip family inet timeout 65 maxelem 1024 -exist || {
+                warn "Cannot create sample set, keeping the DROP rules."
+                return 0
+            }
             for range in $GEOBLOCK_PORTS; do
                 iptables -I "$CHAIN" 1 -p udp --dport 27960:27963 \
                     -m conntrack --ctdir ORIGINAL --ctorigdstport "$range" \
                     -m set ! --match-set "$set" src \
                     -m limit --limit 4/second --limit-burst 8 \
-                    -j SET --add-set "$SAMPLES" src
+                    -j SET --add-set "$SAMPLES" src || {
+                        warn "Cannot sample $range (xt_SET unavailable?), keeping the DROP rules."
+                    }
             done
         else
             ipset destroy "$SAMPLES" 2>/dev/null || true
@@ -318,8 +326,15 @@ cmd_status() {
     if command -v systemctl >/dev/null; then
         echo "=== systemd"
         systemctl is-active "$UNIT.service" || true
-        systemctl list-timers --no-pager "$UPDATE_UNIT.timer" 2>/dev/null || true
+        systemctl list-timers --no-pager "$UPDATE_UNIT.timer" "$SAMPLE_UNIT.timer" 2>/dev/null || true
     fi
+}
+
+cmd_sample() {
+    need_root sample
+    [[ $GEOBLOCK_SAMPLE == 1 ]] || return 0
+    ipset list -n "$SAMPLES" >/dev/null 2>&1 || return 0
+    /bin/bash "$DIR/sample.sh" "$GEOBLOCK_SAMPLE_GID"
 }
 
 cmd_install() {
@@ -376,9 +391,39 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
+    cat >"$UNIT_DIR/$SAMPLE_UNIT.service" <<EOF
+[Unit]
+Description=Quake Live blocked UDP source sample
+After=$UNIT.service
+
+[Service]
+Type=oneshot
+ExecCondition=systemctl is-active --quiet $UNIT.service
+ExecStart=/bin/bash "$SCRIPT" sample
+EOF
+
+    cat >"$UNIT_DIR/$SAMPLE_UNIT.timer" <<EOF
+[Unit]
+Description=Sample Quake Live blocked UDP sources once a minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+EOF
+
     systemctl daemon-reload
     systemctl enable "$UNIT.service" "$UPDATE_UNIT.timer"
-    systemctl restart "$UNIT.service"
+    systemctl start "$UNIT.service"
+    if [[ $GEOBLOCK_SAMPLE == 1 ]]; then
+        systemctl enable --now "$SAMPLE_UNIT.timer"
+        systemctl start "$SAMPLE_UNIT.service"
+        log "Installed: $SAMPLE_UNIT.timer (every minute, GID $GEOBLOCK_SAMPLE_GID)."
+    else
+        systemctl disable --now "$SAMPLE_UNIT.timer"
+    fi
     systemctl start "$UPDATE_UNIT.timer"
     log "Installed: $UNIT.service (active), $UPDATE_UNIT.timer (weekly)."
 }
@@ -386,6 +431,8 @@ EOF
 cmd_uninstall() {
     need_root uninstall
     need_cmds systemctl
+    systemctl disable --now "$SAMPLE_UNIT.timer" 2>/dev/null || true
+    rm -f "$UNIT_DIR/$SAMPLE_UNIT.service" "$UNIT_DIR/$SAMPLE_UNIT.timer"
     systemctl disable --now "$UPDATE_UNIT.timer" "$UNIT.service" 2>/dev/null || true
     rm -f "$UNIT_DIR/$UNIT.service" "$UNIT_DIR/$UPDATE_UNIT.service" "$UNIT_DIR/$UPDATE_UNIT.timer"
     systemctl daemon-reload
@@ -394,6 +441,7 @@ cmd_uninstall() {
 }
 
 case "${1:-}" in
+    sample)    cmd_sample ;;
     apply)     cmd_apply ;;
     update)    cmd_update ;;
     remove)    cmd_remove ;;
