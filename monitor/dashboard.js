@@ -231,7 +231,7 @@ function render(data) {
 
 /* Events: attacks, CPU load, lost players and silent servers in one list. */
 const reasons = {timeout:"Тайм-аут", lost:"Потеря соединения", kick:"Исключение",
-  quit:"Отключение клиента", unknown:"Причина неизвестна"};
+  quit:"Вышел", unknown:"Причина неизвестна"};
 const kinds = {attack:"Возможная атака", cpu:"Высокая нагрузка", gap:"Сервер замолчал", disconnect:"Отключение"};
 
 function describeEvent(e) {
