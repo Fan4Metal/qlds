@@ -25,6 +25,8 @@
 body { margin: auto; max-width: 1540px; padding: 0 16px }
 header, .heading, .switch, #tabs { display: flex; align-items: center }
 header { gap: 14px; padding: 12px 8px 16px; flex-wrap: wrap }
+@media (min-width: 961px) { header { position: sticky; top: 0; z-index: 5; background: var(--bg) } }
+section { scroll-margin-top: 70px }
 header svg, #alarm { color: var(--ok) }
 h1, h2 { margin: 0; line-height: 1.3 }
 h1 { font-size: 25px }
@@ -201,8 +203,29 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 .protection small + h2 { margin-top: 18px }
 .protection b.warn { color: var(--warn) }
 
+#eventKind { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px 12px }
+#eventKind button { min-width: 0; border: 1px solid #536375 }
+#eventKind b { margin-left: 4px; color: var(--input) }
+#eventKind .none { color: var(--muted) }
+#eventKind .none b { color: inherit }
+.events .day td { padding: 14px 16px 6px; text-align: left; font-weight: 600; background: none }
+.events .day:hover { background: none }
 #eventCounts, #telegram { padding: 0 18px 12px; color: var(--muted); font-size: 14px }
 .events td:nth-child(5) { white-space: normal; min-width: 220px }
+/* An event takes two lines: when, what and where, then who and why. */
+@media (max-width: 720px) {
+  .events, .events tbody { display: block }
+  .events thead { display: none }
+  .events tr { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, auto); gap: 4px 10px; padding: 8px 12px; border-bottom: 1px solid var(--line) }
+  .events td { padding: 0; border: 0 }
+  .events td:nth-child(3) { text-align: right }
+  .events td:nth-child(4) { grid-column: 1 / 3 }
+  .events td:nth-child(5) { min-width: 0; text-align: right }
+  .events .nobody td:nth-child(4) { display: none }
+  .events .nobody td:nth-child(5) { grid-column: 1 / -1; text-align: left }
+  .events td[colspan] { grid-column: 1 / -1; padding: 8px 0 }
+  .events .day td { padding: 8px 0 0 }
+}
 .event-footer { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; padding: 0 18px 10px 0 }
 #eventPages { padding-top: 8px }
 #eventPages button { border: 1px solid var(--border) }

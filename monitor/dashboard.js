@@ -375,7 +375,8 @@ function render(data) {
   $("banner").hidden = !attack;
   if (attack) show("banner", "⚠ Возможная DDoS-атака с " + clock(data.alert.start) + " · пик " +
     fmt(data.alert.peak_mbps, 1, " Мбит/с") + ", " + fmt(data.alert.peak_pps, 0, " PPS"));
-  document.title = (attack ? "⚠ Атака · " : "") + "Quake Live · Мониторинг";
+  const active = data.servers.filter(s => s.online).reduce((n, s) => n + playing(s).length, 0);
+  document.title = (attack ? "⚠ Атака · " : active ? active + " в игре · " : "") + "Quake Live · Мониторинг";
   show("ratio", percent(share));
   const bar = document.querySelector("progress");
   bar.value = share || 0;
@@ -489,13 +490,29 @@ function describeEvent(e) {
     reasons[e.reason] || reasons.unknown) + (e.attack ? " · совпало с атакой" : "");
 }
 
+// The charts around an event, with a line at its beginning.
+function showMoment(start, end) {
+  location.hash = "overview";
+  openTab();
+  move(start - 900, Math.max(start, end) + 900);
+  for (const follow of timeCharts) follow(start);
+  $("charts").scrollIntoView();
+}
+
+const dayName = t => new Date(t * 1000).toLocaleDateString("ru-RU", {weekday:"long", day:"numeric", month:"long"});
 function eventRow(id, e, full) {
-  const server = latest?.servers.find(s => s.port === e.port)?.name || e.port || "Хост";
+  const server = e.port ? serverName(e.port) : "Хост";
   const lasting = e.kind === "attack" || e.kind === "cpu";
-  const cells = [stamp(e.start), kinds[e.kind], server, e.name || "—", describeEvent(e)];
+  const cells = ["", kinds[e.kind], server, e.name || "—", describeEvent(e)];
   if (full) cells.push(percent(e.host), percent(e.core), lasting ? fmt(e.end - e.start, 1, " с") : "—");
   const tr = row(id, cells);
+  // The journal names the day above its events, which are ordered by their end.
+  const time = node("button", full && dayName(e.start) === dayName(e.end) ? clock(e.start) : brief(e.start), "nick");
+  time.title = "Показать на графике";
+  time.onclick = () => showMoment(e.start, e.end);
+  tr.cells[0].append(time);
   if (e.steam) tr.cells[3].replaceChildren(nick(e.name, e.steam));
+  tr.classList.toggle("nobody", !e.name);
   if (e.kind === "attack") tr.cells[1].classList.add("warn");
   if (e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) tr.cells[4].classList.add("warn");
   if (full && e.host >= 95) tr.cells[5].classList.add("warn");
@@ -508,6 +525,10 @@ async function fetchEvents(query) {
   return res.json();
 }
 
+const journal = {hours:"24", kind:"all", ...saved("events")};
+if (!Array.from($("eventHours").options).some(o => o.value === journal.hours)) journal.hours = "24";
+if (!Array.from($("eventKind").children).some(b => b.value === journal.kind)) journal.kind = "all";
+$("eventHours").value = journal.hours;
 let eventPage = 0, eventTimer, eventRequest = 0;
 async function loadEvents() {
   clearTimeout(eventTimer);
@@ -515,17 +536,29 @@ async function loadEvents() {
   let delay = 10000;
   try {
     const [recent, data] = await Promise.all([fetchEvents("24&problems&0"),
-      fetchEvents([$("eventHours").value, $("eventKind").value, eventPage].join("&"))]);
+      fetchEvents([journal.hours, journal.kind, eventPage].join("&"))]);
     if (request !== eventRequest) return;
     $("recent").replaceChildren();
     recent.rows.slice(0, 6).forEach(e => eventRow("recent", e, false));
     if (!recent.rows.length) row("recent", ["За сутки проблем не было"], true);
     const c = data.counts;
-    show("eventCounts", "За период · атак " + c.attacks + " · отключений " + c.disconnects +
-      ", из них тайм-аутов " + c.timeouts + " · серверы замолкали " + c.gaps +
+    const kindCounts = {all:c.total, problems:c.problems, attack:c.attacks, disconnect:c.disconnects,
+      cpu:c.cpu, gap:c.gaps, unban:c.unbans};
+    for (const button of $("eventKind").children) {
+      button.querySelector("b").textContent = fmt(kindCounts[button.value]);
+      button.classList.toggle("none", !kindCounts[button.value]);
+    }
+    show("eventCounts", "Тайм-аутов среди отключений " + c.timeouts +
       " · весь CPU на 100% — " + c.full + " · хотя бы одно ядро на 100% — " + c.core_full);
     $("eventRows").replaceChildren();
-    data.rows.forEach(e => eventRow("eventRows", e, true));
+    let day = "";
+    for (const e of data.rows) {
+      if (dayName(e.end) !== day) {
+        day = dayName(e.end);
+        row("eventRows", [day], true).className = "day";
+      }
+      eventRow("eventRows", e, true);
+    }
     if (!data.rows.length) row("eventRows", ["За этот период событий не записано"], true);
     $("eventPages").hidden = !eventPage && !data.more;
     $("eventPrev").disabled = eventPage === 0;
@@ -548,7 +581,21 @@ function eventNavigate(page) {
   eventPage = page;
   loadEvents();
 }
-$("eventHours").onchange = $("eventKind").onchange = () => eventNavigate(0);
+function eventFilter() {
+  for (const button of $("eventKind").children) button.setAttribute("aria-pressed", String(button.value === journal.kind));
+  save("events", journal);
+}
+$("eventHours").onchange = () => {
+  journal.hours = $("eventHours").value;
+  eventFilter();
+  eventNavigate(0);
+};
+for (const button of $("eventKind").children) button.onclick = () => {
+  journal.kind = button.value;
+  eventFilter();
+  eventNavigate(0);
+};
+eventFilter();
 $("eventPrev").onclick = () => eventNavigate(eventPage - 1);
 $("eventNext").onclick = () => eventNavigate(eventPage + 1);
 

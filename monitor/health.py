@@ -220,8 +220,11 @@ def timeline(path, now, hours, kind, page, incidents=()):
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     try:
-        counts = db.execute("""
+        counts = db.execute(f"""
             SELECT count(*) AS total,
+                   count(CASE WHEN {KINDS["problems"]} THEN 1 END) AS problems,
+                   count(CASE WHEN kind='cpu' THEN 1 END) AS cpu,
+                   count(CASE WHEN kind='unban' THEN 1 END) AS unbans,
                    count(CASE WHEN kind='disconnect' THEN 1 END) AS disconnects,
                    count(CASE WHEN reason='timeout' THEN 1 END) AS timeouts,
                    count(CASE WHEN kind='gap' THEN 1 END) AS gaps,
@@ -241,5 +244,6 @@ def timeline(path, now, hours, kind, page, incidents=()):
     if kind in ("all", "problems", "attack"):
         rows = sorted(rows + attacks, key=lambda row: -row["end"])
     rows = rows[page*50:page*50 + 51]
-    counts = dict(counts, attacks=len(attacks), total=counts["total"] + len(attacks))
+    counts = dict(counts, attacks=len(attacks), total=counts["total"] + len(attacks),
+                  problems=counts["problems"] + len(attacks))
     return dict(counts=counts, more=len(rows) > 50, rows=rows[:50])

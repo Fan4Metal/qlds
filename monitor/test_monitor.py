@@ -365,6 +365,7 @@ class MonitorTests(unittest.TestCase):
                          [("disconnect", 500, False), ("disconnect", 60, True),
                           ("attack", 30, None), ("disconnect", 5, True)])
         self.assertEqual((result["counts"]["attacks"], result["counts"]["total"]), (1, 4))
+        self.assertEqual([result["counts"][k] for k in ("problems", "cpu", "unbans")], [3, 0, 0])
         self.assertEqual([r.get("reason") for r in rows("problems")["rows"]], ["timeout", "timeout", None])
         self.assertEqual([r["kind"] for r in rows("attack")["rows"]], ["attack"])
         self.assertEqual(len(rows("disconnect")["rows"]), 3)

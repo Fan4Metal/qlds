@@ -186,12 +186,8 @@
         <option value="1">За час</option><option value="24" selected>За сутки</option>
         <option value="168">За 7 дней</option><option value="720">За 30 дней</option>
       </select>
-      <select id="eventKind" aria-label="Тип события">
-        <option value="all">Все события</option><option value="problems">Только проблемы</option>
-        <option value="attack">Атаки</option><option value="disconnect">Отключения</option>
-        <option value="cpu">CPU от 95%</option><option value="gap">Сервер замолчал</option><option value="unban">Снятые баны</option>
-      </select>
     </div>
+    <div id="eventKind" role="group" aria-label="Тип события"><button value="all">Все <b></b></button><button value="problems">Проблемы <b></b></button><button value="attack">Атаки <b></b></button><button value="disconnect">Отключения <b></b></button><button value="cpu">CPU от 95% <b></b></button><button value="gap">Сервер замолчал <b></b></button><button value="unban">Снятые баны <b></b></button></div>
     <div id="eventCounts" role="status"></div>
     <div id="telegram"></div>
     <div class="scroll"><table class="events">
