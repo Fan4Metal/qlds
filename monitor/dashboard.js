@@ -42,6 +42,7 @@ window.addEventListener("hashchange", openTab);
    seconds, /history the stored minutes, player counts and marks. */
 const PERIODS = {"5m":300, "1h":3600, "24h":86400, "7d":604800, "30d":2592000};
 const drawTraffic = timeChart($("traffic")), drawOnline = timeChart($("onlineChart"));
+const drawCpu = timeChart($("cpuChart")), drawRam = timeChart($("ramChart"));
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
 let latest, past, period = "5m", metric = "mbps", pending, historyTimer;
 const chartKey = () => period + "&" + metric;
@@ -91,6 +92,19 @@ function plot() {
       attacks: marks.attacks,
       notes: p => Object.entries(p[2]).filter(([, n]) => n).map(([port, n]) =>
         (latest.servers.find(s => s.port === +port)?.name || port) + " " + n)});
+  }
+
+  // Every second for the shortest period, stored minutes for the others.
+  const live = period === "5m";
+  $("load").classList.toggle("loading", live ? latest.key !== key : !stored);
+  if (live ? latest.key === key : stored) {
+    const load = live ? latest.load : stored.load.map(([t, ...values]) => [middle(t), ...values]);
+    const view = {from, to, empty:"История ещё не накоплена", floor:100, lines:true, format:percent,
+      gap: live ? 4 : stored.step * 1.6, attacks: marks?.attacks};
+    drawCpu({...view, title:"CPU, %", points: load.filter(p => p[1] != null).map(p => p.slice(0, 3)),
+      series:[{name:"весь сервер", color:color("--pass")}, {name:"самое занятое ядро", color:color("--core")}]});
+    drawRam({...view, title:"Память, %", points: load.filter(p => p[3] != null).map(p => [p[0], p[3]]),
+      series:[{name:"занято", color:color("--input")}]});
   }
 }
 

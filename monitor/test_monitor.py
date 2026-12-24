@@ -254,6 +254,37 @@ class MonitorTests(unittest.TestCase):
         h.add(t+history.RETENTION+180, None, [])
         self.assertEqual(h.db.execute("SELECT min(ts) FROM minutes").fetchone()[0], t+history.RETENTION+120)
 
+    def test_load_history(self):
+        path = self.root / "minutes.db"
+        t = 86400 * 20000
+        db = history.sqlite3.connect(path)
+        with db:
+            db.execute("""CREATE TABLE minutes(ts INTEGER PRIMARY KEY, mbps_pass REAL, mbps_drop REAL,
+                          pps_pass REAL, pps_drop REAL, online INTEGER, servers TEXT)""")
+            db.execute("INSERT INTO minutes VALUES (?,1,0,10,0,NULL,NULL)", (t-60,))
+        db.close()
+        h = history.History(path)
+        self.addCleanup(h.db.close)
+        for offset, load in [(0, (10, 20, 30)), (1, (30, 100, 32)), (2, None), (3, (None, None, 34)),
+                             (60, (5, 90, 40)), (120, None)]:
+            h.add(t+offset, None, [], load)
+        self.assertEqual(history.report(path, t+120, "1h", "mbps")["load"], [(t, 20, 60, 32), (t+60, 5, 90, 40)])
+        data = history.report(path, t+120, "24h", "mbps")
+        # The busiest minute of a longer bucket, older rows have no load.
+        self.assertEqual(data["load"], [(t, 20, 90, 40)])
+        self.assertEqual(data["traffic"], [(t-300, 1, 0)])
+
+    def test_live_load(self):
+        t = time.time()
+        host = dict(ram=[500, 2000], swap=[0, 0])
+        with patch.object(monitor, "memory", return_value=host):
+            for offset in (0, .5, 1, 1.5, 2):
+                self.panel.status = self.panel.collect(t+offset)
+        self.assertEqual(self.panel.status["memory"], host)
+        load = json.loads(self.panel.response(300, 1))["load"]
+        self.assertEqual([(round(p[0]-t), *p[1:]) for p in load], [(n, None, None, 25) for n in range(3)])
+        self.assertEqual(json.loads(self.panel.response(3600, 1))["load"], [])
+
     def test_attacks_in_timeline_and_marks(self):
         t = 10000000
         h = health.Health(self.panel.health_path)

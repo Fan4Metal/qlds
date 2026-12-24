@@ -1,4 +1,4 @@
-"""Minute-by-minute traffic peaks and player counts, kept across restarts."""
+"""Minute-by-minute traffic peaks, player counts and host load, kept across restarts."""
 import json
 import sqlite3
 
@@ -17,18 +17,26 @@ class History:
             PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS minutes(
                 ts INTEGER PRIMARY KEY, mbps_pass REAL, mbps_drop REAL,
-                pps_pass REAL, pps_drop REAL, online INTEGER, servers TEXT
+                pps_pass REAL, pps_drop REAL, online INTEGER, servers TEXT,
+                cpu REAL, core REAL, ram REAL
             );
         """)
+        # Databases made before the panel kept the host load.
+        known = {c[1] for c in self.db.execute("PRAGMA table_info(minutes)")}
+        for column in ("cpu", "core", "ram"):
+            if column not in known:
+                self.db.execute(f"ALTER TABLE minutes ADD COLUMN {column} REAL")
         self.start(None)
 
     def start(self, minute):
         self.minute = minute
         self.peaks = [None, None]
         self.online = {}
+        self.load = ([], [], [])
 
-    def add(self, now, tick, servers):
-        """Collect one observation. `tick` is a new network sample or None."""
+    def add(self, now, tick, servers, load=None):
+        """Collect one observation. `tick` is a new network sample or None,
+        `load` new percentages of the CPU, its busiest core and memory."""
         minute = int(now // 60) * 60
         if minute != self.minute:
             self.flush()
@@ -40,23 +48,31 @@ class History:
                 peak = tick["pass"][i] + (drop or 0), tick["pass"][i], drop
                 if self.peaks[i] is None or peak[0] > self.peaks[i][0]:
                     self.peaks[i] = peak
+        for values, value in zip(self.load, load or ()):
+            if value is not None:
+                values.append(value)
         for server in servers:
             if server["online"]:
                 self.online[server["port"]] = sum(p["team"] != "spectator" for p in server["players"])
 
     def flush(self):
-        if not any(self.peaks) and not self.online:
+        if not any(self.peaks) and not self.online and not any(self.load):
             return
         traffic = [value for peak in self.peaks for value in (peak[1:] if peak else (None, None))]
         with self.db:
-            self.db.execute("INSERT OR REPLACE INTO minutes VALUES (?,?,?,?,?,?,?)", (
-                self.minute, *traffic, sum(self.online.values()) if self.online else None,
-                json.dumps(self.online) if self.online else None))
+            self.db.execute("""
+                INSERT OR REPLACE INTO minutes(ts, mbps_pass, mbps_drop, pps_pass, pps_drop,
+                                               online, servers, cpu, core, ram)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
+            """, (self.minute, *traffic, sum(self.online.values()) if self.online else None,
+                  json.dumps(self.online) if self.online else None,
+                  # A minute is averaged: one-second bursts are normal here.
+                  *(round(sum(v) / len(v), 1) if v else None for v in self.load)))
             self.db.execute("DELETE FROM minutes WHERE ts < ?", (self.minute - RETENTION,))
 
 
 def report(path, now, period, metric):
-    """Peak traffic and peak number of players in every bucket of the period."""
+    """Peak traffic, players and busiest minutes of the host in every bucket of the period."""
     if metric not in METRICS:
         raise ValueError("Unknown metric")
     length, step = PERIODS[period]
@@ -73,7 +89,11 @@ def report(path, now, period, metric):
             SELECT ts/?*?, max(online), servers
             FROM minutes WHERE ts >= ? AND online IS NOT NULL GROUP BY 1 ORDER BY 1
         """, (step, step, since)).fetchall()
+        load = db.execute("""
+            SELECT ts/?*?, max(cpu), max(core), max(ram) FROM minutes
+            WHERE ts >= ? AND coalesce(cpu, core, ram) IS NOT NULL GROUP BY 1 ORDER BY 1
+        """, (step, step, since)).fetchall()
     finally:
         db.close()
-    return dict(step=step, traffic=[row[:3] for row in traffic],
+    return dict(step=step, load=load, traffic=[row[:3] for row in traffic],
                 online=[(t, n, json.loads(servers)) for t, n, servers in online])

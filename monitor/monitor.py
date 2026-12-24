@@ -113,6 +113,7 @@ class Monitor:
         self.auto_iface = iface == "auto"
         self.geo_updates = SimpleQueue()
         self.history = deque(maxlen=4000)
+        self.loads = deque(maxlen=400)
         self.last = None
         self.previous = {}
         self.lock = threading.Lock()
@@ -242,7 +243,7 @@ class Monitor:
                 dropped = sample["drop"] or (None, None)
                 self.history.append([t, *sample["pass"], *dropped])
         servers = self.servers(now, sources)
-        cpu = None
+        cpu, ram = None, memory()
         if now >= self.health_retry:
             try:
                 if self.health is None:
@@ -251,11 +252,18 @@ class Monitor:
             except Exception:
                 logging.exception("Health monitoring unavailable")
                 self.health_retry = now + 30
+        load = None
+        # Several observations share one CPU sample, take it once.
+        if not self.loads or now - self.loads[-1][0] >= 1 or now < self.loads[-1][0]:
+            used, total = ram["ram"] if ram else (0, 0)
+            load = (cpu["host"] if cpu else None, cpu["core"] if cpu else None,
+                    round(used * 100 / total, 1) if total else None)
+            self.loads.append([now, *load])
         if now >= self.minutes_retry:
             try:
                 if self.minutes is None:
                     self.minutes = history.History(self.minutes_path)
-                self.minutes.add(now, tick, servers)
+                self.minutes.add(now, tick, servers, load)
             except Exception:
                 logging.exception("Traffic history unavailable")
                 self.minutes_retry = now + 30
@@ -270,7 +278,7 @@ class Monitor:
         # A copy for HTTP threads, the detector keeps changing its own objects.
         current = [dict(d.current, active=True)] if d.current and d.current["confirmed"] else []
         self.incidents = current + list(d.events)
-        return dict(time=now, servers=servers, cpu=cpu, memory=memory(), geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=d.current, telegram=bool(self.telegram),
                     telegram_error=self.telegram.error if self.telegram else self.telegram_error,
                     limits=[d.mbps, d.pps])
@@ -324,7 +332,8 @@ class Monitor:
                 bucket = int(row[0] / (seconds / 360))
                 if bucket not in points or (total or passed) >= (points[bucket][1] or points[bucket][2]):
                     points[bucket] = [row[0], total, passed, dropped]
-            return json.dumps(dict(self.status, points=list(points.values())),
+            load = [row for row in self.loads if row[0] >= cutoff] if seconds == 300 else []
+            return json.dumps(dict(self.status, points=list(points.values()), load=load),
                               separators=(",", ":"), ensure_ascii=False).encode()
 
 

@@ -61,6 +61,16 @@
       <div id="swapRow" hidden>Swap <b id="swap"></b></div>
     </section>
   </div>
+  <section class="chart" id="load">
+    <div class="heading"><h2>Нагрузка хоста</h2><small>Период общий с графиком трафика</small></div>
+    <div class="pair">
+      <div>
+        <div class="plot low"><canvas id="cpuChart" aria-label="Загрузка CPU в процентах. Стрелки влево и вправо показывают значения."></canvas><div class="tip" role="status" hidden></div></div>
+        <div class="legend"><span>Весь сервер</span><span>Самое занятое ядро</span></div>
+      </div>
+      <div class="plot low"><canvas id="ramChart" aria-label="Занятая память в процентах. Стрелки влево и вправо показывают значения."></canvas><div class="tip" role="status" hidden></div></div>
+    </div>
+  </section>
   <section>
     <div class="heading"><h2>Проблемы за сутки</h2><a class="more" href="#events">Все события</a></div>
     <div class="scroll"><table class="events">

@@ -1,5 +1,5 @@
 "use strict";
-// Stacked areas over time with a crosshair. Draws on a canvas inside .plot and
+// Stacked areas (or plain lines from zero) over time with a crosshair. Draws on a canvas inside .plot and
 // shows exact values in the .tip element next to it.
 function timeChart(canvas) {
   const ctx = canvas.getContext("2d");
@@ -19,7 +19,7 @@ function timeChart(canvas) {
 
   // view: points [[t, value, ...]], series [{name, color}] from the bottom up,
   // from, to, gap (longest distance between connected points), title, format,
-  // floor (smallest top of the axis), limit, attacks, lost, notes(point).
+  // floor (smallest top of the axis), lines (do not stack the series), limit, attacks, lost, notes(point).
   function draw(next) {
     if (next) view = next;
     const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -29,8 +29,8 @@ function timeChart(canvas) {
     ctx.scale(devicePixelRatio, devicePixelRatio);
     ctx.font = "12px Segoe UI, sans-serif";
     const {points, series, from, to} = view;
-    const sum = (p, n) => p.slice(1, n + 1).reduce((a, b) => a + (b ?? 0), 0);
-    let peak = Math.max(view.floor, ...points.map(p => sum(p, series.length)));
+    const sum = (p, n) => view.lines ? n && (p[n] ?? 0) : p.slice(1, n + 1).reduce((a, b) => a + (b ?? 0), 0);
+    let peak = Math.max(view.floor, ...points.flatMap(p => series.map((_, i) => sum(p, i + 1))));
     // Show the alert threshold once traffic comes close to it.
     if (view.limit && peak > view.limit / 2) peak = Math.max(peak, view.limit);
     const unit = 10 ** Math.floor(Math.log10(peak / 5));

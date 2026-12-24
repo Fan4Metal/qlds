@@ -10,6 +10,7 @@
   --pass: #3987e5;
   --drop: #e66767;
   --input: #81c5ff;
+  --core: #199e70;
   --warn: #ffb13e;
   font: 15px "Segoe UI", system-ui, sans-serif;
   color: var(--text);
@@ -170,6 +171,10 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 .plot { min-height: 250px }
 .plot.low { flex: none; min-height: 130px; margin-bottom: 10px }
 .plot canvas { cursor: crosshair }
+.pair { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 14px }
+.pair .plot { min-height: 170px }
+.pair .legend span:nth-child(2)::before { background: var(--core) }
+@media (max-width: 960px) { .pair { grid-template-columns: minmax(0, 1fr) } }
 .loading .plot { opacity: .5 }
 .tip { position: absolute; top: 32px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: #161d26f2; font-size: 13px; color: var(--muted); pointer-events: none; white-space: nowrap; z-index: 1 }
 .tip b { color: var(--text) }
