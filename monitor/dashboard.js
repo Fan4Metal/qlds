@@ -7,6 +7,7 @@ const percent = n => fmt(n, 1, "%");
 const clock = t => new Date(t * 1000).toLocaleTimeString("ru-RU");
 const stamp = t => new Date(t * 1000).toLocaleString("ru-RU");
 const ratio = (count, total) => total ? 100 * count / total : null;
+const size = bytes => bytes < 2**30 ? fmt(bytes / 2**20, 0, " МБ") : fmt(bytes / 2**30, 1, " ГБ");
 const HIGH_PING = 120;
 
 function row(id, columns, empty = false) {
@@ -221,6 +222,12 @@ function render(data) {
     show(id, percent(value));
     $(id).classList.toggle("warn", value >= 95);
   }
+  for (const id of ["ram", "swap"]) {
+    const [used, total] = data.memory?.[id] || [], share = ratio(used, total);
+    show(id, total ? size(used) + " из " + size(total) + " · " + percent(share) : "—");
+    $(id).classList.toggle("warn", id === "ram" && share >= 90);
+  }
+  $("swapRow").hidden = !data.memory?.swap[1];
   show("telegram", "Уведомления в Telegram " + (data.telegram_error ? "не работают: " + data.telegram_error :
     data.telegram ? "включены" : "не настроены"));
   $("telegram").className = data.telegram_error ? "warn" : "";

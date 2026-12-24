@@ -1,4 +1,4 @@
-"""Sample host CPU and keep a bounded, private timeline of availability events."""
+"""Sample host CPU and memory and keep a bounded, private timeline of availability events."""
 from collections import deque
 import math
 from pathlib import Path
@@ -35,6 +35,20 @@ def rates(prev, current):
         return None
     host, steal = usage.pop("cpu")
     return dict(host=host, core=max((v[0] for v in usage.values()), default=None), steal=steal)
+
+
+def memory(path=Path("/proc/meminfo")):
+    """Host memory and swap as [used, total] in bytes, or None."""
+    try:
+        size = {}
+        for line in path.read_text().splitlines():
+            key, value, *_ = line.split()
+            size[key] = int(value) * 1024
+        # MemAvailable counts the page cache that can be dropped as free.
+        return dict(ram=[size["MemTotal:"] - size["MemAvailable:"], size["MemTotal:"]],
+                    swap=[size["SwapTotal:"] - size["SwapFree:"], size["SwapTotal:"]])
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 class Health:

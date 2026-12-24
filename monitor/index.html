@@ -53,10 +53,12 @@
       <div>Активные IP после XDP <b id="sources"></b></div>
       <div>Цикл демона <b id="tick"></b></div>
       <small id="limits"></small>
-      <h2>CPU хоста</h2>
-      <div>Весь сервер <b id="cpuHost">—</b></div>
-      <div>Самое занятое ядро <b id="cpuCore">—</b></div>
+      <h2>Ресурсы хоста</h2>
+      <div>CPU, весь сервер <b id="cpuHost">—</b></div>
+      <div>CPU, самое занятое ядро <b id="cpuCore">—</b></div>
       <div title="Доля времени, когда гипервизор не предоставлял процессор виртуальной машине">Steal <b id="cpuSteal">—</b></div>
+      <div title="Занятая память без кэша, который система освобождает сама">Память <b id="ram">—</b></div>
+      <div id="swapRow" hidden>Swap <b id="swap"></b></div>
     </section>
   </div>
   <section>

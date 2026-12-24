@@ -191,6 +191,13 @@ class MonitorTests(unittest.TestCase):
         rows = health.timeline(self.panel.health_path, t+12, 1, "gap", 0)["rows"]
         self.assertEqual([(r["port"], r["players"]) for r in rows], [(27961, 2)])
 
+    def test_memory(self):
+        path = self.root / "meminfo"
+        self.assertIsNone(health.memory(path))
+        path.write_text("MemTotal: 2000 kB\nMemFree: 70 kB\nMemAvailable: 1200 kB\n"
+                        "HugePages_Total: 0\nSwapTotal: 100 kB\nSwapFree: 40 kB\n")
+        self.assertEqual(health.memory(path), dict(ram=[800*1024, 2000*1024], swap=[60*1024, 100*1024]))
+
     def test_cpu_episodes(self):
         t = 10000000
         h = health.Health(self.panel.health_path)

@@ -16,7 +16,7 @@ import time
 
 from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
-from health import Health, marks, timeline
+from health import Health, marks, memory, timeline
 import history
 from notify import Alerts, Telegram
 
@@ -270,7 +270,7 @@ class Monitor:
         # A copy for HTTP threads, the detector keeps changing its own objects.
         current = [dict(d.current, active=True)] if d.current and d.current["confirmed"] else []
         self.incidents = current + list(d.events)
-        return dict(time=now, servers=servers, cpu=cpu, geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, cpu=cpu, memory=memory(), geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=d.current, telegram=bool(self.telegram),
                     telegram_error=self.telegram.error if self.telegram else self.telegram_error,
                     limits=[d.mbps, d.pps])
