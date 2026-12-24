@@ -89,7 +89,7 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 .keys.map-keys { padding: 10px 0 0; color: var(--muted) }
 .keys.map-keys span::before { width: 11px; height: 11px; border: 1px solid #76fdd8; border-radius: 50%; background: #37e4b79c }
 .keys.map-keys span:nth-child(2)::before { background: radial-gradient(#fff 0 2.5px, #37e4b79c 3px) }
-.map-frame .tip { max-width: min(300px, 48%); white-space: normal }
+.map-frame .tip { max-width: min(300px, 48%) }
 .places { min-width: 0 }
 .places-title { display: flex; align-items: center; gap: 12px; padding-bottom: 10px }
 .places-title h3 { margin: 0; color: var(--ok); font-size: 17px; overflow-wrap: anywhere }
@@ -193,9 +193,9 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 .pair .legend span:nth-child(2)::before { background: var(--core) }
 @media (max-width: 960px) { .pair { grid-template-columns: minmax(0, 1fr) } }
 .loading .plot { opacity: .5 }
-.tip { position: absolute; top: 32px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: #161d26f2; font-size: 13px; color: var(--muted); pointer-events: none; white-space: nowrap; z-index: 1 }
+.tip { position: absolute; top: 32px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: #161d26f2; font-size: 13px; color: var(--muted); pointer-events: none; z-index: 1 }
 .tip b { color: var(--text) }
-.tip.pinned { pointer-events: auto; max-height: calc(100% - 40px); max-width: calc(100% - 24px); overflow: auto; scrollbar-width: thin; scrollbar-gutter: stable; white-space: normal; border-color: var(--warn); z-index: 2 }
+.tip.pinned { pointer-events: auto; max-height: calc(100% - 40px); max-width: calc(100% - 24px); overflow: auto; scrollbar-width: thin; scrollbar-gutter: stable; border-color: var(--warn); z-index: 2 }
 .tip .close { float: right; min-width: 0; margin: -4px -6px 0 10px; padding: 2px 8px }
 .tip .nick:disabled { color: var(--text) }
 .tip i { display: inline-block; width: 12px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: middle }

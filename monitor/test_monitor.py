@@ -634,6 +634,28 @@ class MonitorTests(unittest.TestCase):
         rows = health.timeline(self.panel.health_path, t+3, 1, "disconnect", 0)["rows"]
         self.assertEqual({r["name"]: r["steam"] for r in rows}, {"Solo": "1", "Twin": None, "Stranger": None})
 
+    def test_ping_before_a_timeout(self):
+        t = 10000000
+        h = health.Health(self.panel.health_path)
+        self.addCleanup(h.db.close)
+        def snapshot(offset, *players, left=()):
+            h.update(t+offset, [dict(port=27960, online=True, time=t+offset, players=[
+                dict(steam=s, name="n" + s, ping=ping) for s, ping in players], disconnects=[
+                dict(id=n, time=t+offset-1, name=n, reason="timeout") for n in left])])
+        # A jump more than a minute before the silence is left out, one in that minute is not.
+        for i in range(30):
+            snapshot(3*i, ("1", {2: 500, 20: 210}.get(i, 40)), ("2", 60), ("3", 999))
+        for i in range(30, 43):
+            snapshot(3*i, ("1", 999), ("2", 60), ("3", 999))
+        snapshot(129, ("2", 60), left=("n1", "n3", "gone"))
+        rows = {r["name"]: (r["ping"], r["ping_max"], r["silent"]) for r in
+                health.timeline(self.panel.health_path, t+130, 1, "disconnect", 0)["rows"]}
+        self.assertEqual(rows, {"n1": (40, 210, 41), "n3": (None,)*3, "gone": (None,)*3})
+        marks = health.marks(self.panel.health_path, t, t+130, [])
+        self.assertIn((40, 210, 41), [tuple(m[7:]) for m in marks["lost"]])
+        snapshot(300)
+        self.assertEqual(h.pings, {27960: {}})
+
     def test_card_and_rating_over_http(self):
         app = monitor.application(self.panel, b"example-password")
         statuses = []

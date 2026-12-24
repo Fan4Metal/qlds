@@ -3,6 +3,7 @@ from collections import deque
 import math
 from pathlib import Path
 import sqlite3
+import statistics
 
 RETENTION = 30 * 86400
 HIGH = 95
@@ -59,21 +60,25 @@ class Health:
             PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS events(
                 id TEXT PRIMARY KEY, kind TEXT, start REAL, end REAL, peak_at REAL,
-                port INTEGER, name TEXT, reason TEXT, host REAL, core REAL, players INTEGER, steam TEXT
+                port INTEGER, name TEXT, reason TEXT, host REAL, core REAL, players INTEGER, steam TEXT,
+                ping REAL, ping_max REAL, silent REAL
             );
             CREATE INDEX IF NOT EXISTS by_end ON events(end);
             -- Earlier versions also logged restarts of empty servers.
             DELETE FROM events WHERE kind='gap' AND players=0;
         """)
-        # Databases made before the panel had player cards.
-        if "steam" not in {c[1] for c in self.db.execute("PRAGMA table_info(events)")}:
-            self.db.execute("ALTER TABLE events ADD COLUMN steam TEXT")
+        # Databases made before the panel had player cards and kept the ping.
+        known = {c[1] for c in self.db.execute("PRAGMA table_info(events)")}
+        for column, kind in (("steam", "TEXT"), ("ping", "REAL"), ("ping_max", "REAL"), ("silent", "REAL")):
+            if column not in known:
+                self.db.execute(f"ALTER TABLE events ADD COLUMN {column} {kind}")
         self.last = None
         self.last_time = 0
         self.cpu = None
         self.recent = deque(maxlen=40)
         self.episode = None
         self.servers = {}
+        self.pings = {}
         self.cleanup = 0
 
     def _save_peak(self):
@@ -119,10 +124,22 @@ class Health:
         return tuple(max((c[k] for c in window if c[k] is not None), default=None)
                      for k in ("host", "core"))
 
+    def _connection(self, port, steam, stamp):
+        """Usual and highest ping of the last minute with answers and the seconds without them.
+        The game shows 999 for a client that does not answer."""
+        samples = [(t, ping) for t, ping in self.pings.get(port, {}).get(steam, ())
+                   if t <= stamp and isinstance(ping, (int, float)) and 0 < ping < 999]
+        if not samples:
+            return None, None, None
+        last = samples[-1][0]
+        recent = [ping for t, ping in samples if t > last - 60]
+        return statistics.median(recent), max(recent), stamp - last
+
     def _server(self, now, server):
         port = server["port"]
         prev = self.servers.get(port)
         if not server["online"]:
+            self.pings.pop(port, None)
             if prev:
                 self.servers.pop(port)
             # An empty server restarts itself (sv_idleExit), so its gaps are
@@ -141,16 +158,23 @@ class Health:
         accounts = dict(prev[2]) if prev else {}
         for p in server["players"]:
             accounts[p.get("steam")] = p.get("name")
+        # Three minutes at a snapshot in three seconds, enough to outlast the timeout.
+        pings = self.pings[port] = {steam: seen for steam, seen in self.pings.get(port, {}).items()
+                                    if server["time"] - seen[-1][0] <= 90}
+        for p in server["players"]:
+            pings.setdefault(p.get("steam"), deque(maxlen=60)).append((server["time"], p.get("ping")))
         for event in server.get("disconnects", []):
             stamp = event["time"]
             if stamp < previous_stamp or not math.isfinite(stamp) or not -1 <= now-stamp <= 90:
                 continue
             who = [steam for steam, name in accounts.items() if steam and name and name[:64] == event["name"][:64]]
             self.db.execute("""
-                INSERT OR IGNORE INTO events(id,kind,start,end,port,name,reason,host,core,steam)
-                VALUES (?, 'disconnect', ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT OR IGNORE INTO events(id,kind,start,end,port,name,reason,host,core,steam,
+                                             ping,ping_max,silent)
+                VALUES (?, 'disconnect', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (f"dc:{port}:{event['id']}", stamp, stamp, port, event["name"][:64],
-                  event["reason"], *self._peaks(stamp), who[0] if len(who) == 1 else None))
+                  event["reason"], *self._peaks(stamp), who[0] if len(who) == 1 else None,
+                  *(self._connection(port, who[0], stamp) if len(who) == 1 else (None,) * 3)))
         self.servers[port] = server["time"], len(server["players"]), {
             p.get("steam"): p.get("name") for p in server["players"]}
 
@@ -191,7 +215,7 @@ def marks(path, since, until, incidents):
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     try:
         lost = db.execute(f"""
-            SELECT start, kind, port, name, reason, players, steam FROM events
+            SELECT start, kind, port, name, reason, players, steam, ping, ping_max, silent FROM events
             WHERE end >= ? AND start BETWEEN ? AND ? AND (kind='gap' OR {LOST})
             ORDER BY start DESC LIMIT 2000
         """, (since, since, until)).fetchall()
@@ -233,7 +257,8 @@ def timeline(path, now, hours, kind, page, incidents=()):
             FROM events WHERE end >= ?
         """, (since,)).fetchone()
         rows = db.execute(f"""
-            SELECT kind,start,end,peak_at,port,name,reason,host,core,players,steam
+            SELECT kind,start,end,peak_at,port,name,reason,host,core,players,steam,
+                   ping,ping_max,silent
             FROM events WHERE end >= ? AND {KINDS[kind]}
             ORDER BY end DESC, rowid DESC LIMIT ?
         """, (since, page*50 + 51)).fetchall()

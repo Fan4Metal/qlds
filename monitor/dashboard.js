@@ -183,8 +183,8 @@ function plot() {
   const days = range && (date(from) !== date(latest.time) || date(to) !== date(latest.time)) ?
     " · " + [...new Set([date(from), date(to)])].join(" – ") : "";
   const marks = stored?.marks;
-  const lost = (marks?.lost || []).map(([start, kind, port, name, reason, players, steam]) =>
-    ({start, kind, port, name, reason, players, steam,
+  const lost = (marks?.lost || []).map(([start, kind, port, name, reason, players, steam, ping, ping_max, silent]) =>
+    ({start, kind, port, name, reason, players, steam, ping, ping_max, silent,
       attack: marks.attacks.some(([a, b]) => a <= start && start <= b + 60)}));
 
   const unit = metric === "pps" ? " PPS" : " Мбит/с", digits = metric === "pps" ? 0 : 2;
@@ -493,6 +493,13 @@ const reasons = {timeout:"Тайм-аут", lost:"Потеря соединен�
   quit:"Вышел", unknown:"Причина неизвестна"};
 const kinds = {attack:"Возможная атака", cpu:"Высокая нагрузка", gap:"Сервер замолчал", disconnect:"Отключение", unban:"Бан снят"};
 
+// The connection before it broke. A snapshot comes every 3 seconds, a shorter silence means nothing.
+function connection(e) {
+  if (e.ping == null || !["timeout", "lost"].includes(e.reason)) return "";
+  return " · пинг " + fmt(e.ping, 0, " мс") + (e.ping_max > e.ping + 10 ? ", до " + fmt(e.ping_max, 0) : "") +
+    (e.silent >= 6 ? " · без ответа " + fmt(e.silent, 0, " с") : "");
+}
+
 function describeEvent(e) {
   if (e.kind === "attack") {
     const least = e.partial ? "≥ " : "";
@@ -504,7 +511,7 @@ function describeEvent(e) {
   }
   if (e.kind === "unban") return "Вручную из панели";
   return (e.kind === "cpu" ? "Пик в " + clock(e.peak_at) : e.kind === "gap" ? "Было на сервере " + e.players :
-    reasons[e.reason] || reasons.unknown) + (e.attack ? " · совпало с атакой" : "");
+    (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? " · совпало с атакой" : "");
 }
 
 // The charts around an event, with a line at its beginning.
