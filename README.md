@@ -469,8 +469,11 @@ ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 user@host
 
 Keep that window open while you use the dashboard. To open the tunnel with every
 regular SSH session instead, add `LocalForward 127.0.0.1:8787 127.0.0.1:8787` to the
-server's section in `~/.ssh/config`. If the page comes up empty, the web protection of
-your antivirus may be cutting the responses: add `127.0.0.1` to its exclusions.
+server's section in `~/.ssh/config`. If a tunnel to another server already holds port
+8787, you will see that server's dashboard and your password will not work: use a
+different local port, such as `-L 127.0.0.1:8788:127.0.0.1:8787`. If the page comes up
+empty, the web protection of your antivirus may be cutting the responses: add
+`127.0.0.1` to its exclusions.
 
 Two more data sources are optional, too. Traffic and attacks come from
 [xdp-rate-limit-smart](https://github.com/Fan4Metal/xdp-rate-limit-smart) installed on
