@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 API = "https://api.telegram.org"
 # Waves of one attack closer than this make a single pair of messages.
 QUIET = 120
-# An empty server restarts itself (sv_idleExit), give it time to come back.
+# Nobody waits for an empty server, give Docker time to bring it back.
 EMPTY_SILENCE = 300
 # Lost connections are counted over a minute, collected a little longer
 # before the message, and reported at most once in ten minutes.

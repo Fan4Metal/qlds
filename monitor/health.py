@@ -143,8 +143,8 @@ class Health:
             self.pings.pop(port, None)
             if prev:
                 self.servers.pop(port)
-            # An empty server restarts itself (sv_idleExit), so its gaps are
-            # routine and would push real events out of the bounded log.
+            # Nobody is affected when an empty server goes silent. Repeated restarts of
+            # a broken one would push real events out of the bounded log.
             if prev and prev[1] and not (server.get("control") or {}).get("expected"):
                 self.db.execute("""
                     INSERT OR IGNORE INTO events(id,kind,start,end,port,host,core,players)

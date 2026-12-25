@@ -269,7 +269,7 @@ async function loadHistory() {
 /* Servers and players */
 const playing = s => s.players.filter(p => p.team !== "spectator");
 
-// An empty server restarts itself, a silent one with players is a failure.
+// An empty server gets time to come back, a silent one with players is a failure.
 function serverState(s, now) {
   const control = s.control;
   if (control?.busy) return ["idle", {start:"Запускается…", stop:"Останавливается…", restart:"Перезапускается…"}[control.busy]];
