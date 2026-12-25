@@ -298,6 +298,34 @@ class Geography:
                     cities=cities, servers=servers, sessions=sessions, time=now)
 
     @staticmethod
+    def trends(db, now, days, retention):
+        """Players and hours of every day, or of every week of a long period, and the sessions."""
+        today = int(now // 86400)
+        since = today - min(days or retention, retention) + 1
+        first = db.execute("SELECT min(day) FROM plays").fetchone()[0]
+        start = max(since, today if first is None else first)
+        step = 7 if today - start >= 120 else 1
+        # Everybody is new on the first day of the records, so nobody is counted as new then.
+        # Weeks start on Monday, as 1970-01-05 did.
+        daily = db.execute("""
+            WITH firsts AS (SELECT player, min(day) AS debut FROM plays GROUP BY player)
+            SELECT day - (day + 3) % ?, count(DISTINCT player),
+                   count(DISTINCT CASE WHEN day = debut AND day > ? THEN player END),
+                   sum(seconds), sum(ping)/sum(measured)
+            FROM plays JOIN firsts USING(player) WHERE day >= ? GROUP BY 1 ORDER BY 1
+        """, (step, first or 0, since)).fetchall()
+        players = db.execute("""
+            SELECT count(DISTINCT player), day FROM plays WHERE day >= ? GROUP BY day
+        """, (since,)).fetchall()
+        sessions = db.execute("""
+            SELECT port, count(*), count(DISTINCT player), sum(seconds) FROM sessions
+            WHERE end >= ? GROUP BY port ORDER BY 4 DESC
+        """, (since * 86400,)).fetchall()
+        return dict(first=first, start=start, today=today, step=step, daily=daily,
+                    busiest=max(players, key=lambda p: p[0], default=None),
+                    average=sum(n for n, _ in players) / (today - start + 1), sessions=sessions)
+
+    @staticmethod
     def report(db, now, days, retention):
         days = min(days or retention, retention)
         since = int(now // 86400) - days + 1

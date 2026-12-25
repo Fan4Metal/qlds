@@ -1,5 +1,6 @@
 "use strict";
-/* The map with its lists and the unique players: both come from /geography. */
+/* The map with its lists and the unique players: both come from /geography.
+   statistics.js gets the same report. */
 (() => {
   const map = $("map"), tip = $("mapTip");
   const ctx = map.getContext("2d");
@@ -413,10 +414,13 @@
     paint();
   });
 
+  // One period for all tabs.
+  const copies = [$("uniqueDays"), $("statDays")];
   async function load() {
     clearTimeout(timer);
     const period = $("days").value;
-    $("uniqueDays").value = period;
+    for (const select of copies) select.value = period;
+    if (drawn !== period) $("statBody").classList.add("loading");
     $("download").hidden = true;
     try {
       if (!world) world = (await (await fetch("/world.json")).json())
@@ -437,6 +441,7 @@
       if (drawn !== period && preset) go(preset);
       else paint();
       drawn = period;
+      document.dispatchEvent(new CustomEvent("report", {detail:data}));
       show("geoStatus", "За " + data.days + " дн., дни по UTC." +
         (data.sampling === false ? " Нет свежей выборки геоблока." : ""));
     } catch {
@@ -451,15 +456,16 @@
       show("uniqueCount","—");
       row("uniqueRows",["Статистика временно недоступна"],true);
       show("geoStatus","Статистика временно недоступна");
+      document.dispatchEvent(new CustomEvent("report", {detail:null}));
     } finally {
       if (period === $("days").value) timer = setTimeout(load,60000);
     }
   }
   const days = saved("days");
   if (Array.from($("days").options).some(o => o.value === days)) $("days").value = days;
-  $("uniqueDays").replaceChildren(...Array.from($("days").options,o=>o.cloneNode(true)));
+  for (const select of copies) select.replaceChildren(...Array.from($("days").options,o=>o.cloneNode(true)));
   $("uniqueSearch").oninput = uniquePlayers;
-  $("days").onchange = $("uniqueDays").onchange = ev => {
+  for (const select of [$("days"), ...copies]) select.onchange = ev => {
     $("days").value = ev.target.value;
     save("days", ev.target.value);
     load();

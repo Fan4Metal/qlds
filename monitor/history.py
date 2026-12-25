@@ -87,6 +87,21 @@ class History:
             self.db.execute("DELETE FROM minutes WHERE ts < ?", (self.minute - RETENTION,))
 
 
+def activity(path, since):
+    """The highest number of players with its time and the average one of every hour."""
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        # SQLite takes the bare column from the row that holds the maximum.
+        peak = db.execute("SELECT max(online), ts FROM minutes WHERE ts >= ?", (since,)).fetchone()
+        hours = db.execute("""
+            SELECT ts/3600, round(avg(online), 2), count(*) FROM minutes
+            WHERE ts >= ? AND online IS NOT NULL GROUP BY 1 ORDER BY 1
+        """, (since,)).fetchall()
+    finally:
+        db.close()
+    return dict(peak=peak if peak[0] else None, hours=hours, days=RETENTION // 86400)
+
+
 def report(path, now, period, metric):
     """Peak traffic, players and busiest minutes of the host in every bucket of the period."""
     if metric not in METRICS:

@@ -10,6 +10,7 @@
   <script defer src="/dashboard.js"></script>
   <script defer src="/player.js"></script>
   <script defer src="/filter.js"></script>
+  <script defer src="/statistics.js"></script>
   <script defer src="/geography.js"></script>
 </head>
 <body>
@@ -19,7 +20,7 @@
   </svg>
   <h1>Quake Live <span>Мониторинг</span></h1>
   <nav id="tabs" aria-label="Разделы">
-    <a href="#overview">Обзор</a><a href="#players">Игроки</a><a href="#geography">География</a><a href="#events">События</a>
+    <a href="#overview">Обзор</a><a href="#players">Игроки</a><a href="#statistics">Статистика</a><a href="#geography">География</a><a href="#events">События</a>
   </nav>
   <div id="status" role="status">Подключение…</div>
 </header>
@@ -124,6 +125,86 @@
     <details><summary>Как считаются игроки</summary>
       Одна строка на аккаунт Steam за выбранный период на всех серверах. Боты и зрители исключены. Период общий с картой. Короткий код вместо Steam ID стоит у тех, кто не заходил после обновления панели.</details>
   </section>
+</div>
+<div class="tab" id="tab-statistics" hidden>
+  <div class="heading" id="statHead">
+    <h2>Статистика игроков</h2>
+    <select id="statDays" aria-label="Период статистики игроков"></select>
+    <small id="statStatus" role="status">Загрузка…</small>
+  </div>
+  <div class="tab" id="statBody" hidden>
+    <section class="summary" id="statTiles" aria-label="Итоги за период">
+      <div>Игроков<strong id="statCount"></strong><span id="statCountNote"></span></div>
+      <div>В среднем за день<strong id="statDaily"></strong><span id="statDailyNote"></span></div>
+      <div>Время в игре<strong id="statSeconds"></strong><span id="statSecondsNote"></span></div>
+      <div>Максимум онлайн<strong id="statPeak"></strong><span id="statPeakNote"></span></div>
+      <div>Медиана пинга<strong id="statMedian"></strong><span id="statMedianNote"></span></div>
+      <div>Городов<strong id="statCities"></strong><span id="statCitiesNote"></span></div>
+    </section>
+    <div class="panels" id="statTrends">
+      <section>
+        <div class="heading"><h2 id="statPlayersTitle"></h2><div class="key"><span class="part0">Впервые</span><span class="part1">Остальные</span></div></div>
+        <div class="columns" id="statPlayers"></div>
+      </section>
+      <section>
+        <div class="heading"><h2 id="statHoursTitle"></h2></div>
+        <div class="columns single" id="statHours"></div>
+      </section>
+    </div>
+    <div class="panels">
+      <section>
+        <div class="heading"><h2>Пинг</h2><small>Игроки по среднему пингу, мс</small></div>
+        <div class="columns single" id="statPing"></div>
+      </section>
+      <section>
+        <div class="heading"><h2>Время в игре</h2><small>Игроки по общему времени за период</small></div>
+        <div class="columns single" id="statTime"></div>
+      </section>
+    </div>
+    <section id="statWeek">
+      <div class="heading"><h2>Когда играют</h2><small>Среднее число игроков, часы браузера</small></div>
+      <table id="statHeat" tabindex="0" aria-label="Среднее число игроков по дням недели и часам. Стрелки выбирают час."></table>
+      <div class="heat-foot"><span id="statHeatNow" role="status"></span><span class="ramp">0 <i></i> <span id="statHeatMax"></span></span></div>
+    </section>
+    <div class="panels three">
+      <section>
+        <div class="heading"><h2>Страны</h2></div>
+        <div class="scroll"><table class="ranking">
+          <thead><tr><th>Страна</th><th></th><th class="num">Игроки</th><th class="num">Время</th></tr></thead>
+          <tbody id="statCountries"></tbody>
+        </table></div>
+      </section>
+      <section>
+        <div class="heading"><h2>Города</h2></div>
+        <div class="scroll"><table class="ranking">
+          <thead><tr><th>Город</th><th></th><th class="num">Игроки</th><th class="num">Время</th></tr></thead>
+          <tbody id="statTowns"></tbody>
+        </table></div>
+      </section>
+      <section>
+        <div class="heading"><h2>Серверы</h2></div>
+        <div class="scroll"><table class="ranking">
+          <thead><tr><th>Сервер</th><th></th><th class="num">Игроки</th><th class="num">Время</th></tr></thead>
+          <tbody id="statServers"></tbody>
+        </table></div>
+        <small id="statSessions"></small>
+      </section>
+    </div>
+    <section>
+      <details><summary>Данные графиков таблицей</summary>
+        <div class="scroll"><table>
+          <thead><tr><th>Дни по UTC</th><th class="num">Игроки</th><th class="num">Впервые</th><th class="num">Время в игре</th><th class="num">Ср. пинг</th></tr></thead>
+          <tbody id="statRows"></tbody>
+        </table></div>
+      </details>
+      <details><summary>Как считается</summary>
+        <p>Один аккаунт Steam — один игрок на всех серверах. Учитывается только время в игре, без ботов и наблюдателей. Пинг игрока — средний за период.</p>
+        <p>«Впервые» — игроки, которых раньше не было в записях панели. В первый день записей такими были бы все, поэтому он не считается.</p>
+        <p>Максимум онлайн и часы берутся из поминутной истории за последние 30 дней. Серверы и сессии считаются с появления карточек игроков.</p>
+        <p>Показаны первые восемь стран и городов по числу игроков, полные списки на вкладке «География». Игрок из двух городов входит в оба.</p>
+      </details>
+    </section>
+  </div>
 </div>
 <div class="tab" id="tab-geography" hidden>
   <section>

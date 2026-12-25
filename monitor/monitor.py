@@ -182,11 +182,21 @@ class Monitor:
                     if export:
                         return statistics_csv(db, now, int(period), self.retention)
                     data = Geography.report(db, now, int(period), self.retention)
+                    data["trends"] = Geography.trends(db, now, int(period), self.retention)
+                    data["activity"] = self.activity(data["trends"]["start"] * 86400)
                     body = json.dumps(data).encode()
                     self.reports[period] = now, body
                 finally:
                     db.close()
             return body
+
+    def activity(self, since):
+        # The players are known without the minutes, which are kept in another file.
+        try:
+            return history.activity(self.minutes_path, since)
+        except sqlite3.Error:
+            logging.exception("Cannot read the history")
+            return None
 
     def card(self, account):
         """One player: the history of games with the reasons of leaving, as JSON or None."""
@@ -525,6 +535,7 @@ def application(monitor, password):
         ("/geography.js", "geography.js", "text/javascript"),
         ("/player.js", "player.js", "text/javascript"),
         ("/filter.js", "filter.js", "text/javascript"),
+        ("/statistics.js", "statistics.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                ("Referrer-Policy", "no-referrer"),

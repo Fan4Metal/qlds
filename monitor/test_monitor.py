@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 import geography
 import bootstrap
 import gzip
-from datetime import datetime
+from datetime import datetime, timezone
 import health
 import history
 import monitor
@@ -738,7 +738,7 @@ class MonitorTests(unittest.TestCase):
                                     ("/history", f"{int(t)}-{int(t)-900}&mbps", "400 Bad Request"),
                                     ("/history", f"1000000000-{int(t)}&mbps", "400 Bad Request"),
                                     ("/events", "24&problems&0", "200 OK"), ("/events", "24&x&0", "400 Bad Request"),
-                                    ("/chart.js", "", "200 OK"), ("/favicon.svg", "", "200 OK")]:
+                                    ("/chart.js", "", "200 OK"), ("/statistics.js", "", "200 OK"), ("/favicon.svg", "", "200 OK")]:
             app(dict(env, PATH_INFO=path, QUERY_STRING=query), start)
             self.assertEqual(statuses[-1], status, (path, query))
 
@@ -769,6 +769,61 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(today[1:5], ("After", 1, 3, 60))
         g.flush(now+731*86400, lambda ip: None)
         self.assertEqual(g.db.execute("SELECT count(*) FROM player_names").fetchone()[0], 0)
+
+    def test_trends(self):
+        g = geography.Geography(self.panel.path)
+        self.addCleanup(g.db.close)
+        today = int(time.time() // 86400)
+        now = today * 86400 + 50000
+        empty = g.trends(g.db, now, 7, 730)
+        self.assertEqual((empty["first"], empty["daily"], empty["busiest"], empty["average"]), (None, [], None, 0))
+
+        def play(ago, player, city="Berlin", hours=1):
+            with g.db:
+                g.db.execute("INSERT INTO plays VALUES (?,?,'DE',?,52,13,?,?,?)",
+                             (today - ago, player, city, hours * 3600, hours * 3600 * 40, hours * 3600))
+        play(9, b"a")
+        play(9, b"b")
+        # Two cities on one day are still one player.
+        play(2, b"a")
+        play(2, b"a", "Hamburg")
+        play(2, b"c", hours=2)
+        play(0, b"c")
+        week = g.trends(g.db, now, 7, 730)
+        self.assertEqual((week["first"], week["start"], week["step"]), (today - 9, today - 6, 1))
+        self.assertEqual(week["daily"], [(today - 2, 2, 1, 4 * 3600, 40), (today, 1, 0, 3600, 40)])
+        self.assertEqual((week["busiest"], round(week["average"] * 7)), ((2, today - 2), 3))
+        # Nobody is new on the first day of the records, a longer period starts with it.
+        month = g.trends(g.db, now, 30, 730)
+        self.assertEqual((month["start"], month["daily"][0]), (today - 9, (today - 9, 2, 0, 7200, 40)))
+        # Weeks from Monday replace the days of a long period, and count a player once.
+        play(200, b"a")
+        year = g.trends(g.db, now, 365, 730)
+        self.assertEqual(year["step"], 7)
+        self.assertTrue(all(datetime.fromtimestamp(day * 86400, timezone.utc).weekday() == 0
+                            for day, *_ in year["daily"]))
+        self.assertEqual(sum(d[2] for d in year["daily"]), 2)
+        self.assertEqual(sum(d[3] for d in year["daily"]), 8 * 3600)
+
+        # The panel adds the hours from the other file and does without it.
+        with g.db:
+            g.db.execute("INSERT INTO sessions VALUES (?,?,27960,?,600,0,0)", (b"a", now - 600, now))
+        self.panel.available = True
+        self.panel.minutes_path = self.root / "none.db"
+        with self.assertLogs(level="ERROR"):
+            report = json.loads(self.panel.report("7"))
+        self.assertIsNone(report["activity"])
+        self.assertEqual(report["trends"]["sessions"], [[27960, 1, 1, 600]])
+        self.panel.minutes_path = self.root / "minutes.db"
+        minutes = history.History(self.panel.minutes_path)
+        self.addCleanup(minutes.db.close)
+        hour = today * 24
+        for ts, online in ((hour * 3600, 2), (hour * 3600 + 60, 5), (hour * 3600 + 7200, None), ((hour - 24 * 20) * 3600, 9)):
+            minutes.db.execute("INSERT INTO minutes(ts, online) VALUES (?,?)", (ts, online))
+        minutes.db.commit()
+        self.panel.reports.clear()
+        activity = json.loads(self.panel.report("7"))["activity"]
+        self.assertEqual((activity["peak"], activity["hours"]), ([5, hour * 3600 + 60], [[hour, 3.5, 2]]))
 
     def test_player_card(self):
         now = time.time()
