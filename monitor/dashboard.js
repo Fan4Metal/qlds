@@ -217,10 +217,12 @@ function plot() {
     const split = counts => shown.map(s => counts[s.port] || 0);
     const points = stored.online.map(([t, , counts]) => [middle(t), ...split(counts)]);
     const live = latest.servers.filter(s => s.online);
+    // Minutes since the last load of the history are not known yet, they are not a gap.
+    const gap = stored.step * 1.6, last = points.at(-1)?.[0], unknown = Math.max(0, to - stored.until);
     if (short && live.length) points.push([to, ...split(Object.fromEntries(live.map(s => [s.port, playing(s).length])))]);
     drawOnline({points, from, to, title:"Игроки" + days, empty:"История ещё не накоплена", floor:5,
       series: shown.map(s => ({name:s.name, color:color(s.color)})),
-      gap:stored.step * 1.6, format:n => fmt(n), attacks,
+      gap: short ? gap + unknown : gap, early: short && last && [last, gap], format:n => fmt(n), attacks,
       notes: p => ["Всего " + p.slice(1).reduce((a, b) => a + b, 0)]});
   }
 
