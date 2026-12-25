@@ -332,6 +332,9 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(result, dict(total=3, countries=[("BR", 2), ("IN", 1)], country_count=2,
                                           cities=[("BR", "Belém", 2), ("IN", "", 1)], city_count=2))
             self.assertEqual(self.panel.detector.current["countries"], {"IN": 1, "BR": 1})
+            self.assertEqual((sorted(self.panel.detector.current["cities"]), self.panel.detector.current["city_count"]),
+                             ([("BR", "Belém", 1), ("IN", "", 1)], 2))
+            self.assertNotIn("cities", self.panel.status["alert"])
             self.assertNotIn("banned_ips", self.panel.status["xdp"])
             # The same bans are counted once.
             publish(2, third, second, first, banned_ips=[third, second, first])
@@ -637,6 +640,76 @@ class MonitorTests(unittest.TestCase):
         alerts.check(2000, dict(wave(2000), interrupted=True), [])
         alerts.check(2200, None, [])
         self.assertIn("Данные фильтра пропали", sent[3])
+        self.assertNotIn("Откуда", sent[1])
+
+    def test_attack_message_names_the_sources(self):
+        sent = []
+        alerts = notify.Alerts(sent.append)
+        wave = dict(peak_mbps=1200, peak_pps=90000, packets=1000, dropped=900, bans=8, megabytes=500, partial=False,
+                    dry_run=False)
+        first = dict(wave, start=36000, end=36010, countries={"BR": 5, "??": 1}, cities=[("BR", "Belém", 3), ("??", "", 1)])
+        second = dict(wave, start=36060, end=36090, countries={"BR": 1, "IN": 1}, cities=[("BR", "Belém", 1)])
+        alerts.check(36003, first, [])
+        alerts.check(36065, second, [])
+        alerts.check(36210, None, [])
+        self.assertEqual(sent[1].split("\n"), [
+            "✅ Атака прекратилась", "Длительность 2 мин, волн 2 (10:00–10:01 UTC)",
+            "Пик 1 200,0 Мбит/с и 90 000 PPS, в среднем 200,0 Мбит/с, всего 1 000 МБ",
+            "Отброшено 90,0% пакетов, банов 16", "Откуда: 🇧🇷 BR 75%, неизвестно 12%, 🇮🇳 IN 12%",
+            "Больше всего: Belém 4"])
+
+    def test_course_of_an_attack(self):
+        d = monitor.Detector(20, 20000, self.archive)
+        for i in range(1000):
+            d.add(dict(sample(1000.5 + i), drop=[500 if i == 700 else 40, 20000]))
+        points = d.current["series"]["points"]
+        self.assertEqual(d.current["series"]["step"], 8)
+        self.assertLessEqual(len(points), monitor.POINTS)
+        self.assertEqual([p[0] for p in points], list(range(len(points))))
+        # The highest tick survives, both rates of a point belong to it.
+        self.assertEqual(max(points, key=lambda p: p[2]), [87, 2, 500, 300, 20000])
+        d.finish()
+        d = monitor.Detector(20, 20000, self.archive)
+        self.assertEqual(d.events[0]["series"]["points"], points)
+        d.add(sample(5000, None))
+        self.assertIsNone(d.current)
+
+    def test_attack_report(self):
+        t = int(time.time()) // 60 * 60 - 3600
+        self.panel.minutes = h = history.History(self.panel.minutes_path)
+        self.panel.health = health.Health(self.panel.health_path)
+        self.addCleanup(lambda: h.db.close())
+        with h.db:
+            for i, (online, cpu) in enumerate([(8, 10), (9, 10), (9, 70), (4, 60), (5, 10)]):
+                h.db.execute("INSERT INTO minutes VALUES (?,1,?,100,?,?,'{}',?,?,30)", (t - 120 + 60 * i, 900, 80000, online, cpu, cpu + 5))
+        with self.panel.health.db as db:
+            for i, (reason, stamp, port) in enumerate([("timeout", 5, 27960), ("lost", 80, 27960), ("timeout", 90, 27961),
+                                                       ("quit", 6, 27960), ("timeout", 300, 27960)]):
+                db.execute("INSERT INTO events(id,kind,start,end,port,reason,name) VALUES(?,'disconnect',?,?,?,?,'Nick')",
+                           (str(i), t + stamp, t + stamp, port, reason))
+        attack = dict(start=t + 2.5, end=t + 65, peak_mbps=900, peak_pps=80000, bans=2, countries={"BR": 2},
+                      cities=[["BR", "Belém", 2]], city_count=1, series=dict(step=2, points=[[0, 1, 900, 100, 80000]]))
+        old = {k: v for k, v in attack.items() if k not in ("countries", "cities", "city_count", "series")}
+        self.panel.incidents = [attack, dict(old, start=t - 60)]
+        app = monitor.application(self.panel, b"example-password")
+        def ask(query):
+            statuses = []
+            body = app(dict(PATH_INFO="/attack", QUERY_STRING=query, HTTP_AUTHORIZATION="Basic " +
+                            base64.b64encode(b"admin:example-password").decode()), lambda status, headers: statuses.append(status[:3]))
+            return statuses[0], body[0] and json.loads(body[0])
+        status, data = ask(str(t + 2))
+        self.assertEqual((status, data["step"], data["points"], data["coarse"]), ("200", 2, [[t + 3.5, 1, 900, 100, 80000]], False))
+        self.assertEqual(data["impact"], dict(before=9, least=4, cpu=70, core=75))
+        self.assertEqual(data["lost"], [[27960, 2], [27961, 1]])
+        self.assertEqual((data["cities"], data["city_count"]), ([["BR", "Belém", 2]], 1))
+        self.assertNotIn("Nick", str(data))
+        # Recorded before the course was kept: minutes stand in for it.
+        status, data = ask(str(t - 60))
+        self.assertEqual((data["step"], data["coarse"], data["cities"]), (60, True, []))
+        self.assertEqual([p[0] - t for p in data["points"]], [-30, 30, 90])
+        self.assertEqual([ask(q)[0] for q in ("5", "x", "")], ["404", "400", "400"])
+        rows = health.timeline(self.panel.health_path, t + 3600, 24, "attack", 0, self.panel.incidents)["rows"]
+        self.assertEqual((len(rows), [k for k in rows[0] if k in ("series", "cities")]), (2, []))
 
     def test_server_messages(self):
         sent = []

@@ -242,6 +242,18 @@ def marks(path, since, until, incidents):
                          if i["end"] >= since and i["start"] <= until], lost=lost[::-1])
 
 
+def losses(path, start, end):
+    """[port, lost connections] of every server during an attack and right after it."""
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        return db.execute(f"""
+            SELECT port, count(*) FROM events WHERE kind='disconnect' AND {LOST} AND start BETWEEN ? AND ?
+            GROUP BY 1 ORDER BY 2 DESC, 1
+        """, (start, end + AFTERMATH)).fetchall()
+    finally:
+        db.close()
+
+
 def departures(path, steam):
     """Disconnections of one player kept in the journal, newest first."""
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
@@ -257,7 +269,9 @@ def departures(path, steam):
 def timeline(path, now, hours, kind, page, incidents=()):
     """One page of the journal, newest first, with attacks merged in."""
     since = now - hours * 3600
-    attacks = [dict(i, kind="attack") for i in incidents if i["end"] >= since]
+    # The course of an attack and its cities are for the report about it.
+    attacks = [{**{key: value for key, value in i.items() if key not in ("series", "cities")}, "kind": "attack"}
+               for i in incidents if i["end"] >= since]
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     try:

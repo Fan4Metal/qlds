@@ -102,6 +102,26 @@ def activity(path, since):
     return dict(peak=peak if peak[0] else None, hours=hours, days=RETENTION // 86400)
 
 
+def around(path, start, end):
+    """Players and load of the host during an attack, and its traffic by minutes."""
+    first = int(start // 60) * 60
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        before = db.execute("""
+            SELECT online FROM minutes WHERE ts BETWEEN ? AND ? AND online IS NOT NULL ORDER BY ts DESC LIMIT 1
+        """, (first - 300, first - 60)).fetchone()
+        # Players drop out only after a timeout.
+        least = db.execute("SELECT min(online) FROM minutes WHERE ts BETWEEN ? AND ?", (first, end + 60)).fetchone()
+        load = db.execute("SELECT max(cpu), max(core) FROM minutes WHERE ts BETWEEN ? AND ?", (first, end)).fetchone()
+        points = db.execute("""
+            SELECT ts + 30, mbps_pass, mbps_drop, pps_pass, pps_drop FROM minutes
+            WHERE ts BETWEEN ? AND ? AND mbps_pass IS NOT NULL ORDER BY ts
+        """, (first, end)).fetchall()
+    finally:
+        db.close()
+    return dict(before=before and before[0], least=least[0], cpu=load[0], core=load[1]), points
+
+
 def report(path, now, period, metric):
     """Peak traffic, players and busiest minutes of the host in every bucket of the period."""
     if metric not in METRICS:

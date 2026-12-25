@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 
 from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
-from health import Health, departures, marks, memory, timeline
+from health import Health, departures, losses, marks, memory, timeline
 import history
 from notify import Alerts, Telegram
 
@@ -70,6 +70,36 @@ def download_rate():
     return min(limit for limit in limits if limit > 0)
 
 
+# What only the report about an attack needs.
+DETAILS = ("series", "cities", "city_count")
+POINTS = 240
+
+
+def brief(event):
+    return {key: value for key, value in event.items() if key not in DETAILS}
+
+
+def trace(event, sample):
+    """Add a tick to the course of an attack: [slot, PASS and DROP in Mbps, the same in PPS].
+    A slot keeps its highest tick and gets twice as long when there are too many."""
+    series, drop = event["series"], sample["drop"] or (None, None)
+    points = series["points"]
+    def put(point):
+        if points and points[-1][0] == point[0]:
+            if point[1] + (point[2] or 0) > points[-1][1] + (points[-1][2] or 0):
+                points[-1] = point
+        else:
+            points.append(point)
+    values = [None if v is None else round(v, digits) for i, digits in ((0, 2), (1, 0))
+              for v in (sample["pass"][i], drop[i])]
+    put([max(0, int((sample["time"] - event["start"]) // series["step"])), *values])
+    if len(points) > POINTS:
+        old, points = points, []
+        for slot, *rest in old:
+            put([slot // 2, *rest])
+        event["series"] = dict(step=series["step"] * 2, points=points)
+
+
 class Detector:
     """Hysteresis on aggregate rates, independent of automatic ban decisions."""
     def __init__(self, mbps, pps, archive):
@@ -107,6 +137,7 @@ class Detector:
         if not hot:
             if not self.current:
                 return
+            trace(self.current, sample)
             if not self.current["confirmed"]:
                 self.finish()
                 return
@@ -121,11 +152,12 @@ class Detector:
         if not self.current:
             self.current = dict(start=t-dt, peak_mbps=0, peak_pps=0, sources=0,
                                 packets=0, dropped=0, megabytes=0, partial=False,
-                                bans=0, dry_run=False)
+                                bans=0, dry_run=False, series=dict(step=1, points=[]))
         e = self.current
         e.update(end=t, confirmed=self.hot >= 3, peak_mbps=max(e["peak_mbps"], mbps),
                  peak_pps=max(e["peak_pps"], pps),
                  sources=max(e["sources"], sample["active_sources"]))
+        trace(e, sample)
         e["packets"] += pps * dt
         e["megabytes"] += mbps * dt / 8
         e["dropped"] += drops[1] * dt if drops else 0
@@ -148,6 +180,8 @@ class Monitor:
         self.addresses = {}
         # Country and city of every banned address, None until the first list of them.
         self.origins = None
+        # An attack and the places of those banned during it.
+        self.struck = None, Counter()
         self.unbans = {}
         self.filter = None
         self.actions = []
@@ -335,11 +369,18 @@ class Monitor:
         ips = sample.pop("banned_ips", None) or [ban["ip"] for ban in sample.get("banned", ())]
         known = self.origins or {}
         places = {ip: known.get(ip) or locate(self.geo, ip)[:2] for ip in ips}
-        fresh_ones = Counter(place[0] for ip, place in places.items() if ip not in known)
+        fresh_ones = Counter(place for ip, place in places.items() if ip not in known)
         event = self.detector.current
         if event and fresh_ones and self.origins is not None:
-            # A new object: the threads of HTTP may hold the previous one.
-            event["countries"] = dict(Counter(event.get("countries", {})) + fresh_ones)
+            if self.struck[0] is not event:
+                self.struck = event, Counter()
+            struck = self.struck[1]
+            struck.update(fresh_ones)
+            by_country = Counter()
+            for (country, _), n in struck.items():
+                by_country[country] += n
+            event.update(countries=dict(by_country.most_common()), city_count=len(struck),
+                         cities=[(*place, n) for place, n in struck.most_common(10)])
         self.origins = places
         countries = Counter(place[0] for place in places.values())
         cities = Counter(places.values())
@@ -494,10 +535,15 @@ class Monitor:
         for server in servers:
             server.pop("disconnects", None)
         # A copy for HTTP threads, the detector keeps changing its own objects.
-        current = [dict(d.current, active=True)] if d.current and d.current["confirmed"] else []
+        current = []
+        if d.current and d.current["confirmed"]:
+            series = d.current["series"]
+            current = [dict(d.current, active=True, series=dict(series, points=list(series["points"])))]
         self.incidents = current + list(d.events)
         return dict(time=now, servers=servers, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
-                    xdp=sample, alert=d.current, telegram=bool(self.telegram),
+                    xdp=sample, alert=brief(d.current) if d.current else None,
+                    last_attack=brief(d.events[0]) if d.events and 0 <= now - d.events[0]["end"] < 86400 else None,
+                    telegram=bool(self.telegram),
                     telegram_error=self.telegram.error if self.telegram else self.telegram_error,
                     limits=[d.mbps, d.pps])
 
@@ -534,6 +580,23 @@ class Monitor:
         data["marks"] = marks(self.health_path, data["since"], data["until"], self.incidents)
         return json.dumps(data, separators=(",", ":")).encode()
 
+    def attack(self, start):
+        """The report about the attack that began at this second, None if there is none."""
+        event = next((e for e in self.incidents if int(e["start"]) == start), None)
+        if not event:
+            return None
+        impact, minutes = history.around(self.minutes_path, event["start"], event["end"])
+        series = event.get("series")
+        if series:
+            step = series["step"]
+            points = [[round(event["start"] + (slot + .5) * step, 1), *values] for slot, *values in series["points"]]
+        else:
+            step, points = 60, minutes
+        return json.dumps(dict(brief(event), cities=event.get("cities", []), city_count=event.get("city_count", 0),
+                               step=step, points=points, coarse=not series, impact=impact,
+                               lost=losses(self.health_path, event["start"], event["end"])),
+                          separators=(",", ":"), ensure_ascii=False).encode()
+
     def response(self, seconds, metric):
         with self.lock:
             if time.time() - self.status.get("time", 0) > 5:
@@ -567,6 +630,7 @@ def application(monitor, password):
         ("/player.js", "player.js", "text/javascript"),
         ("/filter.js", "filter.js", "text/javascript"),
         ("/statistics.js", "statistics.js", "text/javascript"),
+        ("/attack.js", "attack.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                ("Referrer-Policy", "no-referrer"),
@@ -630,6 +694,20 @@ def application(monitor, password):
             hours, kind, page = query.groups()
             body = json.dumps(timeline(monitor.health_path, now, int(hours), kind, int(page),
                                        monitor.incidents)).encode()
+            mime = "application/json"
+        elif path == "/attack":
+            if not re.fullmatch(r"[0-9]{1,12}", env["QUERY_STRING"]):
+                start("400 Bad Request", headers)
+                return [b""]
+            try:
+                body = monitor.attack(int(env["QUERY_STRING"]))
+            except sqlite3.Error:
+                logging.exception("Cannot read the history")
+                start("503 Service Unavailable", headers)
+                return [b""]
+            if not body:
+                start("404 Not Found", headers)
+                return [b""]
             mime = "application/json"
         elif path == "/statistics.csv":
             period = env["QUERY_STRING"]

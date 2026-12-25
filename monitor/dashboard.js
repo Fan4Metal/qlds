@@ -535,6 +535,7 @@ function render(data) {
   cards(data);
   players(data);
   banned(data);
+  attackNews(data);
   filterState(data);
   playerNow();
   plot();
@@ -553,6 +554,18 @@ function timeLeft(seconds) {
 // Where the banned addresses are, in numbers and shares.
 const regions = new Intl.DisplayNames("ru", {type:"region"});
 const regionName = cc => /^[A-Z]{2}$/.test(cc) ? regions.of(cc) : "Неизвестно";
+const cityLabel = (cc, city) => city ? city + ", " + cc : cc === "??" ? "Неизвестно" : "Город неизвестен, " + cc;
+// [name, addresses] of the first of `count` places, the others share the last row.
+function originRows(id, list, total, count, others) {
+  const shown = list.reduce((sum, [, n]) => sum + n, 0), most = list[0][1];
+  $(id).replaceChildren();
+  for (const [name, n] of list) {
+    const tr = row(id, [name, "", fmt(n), percent(ratio(n, total))]), bar = node("i", "");
+    bar.style.width = 100 * n / most + "%";
+    tr.cells[1].append(bar);
+  }
+  if (shown < total) row(id, [others + ": " + fmt(count - list.length), "", fmt(total - shown), percent(ratio(total - shown, total))]);
+}
 let originsShown = "";
 function origins(data) {
   const from = data.xdp?.origins, total = data.xdp?.bans ?? 0;
@@ -561,20 +574,8 @@ function origins(data) {
   const key = JSON.stringify([from, total]);
   if ($("origins").hidden || key === originsShown) return;
   originsShown = key;
-  const fill = (id, list, count, others) => {
-    const shown = list.reduce((sum, [, n]) => sum + n, 0), most = list[0][1];
-    $(id).replaceChildren();
-    for (const [name, n] of list) {
-      const tr = row(id, [name, "", fmt(n), percent(ratio(n, from.total))]), bar = node("i", "");
-      bar.style.width = 100 * n / most + "%";
-      tr.cells[1].append(bar);
-    }
-    if (shown < from.total) row(id, [others + ": " + fmt(count - list.length), "", fmt(from.total - shown),
-      percent(ratio(from.total - shown, from.total))]);
-  };
-  fill("banCountries", from.countries.map(([cc, n]) => [regionName(cc), n]), from.country_count, "Другие страны");
-  fill("banCities", from.cities.map(([cc, city, n]) => [city ? city + ", " + cc : cc === "??" ? "Неизвестно" : "Город неизвестен, " + cc, n]),
-    from.city_count, "Другие города");
+  originRows("banCountries", from.countries.map(([cc, n]) => [regionName(cc), n]), from.total, from.country_count, "Другие страны");
+  originRows("banCities", from.cities.map(([cc, city, n]) => [cityLabel(cc, city), n]), from.total, from.city_count, "Другие города");
   show("originsNote", (from.total < total ? "Посчитаны последние " + fmt(from.total) + " из " + fmt(total) + ". " : "") +
     "Доля от числа адресов. Место определено по базе IP и может быть неточным.");
 }
@@ -702,7 +703,12 @@ function eventRow(id, e, full) {
   tr.cells[0].append(time);
   if (e.steam) tr.cells[3].replaceChildren(nick(e.name, e.steam));
   tr.classList.toggle("nobody", !e.name);
-  if (e.kind === "attack") tr.cells[1].classList.add("warn");
+  if (e.kind === "attack") {
+    tr.cells[1].classList.add("warn");
+    const report = node("button", "Отчёт", "nick");
+    report.onclick = () => openAttack(e.start);
+    tr.cells[4].append(" · ", report);
+  }
   // What somebody did on purpose is only marked if it failed.
   const done = ["unban", "filter", "server"].includes(e.kind);
   if (done ? e.kind === "server" && JSON.parse(e.reason)[1] : e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) tr.cells[4].classList.add("warn");

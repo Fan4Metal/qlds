@@ -33,6 +33,19 @@ def duration(seconds):
     return f"{minutes} мин" if minutes < 60 else f"{minutes // 60} ч {minutes % 60} мин"
 
 
+def flag(country):
+    """Emoji flag: two regional indicator letters."""
+    return "".join(chr(0x1F1E6 + ord(c) - 65) for c in country) + " " + country if country.isalpha() else "неизвестно"
+
+
+def shares(counts, total, limit):
+    """The largest of {name: count} as "name 25%" and the share of the rest."""
+    top = counts.most_common(limit)
+    rest = total - sum(n for _, n in top)
+    return ", ".join([f"{name} {number(100 * n / total)}%" for name, n in top]
+                     + ([f"другие {number(100 * rest / total)}%"] if rest else []))
+
+
 class Alerts:
     """Turn collected state into messages. One call of `send` per check at most."""
     def __init__(self, send, lost=3):
@@ -70,16 +83,27 @@ class Alerts:
             total = {key: sum(w[key] for w in waves) for key in ("packets", "dropped", "bans", "megabytes")}
             partial = any(w["partial"] for w in waves)
             least = "не менее " if partial else ""
+            began, ended = waves[0]["start"], waves[-1]["end"]
             lines = ["Данные фильтра пропали во время атаки" if waves[-1].get("interrupted")
                      else "✅ Атака прекратилась",
-                     f"Длительность {duration(waves[-1]['end'] - waves[0]['start'])}"
-                     + (f", волн {len(waves)}" if len(waves) > 1 else ""),
+                     f"Длительность {duration(ended - began)}" + (f", волн {len(waves)}" if len(waves) > 1 else "")
+                     + "".join(time.strftime(f, time.gmtime(t)) for f, t in ((" (%H:%M", began), ("–%H:%M UTC)", ended))),
                      f"Пик {least}{number(max(w['peak_mbps'] for w in waves), 1)} Мбит/с и "
                      f"{number(max(w['peak_pps'] for w in waves))} PPS, "
+                     f"в среднем {least}{number(total['megabytes'] * 8 / max(1, sum(w['end'] - w['start'] for w in waves)), 1)} Мбит/с, "
                      f"всего {least}{number(total['megabytes'])} МБ"]
             if not partial and total["packets"]:
                 lines.append(f"Отброшено {number(100 * total['dropped'] / total['packets'], 1)}% пакетов, "
                              f"банов {total['bans']}")
+            countries, cities = Counter(), Counter()
+            for wave in waves:
+                countries.update({flag(country): n for country, n in wave.get("countries", {}).items()})
+                cities.update({city: n for _, city, n in wave.get("cities", ()) if city})
+            if countries:
+                sources = sum(countries.values())
+                lines.append(f"Откуда: {shares(countries, sources, 5)}")
+                if cities:
+                    lines.append("Больше всего: " + ", ".join(f"{city} {n}" for city, n in cities.most_common(4)))
             yield "\n".join(lines)
 
     def _servers(self, now, servers):

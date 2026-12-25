@@ -11,6 +11,7 @@
   <script defer src="/player.js"></script>
   <script defer src="/filter.js"></script>
   <script defer src="/statistics.js"></script>
+<script defer src="/attack.js"></script>
   <script defer src="/geography.js"></script>
 </head>
 <body>
@@ -27,6 +28,7 @@
 <div id="banner" role="alert" hidden></div>
 <main>
 <div class="tab" id="tab-overview">
+  <div id="news" hidden><span id="newsText" role="status"></span><button id="newsOpen" aria-haspopup="dialog">Отчёт</button><button id="newsClose" aria-label="Скрыть" title="Скрыть">✕</button></div>
   <section class="summary" aria-label="Сводка">
     <div>Онлайн<strong id="online">—</strong><span id="spec"></span></div>
     <div>Входящий<strong id="input">—</strong><span id="inputPps"></span></div>
@@ -347,6 +349,41 @@
         <p>Учитывается только время в игре, без наблюдения. Сессия — игра на одном сервере без перерывов дольше 10 минут. Время и города считаются с установки панели, сессии и причины отключений — с появления карточек.</p>
         <p>Elo — классический рейтинг QLStats, тот же, что в приветствии на сервере. Панель запрашивает его только по кнопке и передаёт QLStats один Steam ID. Фраги и победы она не собирает.</p></details>
     </div>
+  </div>
+</dialog>
+<dialog id="attack" aria-labelledby="attackTitle">
+  <div class="player-title">
+    <h2 id="attackTitle">Отчёт об атаке</h2>
+    <button id="attackClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <div class="player-links"><span id="attackTime"></span><button class="nick" id="attackShow">Показать на графиках</button></div>
+  <div id="attackNote" class="warn" role="status"></div>
+  <div id="attackBody" hidden>
+    <div class="summary">
+      <div>Длительность<strong id="attackLong"></strong><span id="attackEnd"></span></div>
+      <div>Пик<strong id="attackPeak"></strong><span id="attackPps"></span></div>
+      <div>Всего пришло<strong id="attackVolume"></strong><span id="attackMean"></span></div>
+      <div>Отброшено<strong id="attackDropped"></strong><span id="attackPackets"></span></div>
+      <div>Выдано банов<strong id="attackBans"></strong><span id="attackPlaces"></span></div>
+      <div title="Тайм-ауты и потери соединения за время атаки и минуту после неё">Потеряли связь<strong id="attackLost"></strong><span id="attackServers"></span></div>
+    </div>
+    <h3>Интенсивность</h3>
+    <div class="plot low"><canvas id="attackChart" aria-label="Ход атаки. Стрелки влево и вправо показывают значения."></canvas><div class="tip" role="status" hidden></div></div>
+    <div class="legend"><span>Пропущено</span><span>Отброшено</span></div>
+    <small id="attackCoarse"></small>
+    <small id="attackImpact"></small>
+    <h3>Откуда</h3>
+    <div class="panels" id="attackFrom">
+      <div class="scroll"><table class="ranking">
+        <thead><tr><th>Страна</th><th></th><th class="num">Адреса</th><th class="num">Доля</th></tr></thead>
+        <tbody id="attackCountries"></tbody>
+      </table></div>
+      <div class="scroll"><table class="ranking">
+        <thead><tr><th>Город</th><th></th><th class="num">Адреса</th><th class="num">Доля</th></tr></thead>
+        <tbody id="attackCities"></tbody>
+      </table></div>
+    </div>
+    <small id="attackOrigin"></small>
   </div>
 </dialog>
 <dialog id="launch" aria-labelledby="launchTitle">

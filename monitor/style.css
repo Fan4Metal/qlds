@@ -296,6 +296,29 @@ dialog::backdrop { background: #000a }
 #playerChart .chosen { background: #1b2530 }
 .player-axis { display: flex; justify-content: space-between; gap: 10px; padding: 4px 18px 0; color: var(--muted); font-size: 13px }
 .player-axis b { color: var(--text); font-weight: 400; text-align: center }
+#news { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 10px 10px 18px; border: 1px solid var(--border); border-left: 4px solid var(--drop); border-radius: 9px; background: var(--surface) }
+#newsText { flex: 1 1 260px }
+#newsOpen { border: 1px solid #536375; padding: 5px 14px }
+#newsClose { min-width: 40px }
+#attack { width: min(980px, calc(100vw - 16px)); padding-bottom: 16px }
+#attack h3 { margin: 18px 18px 8px; font-size: 16px }
+#attack small { display: block; padding: 0 18px }
+#attack small:empty { display: none }
+#attackNote { padding: 0 18px 12px; font-size: 14px }
+#attackNote:empty { display: none }
+#attack .summary { grid-template-columns: repeat(3, 1fr); row-gap: 16px; border-width: 1px 0; border-radius: 0; font-size: 14px }
+#attack .summary div { border-left: 1px solid var(--border); padding: 0 18px; min-width: 0 }
+#attack .summary div:nth-child(3n+1) { border: 0 }
+#attack .summary strong { font-size: 22px; overflow-wrap: anywhere }
+#attack .plot.low { min-height: 220px; margin: 0 }
+#attack .legend { padding-top: 4px }
+#attackOrigin { margin-top: 10px }
+@media (max-width: 720px) {
+  #attack .summary { grid-template-columns: 1fr 1fr }
+  #attack .summary div:nth-child(n) { border-left: 1px solid var(--border) }
+  #attack .summary div:nth-child(odd) { border: 0 }
+  #attack .summary strong { font-size: 18px }
+}
 #launch { width: min(620px, calc(100vw - 16px)); padding-bottom: 14px }
 #launch p { margin: 8px 18px 12px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere }
 #launch p:empty { display: none }
@@ -381,7 +404,7 @@ dialog::backdrop { background: #000a }
 .ranking td i { display: block; height: 10px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--pass) }
 #statSessions { display: block; padding: 10px 18px }
 #origins { padding-bottom: 16px }
-#origins td i { background: var(--drop) }
+#origins td i, #attack td i { background: var(--drop) }
 #originsNote { display: block; padding: 10px 18px 0 }
 #statSessions:empty { display: none }
 @media (max-width: 1200px) {
