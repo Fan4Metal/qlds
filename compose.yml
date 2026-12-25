@@ -22,10 +22,12 @@ services:
       - ./workshop.txt:/workshop.txt:ro
       - ./scripts/download-workshop.sh:/download-workshop.sh:ro
 
+  # An empty server exits by itself (sv_idleExit) and Docker starts it again. One
+  # stopped by hand stays stopped, even after a reboot.
   ffa:
     image: *ql-image
     profiles: ["ffa", "ffa_all", "all"]
-    restart: always
+    restart: unless-stopped
     ports:
       - 27960:27960/udp # game port
       - 27960:27960/tcp # stats port
@@ -70,7 +72,7 @@ services:
   instagib_ffa_pql:
     image: *ql-image
     profiles: ["instagib", "ffa_all", "all"]
-    restart: always
+    restart: unless-stopped
     ports:
       - 27961:27961/udp # game port
       - 27961:27961/tcp # stats port
@@ -103,7 +105,7 @@ services:
   duel:
     image: *ql-image
     profiles: ["duel", "all"]
-    restart: always
+    restart: unless-stopped
     ports:
       - 27962:27962/udp # game port
       - 27962:27962/tcp # stats port
@@ -133,7 +135,7 @@ services:
   tdm:
     image: *ql-image
     profiles: ["tdm", "all"]
-    restart: always
+    restart: unless-stopped
     ports:
       - 27963:27963/udp # game port
       - 27963:27963/tcp # stats port
@@ -163,7 +165,7 @@ services:
   ctf:
     image: *ql-image
     profiles: ["ctf", "all"]
-    restart: always
+    restart: unless-stopped
     ports:
       - 27964:27964/udp # game port
       - 27964:27964/tcp # stats port
@@ -193,7 +195,7 @@ services:
   ca:
     image: *ql-image
     profiles: ["ca", "all"]
-    restart: always
+    restart: unless-stopped
     ports:
       - 27965:27965/udp # game port
       - 27965:27965/tcp # stats port
@@ -220,7 +222,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    restart: always
+    restart: unless-stopped
     volumes:
       - redis:/data
 

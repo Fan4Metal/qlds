@@ -110,6 +110,11 @@ profile set does **not** stop servers already running from a previous set — st
 those explicitly, e.g. `docker compose --profile all down` or
 `docker compose stop duel`.
 
+A server stopped by hand stays stopped after a reboot of the host too. The next
+`docker compose up -d` starts it again if its profile is in `COMPOSE_PROFILES`: to
+turn a server off for good, remove the profile there and run
+`docker compose rm -sf duel`. Its settings stay in `servers/`.
+
 ## Configuration layout
 
 Each server keeps its config in its own directory ([servers/ffa/](servers/ffa/),

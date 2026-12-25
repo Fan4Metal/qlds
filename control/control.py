@@ -156,7 +156,8 @@ def perform(action, port, source=None):
         return
     path = f"/containers/{container['Id']}"
     if action == "stop":
-        # With "always" from compose.yml Docker would start the server at the next boot.
+        # Containers made before compose.yml got this policy have "always", with which
+        # Docker would start the server at the next boot.
         docker("POST", path + "/update", {"RestartPolicy": {"Name": "unless-stopped"}})
     docker("POST", f"{path}/{action}")
 
