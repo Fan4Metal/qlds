@@ -380,6 +380,9 @@ dialog::backdrop { background: #000a }
 .ranking th:nth-child(4) { width: 112px }
 .ranking td i { display: block; height: 10px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--pass) }
 #statSessions { display: block; padding: 10px 18px }
+#origins { padding-bottom: 16px }
+#origins td i { background: var(--drop) }
+#originsNote { display: block; padding: 10px 18px 0 }
 #statSessions:empty { display: none }
 @media (max-width: 1200px) {
   #statTiles { grid-template-columns: repeat(3, 1fr); row-gap: 16px }

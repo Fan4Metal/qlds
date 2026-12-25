@@ -75,6 +75,19 @@
   </div>
   <section id="banned" hidden>
     <div class="heading"><h2>Активные баны <span id="bannedCount"></span></h2><small id="bannedNote" role="status"></small></div>
+    <div id="origins">
+      <div class="panels">
+        <div class="scroll"><table class="ranking">
+          <thead><tr><th>Страна</th><th></th><th class="num">Адреса</th><th class="num">Доля</th></tr></thead>
+          <tbody id="banCountries"></tbody>
+        </table></div>
+        <div class="scroll"><table class="ranking">
+          <thead><tr><th>Город</th><th></th><th class="num">Адреса</th><th class="num">Доля</th></tr></thead>
+          <tbody id="banCities"></tbody>
+        </table></div>
+      </div>
+      <small id="originsNote"></small>
+    </div>
     <div class="scroll"><table>
       <thead><tr><th class="mono">IP-адрес</th><th>Игроки с этого адреса</th><th class="wide">Город, страна</th><th class="wide">Причина</th><th class="wide">Трафик при бане</th><th class="num">Осталось</th><th class="num"></th></tr></thead>
       <tbody id="bannedRows"></tbody>

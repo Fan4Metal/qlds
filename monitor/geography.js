@@ -4,7 +4,6 @@
 (() => {
   const map = $("map"), tip = $("mapTip");
   const ctx = map.getContext("2d");
-  const names = new Intl.DisplayNames("ru", {type:"region"});
   const presets = [
     ["Москва",55.75,37.62], ["Санкт-Петербург",59.94,30.31], ["Екатеринбург",56.84,60.61],
     ["Новосибирск",55.03,82.92], ["Варшава",52.23,21.01], ["Франкфурт",50.11,8.68],
@@ -86,7 +85,6 @@
   let list = "countries", country = "", selected = "";
   const cityKey = city => JSON.stringify(city.slice(0,4));
   const cityName = city => city[1] + ", " + city[0];
-  const countryName = cc => /^[A-Z]{2}$/.test(cc) ? names.of(cc) : "Неизвестно";
   const sortCountries = sorting("countrySort", lists), sortCities = sorting("citySort", lists);
   const sortRoster = sorting("rosterSort", lists);
 
@@ -105,7 +103,7 @@
     $("countryPanel").hidden = level !== "countries";
     $("cityPanel").hidden = level !== "cities";
     $("rosterPanel").hidden = level !== "roster";
-    show("placeTitle", city ? cityName(city) : level === "cities" && country ? countryName(country) : "");
+    show("placeTitle", city ? cityName(city) : level === "cities" && country ? regionName(country) : "");
     $("placeBack").hidden = !$("placeTitle").textContent;
     for (const id of ["countries", "cities", "cityRows"]) $(id).replaceChildren();
     if (!report) return row("countries", ["Статистика временно недоступна"], true);
@@ -134,7 +132,7 @@
   function countryList() {
     const known = new Set(report.cities.map(c => c[0])), {allowed} = report;
     const rows = Object.entries(report.countries).map(([cc,[count,seconds,ping,denied]]) =>
-      ({cc, name:countryName(cc), allowed:allowed && cc !== "??" ? (allowed.includes(cc) ? "Да" : "Нет") : null,
+      ({cc, name:regionName(cc), allowed:allowed && cc !== "??" ? (allowed.includes(cc) ? "Да" : "Нет") : null,
         count:count || null, seconds:count ? seconds : null, ping, denied:denied || null}))
       .sort((a,b) => (b.seconds ?? -1)-(a.seconds ?? -1) || b.denied-a.denied);
     for (const c of sortCountries(rows)) {

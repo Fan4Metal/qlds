@@ -1,7 +1,7 @@
 """Private Quake Live dashboard. Reads snapshots. The filter and the service that controls
 the servers decide themselves which requests to accept."""
 import base64
-from collections import deque
+from collections import Counter, deque
 from functools import lru_cache
 import hmac
 from http.client import HTTPException
@@ -146,6 +146,8 @@ class Monitor:
         self.last = None
         self.previous = {}
         self.addresses = {}
+        # Country and city of every banned address, None until the first list of them.
+        self.origins = None
         self.unbans = {}
         self.filter = None
         self.actions = []
@@ -326,6 +328,24 @@ class Monitor:
             ban["location"] = self.location(ban["ip"])
         return active
 
+    def ban_origins(self, sample):
+        """Count the banned addresses by country and city. Those banned during an attack
+        are counted in its record too, which outlives the bans."""
+        # An older filter tells only the latest bans.
+        ips = sample.pop("banned_ips", None) or [ban["ip"] for ban in sample.get("banned", ())]
+        known = self.origins or {}
+        places = {ip: known.get(ip) or locate(self.geo, ip)[:2] for ip in ips}
+        fresh_ones = Counter(place[0] for ip, place in places.items() if ip not in known)
+        event = self.detector.current
+        if event and fresh_ones and self.origins is not None:
+            # A new object: the threads of HTTP may hold the previous one.
+            event["countries"] = dict(Counter(event.get("countries", {})) + fresh_ones)
+        self.origins = places
+        countries = Counter(place[0] for place in places.values())
+        cities = Counter(places.values())
+        return dict(total=len(places), countries=countries.most_common(8), country_count=len(countries),
+                    cities=[(*place, n) for place, n in cities.most_common(8)], city_count=len(cities))
+
     def unban(self, ip):
         """Ask the filter to lift a ban. It checks the request itself."""
         with self.lock:
@@ -407,6 +427,8 @@ class Monitor:
         while not self.geo_updates.empty():
             old, self.geo = self.geo, self.geo_updates.get()
             self.lookup.cache_clear()
+            if self.origins:
+                self.origins = {ip: locate(self.geo, ip)[:2] for ip in self.origins}
             if old:
                 old.close()
         sample = self.network_sample(now)
@@ -427,6 +449,8 @@ class Monitor:
                 self.history.append([t, *sample["pass"], *dropped])
         servers = self.servers(now, sources)
         active = self.bans(now, servers, sample.get("banned", []) if sample else [])
+        if sample:
+            sample["origins"] = self.ban_origins(sample)
         cpu, ram = None, memory()
         if now >= self.health_retry:
             try:

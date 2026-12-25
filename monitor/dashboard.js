@@ -550,13 +550,43 @@ function timeLeft(seconds) {
   return (hours ? hours + ":" : "") + two(seconds % 3600 / 60) + ":" + two(seconds % 60);
 }
 
+// Where the banned addresses are, in numbers and shares.
+const regions = new Intl.DisplayNames("ru", {type:"region"});
+const regionName = cc => /^[A-Z]{2}$/.test(cc) ? regions.of(cc) : "Неизвестно";
+let originsShown = "";
+function origins(data) {
+  const from = data.xdp?.origins, total = data.xdp?.bans ?? 0;
+  // A few bans are easier to read in the list itself.
+  $("origins").hidden = !from || from.total < 5;
+  const key = JSON.stringify([from, total]);
+  if ($("origins").hidden || key === originsShown) return;
+  originsShown = key;
+  const fill = (id, list, count, others) => {
+    const shown = list.reduce((sum, [, n]) => sum + n, 0), most = list[0][1];
+    $(id).replaceChildren();
+    for (const [name, n] of list) {
+      const tr = row(id, [name, "", fmt(n), percent(ratio(n, from.total))]), bar = node("i", "");
+      bar.style.width = 100 * n / most + "%";
+      tr.cells[1].append(bar);
+    }
+    if (shown < from.total) row(id, [others + ": " + fmt(count - list.length), "", fmt(from.total - shown),
+      percent(ratio(from.total - shown, from.total))]);
+  };
+  fill("banCountries", from.countries.map(([cc, n]) => [regionName(cc), n]), from.country_count, "Другие страны");
+  fill("banCities", from.cities.map(([cc, city, n]) => [city ? city + ", " + cc : cc === "??" ? "Неизвестно" : "Город неизвестен, " + cc, n]),
+    from.city_count, "Другие города");
+  show("originsNote", (from.total < total ? "Посчитаны последние " + fmt(from.total) + " из " + fmt(total) + ". " : "") +
+    "Доля от числа адресов. Место определено по базе IP и может быть неточным.");
+}
+
 function banned(data) {
+  origins(data);
   const list = data.xdp?.banned || [], total = data.xdp?.bans ?? 0;
   $("banned").hidden = !list.length;
   show("bannedCount", total);
   const failed = [...unbanning].filter(([ip, asked]) => asked === 0 && list.some(b => b.ip === ip));
   show("bannedNote", failed.length ? "Не удалось снять бан: " + failed.map(([ip]) => ip).join(", ") :
-    list.length < total ? "Показаны последние " + list.length : "");
+    list.length < total ? "В списке последние " + list.length : "");
   $("bannedNote").className = failed.length ? "warn" : "";
   for (const [ip, tr] of banRows) if (!list.some(b => b.ip === ip)) {
     tr.remove();
@@ -620,6 +650,14 @@ function connection(e) {
     (e.silent >= 6 ? " · без ответа " + fmt(e.silent, 0, " с") : "");
 }
 
+function attackOrigins(countries) {
+  const list = Object.entries(countries).sort((a, b) => b[1] - a[1]), total = list.reduce((sum, c) => sum + c[1], 0);
+  if (!total) return [];
+  const rest = list.slice(4).reduce((sum, c) => sum + c[1], 0);
+  return ["откуда: " + [...list.slice(0, 4).map(([cc, n]) => regionName(cc) + " " + fmt(ratio(n, total), 0, "%")),
+    ...(rest ? ["другие " + fmt(ratio(rest, total), 0, "%")] : [])].join(", ")];
+}
+
 function describeEvent(e) {
   if (e.kind === "attack") {
     const least = e.partial ? "≥ " : "";
@@ -627,6 +665,7 @@ function describeEvent(e) {
       "вход " + least + fmt(e.megabytes, 1, " МБ"),
       "отброшено " + (e.partial ? "—" : percent(ratio(e.dropped, e.packets))),
       "пропускались до " + fmt(e.sources) + " IP одновременно", "выдано банов " + fmt(e.bans) + (e.dry_run ? " (симуляция)" : ""),
+      ...attackOrigins(e.countries || {}),
       ...(e.active ? ["идёт сейчас"] : e.interrupted ? ["наблюдение прервано"] : [])].join(" · ");
   }
   if (e.kind === "unban") return "Вручную из панели";

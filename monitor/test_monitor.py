@@ -314,6 +314,35 @@ class MonitorTests(unittest.TestCase):
         publish(4004, "192.0.2.1", unban=False)
         self.assertEqual(post(), "404")
 
+    def test_origins_of_bans(self):
+        t = time.time()
+        places = {"1": ("BR", "Belém"), "2": ("BR", "Belém"), "3": ("IN", "")}
+        def publish(offset, *ips, **extra):
+            (self.root / "eth0.json").write_text(json.dumps(dict(
+                sample(t+offset), bans=len(ips), banned=[dict(ip=ip) for ip in ips[:1]], **extra)))
+            self.panel.status = self.panel.collect(t+offset)
+            return self.panel.status["xdp"]["origins"]
+        first, second, third = ("192.0.2." + n for n in places)
+        with patch.object(monitor, "locate", lambda geo, ip: (*places[ip[-1]], None, None)):
+            # Bans given before the panel started do not belong to the attack.
+            result = publish(0, first, banned_ips=[first])
+            self.assertEqual((result["total"], result["countries"]), (1, [("BR", 1)]))
+            self.assertNotIn("countries", self.panel.detector.current)
+            result = publish(1, third, second, first, banned_ips=[third, second, first])
+            self.assertEqual(result, dict(total=3, countries=[("BR", 2), ("IN", 1)], country_count=2,
+                                          cities=[("BR", "Belém", 2), ("IN", "", 1)], city_count=2))
+            self.assertEqual(self.panel.detector.current["countries"], {"IN": 1, "BR": 1})
+            self.assertNotIn("banned_ips", self.panel.status["xdp"])
+            # The same bans are counted once.
+            publish(2, third, second, first, banned_ips=[third, second, first])
+            self.assertEqual(self.panel.detector.current["countries"], {"IN": 1, "BR": 1})
+            # An older filter names only the latest of them.
+            self.assertEqual(publish(3, third, second, first)["total"], 1)
+            self.assertEqual(publish(4)["total"], 0)
+        self.panel.detector.finish()
+        self.assertEqual(json.loads(self.archive.read_text())[0]["countries"], {"IN": 1, "BR": 1})
+        self.assertNotIn("192.0.2.", self.archive.read_text())
+
     def test_filter_settings(self):
         t = time.time()
         settings = dict(global_mbps_limit=3, ban_seconds=3000, smart_global_enabled=True)

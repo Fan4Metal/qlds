@@ -231,11 +231,10 @@
     if (!list.length) row(id, [empty], true);
   }
   const top = list => list.sort((a, b) => b[1] - a[1] || b[2] - a[2]).slice(0, 8);
-  const countries = new Intl.DisplayNames("ru", {type:"region"});
   function places() {
     const known = Object.entries(report.countries).filter(([, c]) => c[0]);
     ranking("statCountries", top(known.map(([cc, [count, seconds]]) =>
-      [/^[A-Z]{2}$/.test(cc) ? countries.of(cc) : "Неизвестно", count, seconds])), "За период нет игроков");
+      [regionName(cc), count, seconds])), "За период нет игроков");
     ranking("statTowns", top(report.cities.map(c => [c[1] + ", " + c[0], c[4], c[5]]))
       .map(([name, ...rest]) => [cityLink(name, ""), ...rest]), "За период нет городов");
     servers();
