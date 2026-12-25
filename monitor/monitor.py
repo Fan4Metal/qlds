@@ -293,18 +293,20 @@ class Monitor:
             result[port] = dict(state=state, busy=busy and busy[0], last=last, stopped=stopped, expected=expected,
                                 # Whether it has a secret.cfg, None if the service does not tell.
                                 settings=data.get("settings", {}).get(str(port)),
+                                # What to offer in the form for a server without one.
+                                form=data.get("forms", {}).get(str(port)),
                                 since=last["end"] if last and not last["error"] else 0)
         return result
 
     def command(self, text):
-        """Ask the control service to start, stop or restart a server. A start may name
-        another server, whose settings a server without its own gets."""
-        request = re.fullmatch(r"(?:start|stop|restart) ([0-9]{5})|start ([0-9]{5}) ([0-9]{5})", text)
-        ports = [int(port) for port in request.groups() if port] if request else []
-        if not ports or not SERVERS.keys() >= set(ports) or len(set(ports)) < len(ports):
+        """Ask the control service to start, stop or restart a server, or to create one with
+        the settings from the form. The service checks them. They hold passwords, never log them."""
+        request = re.fullmatch(r"(?:start|stop|restart) ([0-9]{5})|create ([0-9]{5}) (\{.*\})", text)
+        port = int(request[1] or request[2]) if request else None
+        if port not in SERVERS or request[3] and not isinstance(json.loads(request[3]), dict):
             raise ValueError("Unknown request")
-        control = self.control(time.time()).get(ports[0])
-        if not control or control["busy"]:
+        control = self.control(time.time()).get(port)
+        if not control or control["busy"] or request[3] and not control["form"]:
             return False
         send(CONTROL / "control.sock", text)
         return True
@@ -641,6 +643,7 @@ def application(monitor, password):
         ("/statistics.js", "statistics.js", "text/javascript"),
         ("/attack.js", "attack.js", "text/javascript"),
         ("/telegram.js", "telegram.js", "text/javascript"),
+        ("/create.js", "create.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                ("Referrer-Policy", "no-referrer"),
@@ -670,7 +673,8 @@ def application(monitor, password):
                 start("403 Forbidden", headers)
                 return [b""]
             length = env.get("CONTENT_LENGTH") or "0"
-            text = env["wsgi.input"].read(min(int(length), 512)).decode("utf-8", "replace") if length.isdecimal() else ""
+            limit = 4096 if path == "/server" else 512
+            text = env["wsgi.input"].read(min(int(length), limit)).decode("utf-8", "replace") if length.isdecimal() else ""
             try:
                 done = {"/unban": monitor.unban, "/filter": monitor.configure, "/server": monitor.command,
                         "/telegram": lambda text: monitor.connection.ask(text)}[path](text)
@@ -788,4 +792,4 @@ if __name__ == "__main__":
                          daemon=True).start()
     threading.Thread(target=monitor.run, daemon=True).start()
     serve(app, host="0.0.0.0", port=8787, threads=2, connection_limit=32,
-          max_request_body_size=1024, max_request_header_size=8192)
+          max_request_body_size=8192, max_request_header_size=8192)

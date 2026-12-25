@@ -15,6 +15,7 @@
   <script defer src="/statistics.js"></script>
   <script defer src="/attack.js"></script>
   <script defer src="/telegram.js"></script>
+  <script defer src="/create.js"></script>
   <script defer src="/geography.js"></script>
 </head>
 <body>
@@ -397,6 +398,42 @@
   </div>
   <p id="launchNote"></p>
   <div id="launchRows"></div>
+</dialog>
+<dialog id="create" class="settings" aria-labelledby="createTitle">
+  <div class="player-title">
+    <h2 id="createTitle"></h2>
+    <button id="createClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <form id="createForm" novalidate autocomplete="off">
+    <div class="fields">
+      <label class="whole"><span>Взять за основу настройки</span><select id="createSource"></select></label>
+      <label class="whole"><span>Название в списке серверов</span><input id="create-name" maxlength="64"><small></small></label>
+      <label><span>Надпись при загрузке карты</span><input id="create-top" maxlength="64"><small>Первая строка, цвета ^1…^7</small></label>
+      <label><span>Вторая строка надписи</span><input id="create-bottom" maxlength="64"><small>Например, город сервера</small></label>
+      <label><span>SteamID64 владельца</span><input id="create-owner" inputmode="numeric" maxlength="17"><small>Получит все права minqlx</small></label>
+      <label><span>Мест на сервере</span><input id="create-slots" inputmode="numeric" maxlength="2"><small>Вместе со зрителями</small></label>
+      <label><span>Теги</span><input id="create-tags" maxlength="64"><small>Через запятую, необязательно</small></label>
+      <label><span>Пароль на вход</span><input id="create-join" maxlength="32" spellcheck="false"><small>Пусто — вход для всех</small></label>
+    </div>
+    <h3>Служебные пароли</h3>
+    <div class="fields">
+      <label class="whole"><span>Пароли rcon, статистики и резервного места</span><select id="createPasswords"><option value="copy" id="createKeep"></option><option value="new">Новые</option></select></label>
+    </div>
+    <div id="createNew">
+      <div class="fields">
+        <label><span>Rcon</span><input id="create-rcon" maxlength="64" spellcheck="false" autocapitalize="off"><small>Управление сервером</small></label>
+        <label><span>Статистика</span><input id="create-stats" maxlength="64" spellcheck="false" autocapitalize="off"><small>Нужен для QLStats</small></label>
+        <label><span>Резервное место</span><input id="create-private" maxlength="64" spellcheck="false" autocapitalize="off"><small>Вход, когда сервер полон</small></label>
+      </div>
+      <p>Сохраните новые пароли сейчас: больше панель их не покажет, они останутся только в secret.cfg на хосте.</p>
+      <div class="actions"><button type="button" id="createMake">Другие случайные</button></div>
+    </div>
+    <p id="createDownload"></p>
+    <div class="actions">
+      <button id="createSave">Создать и запустить</button><button type="button" id="createCancel">Отмена</button>
+      <span id="createNote" class="warn" role="status"></span>
+    </div>
+  </form>
 </dialog>
 <dialog id="filter" class="settings" aria-labelledby="filterTitle">
   <div class="player-title">

@@ -469,7 +469,7 @@ class MonitorTests(unittest.TestCase):
         folder.mkdir()
         messages = []
         self.panel.alerts = notify.Alerts(messages.append)
-        def publish(offset, state="running", busy=None, log=(), players=2, game=None, service=True):
+        def publish(offset, state="running", busy=None, log=(), players=2, game=None, service=True, forms=None):
             """`game` is the time of the last snapshot of the game, now by default."""
             game = offset if game is None else game
             (self.root / "27960.json").write_text(json.dumps(dict(
@@ -477,7 +477,7 @@ class MonitorTests(unittest.TestCase):
                                                        team="free", ping=9) for i in range(players)])))
             if service:
                 (folder / "servers.json").write_text(json.dumps(dict(
-                    time=t+offset, states={"27960": state, "27961": "missing"}, busy={"27960": busy} if busy else {},
+                    time=t+offset, states={"27960": state, "27961": "missing"}, busy={"27960": busy} if busy else {}, forms=forms or {},
                     log=[dict(id=i, time=t+at, end=t+at+1, port=27960, action=action, error=error)
                          for i, (at, action, error) in enumerate(log)])))
             self.panel.status = self.panel.collect(t+offset)
@@ -491,7 +491,7 @@ class MonitorTests(unittest.TestCase):
         sent, statuses = [], []
         def post(body, **extra):
             env = dict(PATH_INFO="/server", QUERY_STRING="", REQUEST_METHOD="POST", HTTP_X_PANEL="server",
-                       CONTENT_LENGTH=str(len(body)), HTTP_AUTHORIZATION="Basic " +
+                       CONTENT_LENGTH=str(len(body.encode())), HTTP_AUTHORIZATION="Basic " +
                        base64.b64encode(b"admin:example-password").decode())
             env["wsgi.input"] = io.BytesIO(body.encode())
             app({**env, **extra}, lambda status, headers: statuses.append(status[:3]))
@@ -506,12 +506,21 @@ class MonitorTests(unittest.TestCase):
                             dict(HTTP_SEC_FETCH_SITE="cross-site")):
                 self.assertIn(post("stop 27960", **refused), ("401", "403"), refused)
             for body in ("", "stop", "stop 6379", "stop 27966", "kill 27960", "stop 27960 27961", "stop 27960\n",
-                         "start 27961 27961", "start 27961 6379", "start 27961 27960 27962"):
+                         "start 27961 27960", "create 27961", "create 27961 ", "create 27961 []", "create 27961 {", "create 6379 {}",
+                         'create 27961 {"name":"' + "a" * 5000 + '"}'):
                 self.assertEqual(post(body), "400", body)
             self.assertEqual(sent, [])
             self.assertEqual((post("stop 27960"), post("start 27961")), ("204", "204"))
             self.assertEqual(sent, [("control.sock", "stop 27960"), ("control.sock", "start 27961")])
-            self.assertEqual((post("start 27961 27960"), sent.pop()), ("204", ("control.sock", "start 27961 27960")))
+            # The form of a new server goes to a service that has offered one.
+            form = 'create 27961 {"name":"\u2605 Instagib","rcon":"example-secret"}'
+            self.assertEqual(post(form), "404")
+            offer = dict(slots=24, sources={"27960": dict(name="Instagib")})
+            publish(3, forms={"27961": offer})
+            self.assertEqual({s["port"]: s["control"]["form"] for s in self.panel.status["servers"] if s["control"]},
+                             {27960: None, 27961: offer})
+            self.assertEqual((post(form), sent.pop()), ("204", ("control.sock", form)))
+            publish(3)
             # An older service does not know the new servers and tells nothing about the settings.
             self.assertEqual(post("start 27965"), "404")
             servers = {s["port"]: s["control"] for s in self.panel.status["servers"]}

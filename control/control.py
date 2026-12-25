@@ -4,8 +4,9 @@
 The panel runs in a container without access to Docker, which would amount to root
 on the host. This service runs on the host instead. It takes requests such as
 "restart 27960" from a local socket, for the game servers of this project only, and
-publishes their state next to the socket. "start 27962 27960" also gives the server
-a copy of the secret.cfg of another one, if it has none. The panel never sees the file.
+publishes their state next to the socket. "create 27962 {...}" first writes secret.cfg
+for a server that has none, from the form of the panel and, if asked, the settings of
+another server. The panel gets the names in these files, but never the passwords.
 
     sudo python3 control/control.py install     # start now and at every boot
     sudo python3 control/control.py status
@@ -41,6 +42,14 @@ RUN = Path("/run/qlds-control")
 UNIT = "qlds-control.service"
 UNIT_FILE = Path("/etc/systemd/system") / UNIT
 INTERVAL = 2
+# A request with the form of a new server.
+REQUEST_SIZE = 4096
+# What the form sets, by the names in the request.
+TEXTS = {"name": "sv_hostname", "top": "qlx_serverBrandTopField", "bottom": "qlx_serverBrandBottomField", "tags": "sv_tags"}
+PASSWORDS = {"rcon": "zmq_rcon_password", "stats": "zmq_stats_password", "private": "sv_privatePassword"}
+TEXT_LENGTH = 64
+# The first ends a value in a config, the game refuses all three in the public settings.
+FORBIDDEN = set('"\\;')
 # The first start of a server may download the image and the maps.
 COMPOSE_TIMEOUT = 3600
 
@@ -89,30 +98,115 @@ def settings(port):
     return PROJECT / FOLDER / SERVERS[port] / "secret.cfg"
 
 
-def rename(text, source, port):
-    """The settings of one server for another: the mode changes in the names and leaves the tags."""
-    old, new = rf"\b{MODES[source]}\b", MODES[port]
-
-    def name(line):
-        value, count = re.subn(old, new, line[2], flags=re.I)
-        return line[1] + (value if count else f"{line[2]} {new}") + line[3]
-
-    def tags(line):
-        return line[1] + ",".join(t for t in line[2].split(",") if t.strip().lower() != MODES[source].lower()) + line[3]
-
-    text = re.sub(r'^(\s*set\s+(?:sv_hostname|qlx_serverBrandTopField)\s+")([^"\n]*)(")', name, text, flags=re.M | re.I)
-    return re.sub(r'^(\s*set\s+sv_tags\s+")([^"\n]*)(")', tags, text, flags=re.M | re.I)
+def line(cvar):
+    return re.compile(rf'^([ \t]*seta?[ \t]+{cvar}[ \t]+)("[^"\r\n]*"|[^\s"]+)', re.M | re.I)
 
 
-def copy_settings(source, port):
-    """Settings for a server that has none. An existing file is never changed."""
-    origin, target = settings(source), settings(port)
-    if target.is_file():
-        return
+def get(text, cvar):
+    """The value a config leaves in effect, None if it does not set one."""
+    found = line(cvar).findall(text)
+    return found[-1][1].strip('"') if found else None
+
+
+def put(text, cvar, value):
+    text, count = line(cvar).subn(lambda match: f'{match[1]}"{value}"', text)
+    if not count:
+        text += ("" if text.endswith("\n") or not text else "\n") + f'set {cvar} "{value}"\n'
+    return text
+
+
+def rename(name, source, port):
+    """The name of one server for another: the mode changes, without one it is added."""
+    value, count = re.subn(rf"\b{MODES[source]}\b", MODES[port], name, flags=re.I)
+    return value if count else f"{name} {MODES[port]}".strip()
+
+
+def read_settings(path):
+    try:
+        return path.read_bytes().decode("utf-8", "surrogateescape")
+    except OSError:
+        return None
+
+
+def slots(port):
+    """The number of slots the project gives a server."""
+    value = get(read_settings(PROJECT / FOLDER / SERVERS[port] / "autoexec.cfg") or "", "sv_maxClients")
+    return int(value) if value and value.isdecimal() else 16
+
+
+def forms():
+    """What the panel offers for the servers without settings. No passwords."""
+    known = {port: read_settings(settings(port)) for port in SERVERS if settings(port).is_file()}
+
+    def draft(text, source, port):
+        values = {key: "".join(c for c in get(text, cvar) or "" if c.isprintable() and c not in FORBIDDEN)
+                  for key, cvar in TEXTS.items()}
+        for key in ("name", "top"):
+            values[key] = rename(values[key], source, port)
+        values["tags"] = ",".join(t for t in values["tags"].split(",") if t.strip().lower() != MODES[source].lower())
+        return {**{key: value[:TEXT_LENGTH] for key, value in values.items()}, "owner": get(text, "qlx_owner") or ""}
+
+    return {port: dict(slots=slots(port), sources={source: draft(text, source, port) for source, text in known.items() if text})
+            for port in SERVERS if port not in known}
+
+
+def check_form(form):
+    """The panel is trusted less than this service, so everything is checked here."""
+    if not form.keys() <= {"source", "owner", "slots", "join", *TEXTS, *PASSWORDS}:
+        raise DockerError("Unknown settings in the request")
+    for key, cvar in TEXTS.items():
+        value = form.get(key)
+        if not isinstance(value, str) or len(value) > TEXT_LENGTH or not value.isprintable() or FORBIDDEN & set(value):
+            raise DockerError(f"{cvar}: up to {TEXT_LENGTH} characters without quotes, semicolons and backslashes")
+    if not form["name"].strip():
+        raise DockerError("sv_hostname is empty")
+
+    def password(key, cvar, shortest, longest):
+        value = form.get(key)
+        if not isinstance(value, str) or not re.fullmatch(rf"[!-~]{{{shortest},{longest}}}", value) or FORBIDDEN & set(value):
+            raise DockerError(f"{cvar}: {shortest} to {longest} Latin letters, digits and signs "
+                              "without spaces, quotes, semicolons and backslashes")
+
+    if form.get("join") != "":
+        password("join", "g_password", 1, 32)
+    if form.keys() & PASSWORDS.keys():
+        for key, cvar in PASSWORDS.items():
+            password(key, cvar, 8, 64)
+    elif form.get("source") is None:
+        raise DockerError("Passwords are missing")
+    if form.get("source") is not None and form["source"] not in list(SERVERS):
+        raise DockerError("Unknown server to take the settings from")
+    if not isinstance(form.get("owner"), str) or not re.fullmatch("7656119[0-9]{10}", form["owner"]):
+        raise DockerError("qlx_owner must be a SteamID64")
+    if type(form.get("slots")) is not int or not 2 <= form["slots"] <= 64:
+        raise DockerError("sv_maxClients must be from 2 to 64")
+
+
+def create_settings(port, form):
+    """secret.cfg for a server that has none. An existing file is never changed."""
+    check_form(form)
+    source, target = form.get("source"), settings(port)
+    origin = settings(source) if source else target.with_name("secret.cfg.example")
+    if target.exists():
+        raise DockerError(f"{FOLDER}/{SERVERS[port]}/secret.cfg exists already, it was not changed")
     if not origin.is_file():
-        raise DockerError(f"{FOLDER}/{SERVERS[source]}/secret.cfg is missing, there is nothing to copy")
+        raise DockerError(f"{origin.relative_to(PROJECT).as_posix()} is missing, there is nothing to copy")
     owner = origin.stat()
-    text = rename(origin.read_bytes().decode("utf-8", "surrogateescape"), source, port)
+    text = origin.read_bytes().decode("utf-8", "surrogateescape")
+    for key, cvar in TEXTS.items():
+        value = form[key].strip()
+        # Without a line of its own the server keeps the default.
+        if value or get(text, cvar) is not None:
+            text = put(text, cvar, value)
+    for key, cvar in PASSWORDS.items():
+        if key in form:
+            text = put(text, cvar, form[key])
+    text = put(text, "qlx_owner", form["owner"])
+    if form["join"] or get(text, "g_password") is not None:
+        text = put(text, "g_password", form["join"])
+    # The default stays in autoexec.cfg, where an update of the project can change it.
+    if form["slots"] != slots(port) or get(text, "sv_maxClients") is not None:
+        text = put(text, "sv_maxClients", form["slots"])
     # Closed to others until it gets the owner and the mode of the original.
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
@@ -123,7 +217,7 @@ def copy_settings(source, port):
     except BaseException:
         target.unlink()
         raise
-    logging.info("%s/secret.cfg copied from %s", SERVERS[port], SERVERS[source])
+    logging.info("%s/secret.cfg created%s", SERVERS[port], f" from {SERVERS[source]}" if source else "")
 
 
 def compose_up(service):
@@ -145,13 +239,13 @@ def compose_up(service):
         raise DockerError(lines[-1] if lines else f"docker compose failed with code {result.returncode}")
 
 
-def perform(action, port, source=None):
+def perform(action, port, form=None):
     container = containers().get(port)
+    if form is not None:
+        create_settings(port, form)
     if not container:
         if action == "stop":
             return
-        if source:
-            copy_settings(source, port)
         compose_up(SERVERS[port])
         return
     path = f"/containers/{container['Id']}"
@@ -173,27 +267,36 @@ class Control:
 
     def request(self, data):
         """Accept one request. Everything unknown and everything about a busy server is ignored."""
-        action, *ports = data.decode("ascii", "replace").split(" ")
-        if (action not in ACTIONS or not 1 <= len(ports) <= (2 if action == "start" else 1)
-                or len(set(ports)) < len(ports) or not set(ports) <= set(map(str, SERVERS))):
+        action, _, rest = data.decode("utf-8", "replace").partition(" ")
+        port, *form = rest.split(" ", 1) if action == "create" else [rest]
+        if action not in (*ACTIONS, "create") or port not in map(str, SERVERS) or (action == "create") != bool(form):
             return
-        port, *source = map(int, ports)
+        if form:
+            try:
+                form = [json.loads(form[0])]
+            except ValueError:
+                return
+            if not isinstance(form[0], dict):
+                return
+            action = "start"
+        port = int(port)
         with self.lock:
             if port in self.busy:
                 return
             self.busy[port] = action, time.time()
+        # Without the form: it may hold passwords.
         logging.info("%s %s: requested by the panel", action, SERVERS[port])
-        self.queue.put((action, port, *source))
+        self.queue.put((action, port, *form))
 
     def work(self):
         """One request after another, in a thread of its own."""
         while True:
             self.carry_out(*self.queue.get())
 
-    def carry_out(self, action, port, source=None):
+    def carry_out(self, action, port, form=None):
         error = None
         try:
-            perform(action, port, source)
+            perform(action, port, form)
             logging.info("%s %s: done", action, SERVERS[port])
         except Exception as failure:
             error = str(failure)[:300] or type(failure).__name__
@@ -215,7 +318,7 @@ class Control:
                     logging.warning("%s", error)
                 self.error = str(error)
             snapshot = dict(version=1, time=time.time(), states=states, busy=self.busy, log=list(self.log),
-                            settings={port: settings(port).is_file() for port in SERVERS})
+                            settings={port: settings(port).is_file() for port in SERVERS}, forms=forms())
             temp = self.directory / "servers.tmp"
             try:
                 temp.write_text(json.dumps(snapshot), encoding="utf-8")
@@ -238,7 +341,7 @@ class Control:
                 while True:
                     self.publish()
                     try:
-                        self.request(control.recv(64))
+                        self.request(control.recv(REQUEST_SIZE))
                     except socket.timeout:
                         pass
             finally:
@@ -285,7 +388,7 @@ RuntimeDirectoryPreserve=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
-# For a copy of secret.cfg.
+# For secret.cfg of a new server.
 ReadWritePaths={writable}
 PrivateTmp=yes
 

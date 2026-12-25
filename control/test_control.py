@@ -94,39 +94,97 @@ class ControlTests(unittest.TestCase):
         self.result = SimpleNamespace(returncode=1, stderr="pulling\nport is already allocated\n")
         self.assertEqual(self.ask(b"start 27963"), [("start", 27963, "port is already allocated")])
 
-    def test_copy_of_settings(self):
-        for name in ("ffa", "instagib_ffa_pql", "ctf", "ca"):
-            (self.project / "servers" / name).mkdir(parents=True)
+    FORM = dict(source=27960, name="[Fan] CTF", top="^7Fan \u2605", bottom="^7Moscow", tags="ru", owner="76561198000000001",
+                slots=16, join="")
+    NEW = dict(rcon="rcon-password", stats="stats-password", private="private-password")
+
+    def create(self, port, **form):
+        self.control.log.clear()    # It keeps a limited number of entries.
+        (action, _, error), = self.ask(f"create {port} {json.dumps(form)}".encode())
+        self.assertEqual(action, "start")
+        return error
+
+    def folders(self):
+        for name in ("ffa", "ctf", "ca"):
+            folder = self.project / "servers" / name
+            folder.mkdir(parents=True)
+            (folder / "autoexec.cfg").write_text('// set sv_maxClients "8"\nset sv_maxClients "16"\n')
+            (folder / "secret.cfg.example").write_bytes((ROOT / "servers" / name / "secret.cfg.example").read_bytes())
         (self.project / "access.txt").touch()
-        origin, target = self.project / "servers/ffa/secret.cfg", self.project / "servers/ctf/secret.cfg"
-        (action, port, error), = self.ask(b"start 27964 27960")
-        self.assertIn("servers/ffa/secret.cfg is missing", error)
+        return [self.project / "servers" / name / "secret.cfg" for name in ("ffa", "ctf", "ca")]
+
+    def test_settings_from_another_server(self):
+        origin, target, other = self.folders()
+        self.assertIn("servers/ffa/secret.cfg is missing", self.create(27964, **self.FORM))
         self.assertFalse(target.exists())
         text = ('// Names\r\nset zmq_rcon_password "ffa"\nset sv_hostname "[Fan] RU Classic FFA 3"\n'
-                'set qlx_serverBrandTopField "^7Fan\'s Server \u2605"\nset qlx_serverBrandBottomField "^7FFA street"\n'
-                'set sv_tags "ru,ffa,stats"\n// set sv_hostname "FFA"\n')
+                'set qlx_serverBrandTopField "^7Fan\'s Server \u2605"\nset sv_tags "ru,ffa,stats"\n'
+                'set qlx_owner "76561198000000001"\nset g_password "closed"\nset my_cvar 5\n// set sv_hostname "FFA"')
         origin.write_bytes(text.encode())
-        self.assertEqual(self.ask(b"start 27964 27960"), [("start", 27964, None)])
-        self.assertEqual(target.read_bytes().decode(), text.replace("Classic FFA 3", "Classic CTF 3")
-                         .replace("\u2605", "\u2605 CTF").replace("ru,ffa,stats", "ru,stats"))
+        forms = self.snapshot()["forms"]
+        self.assertEqual(forms["27964"], dict(slots=16, sources={"27960": dict(
+            name="[Fan] RU Classic CTF 3", top="^7Fan's Server \u2605 CTF", bottom="", tags="ru,stats", owner="76561198000000001")}))
+        self.assertNotIn("27960", forms)
+        self.assertNotIn("closed", json.dumps(forms))
+        # Passwords of the other server, the way in is what the form says.
+        self.assertIsNone(self.create(27964, **self.FORM))
+        self.assertEqual(target.read_bytes().decode(), text.replace("[Fan] RU Classic FFA 3", "[Fan] CTF")
+                         .replace("Fan's Server", "Fan").replace("ru,ffa,stats", "ru").replace("closed", "")
+                         + '\nset qlx_serverBrandBottomField "^7Moscow"\n')
         self.assertEqual(target.stat().st_mode, origin.stat().st_mode)
         self.assertEqual(origin.read_bytes(), text.encode())
         self.assertEqual(len(self.commands), 1)
         # Settings that exist are not replaced.
-        target.write_text("mine")
-        self.assertEqual(self.ask(b"start 27964 27960"), [("start", 27964, None)])
-        self.assertEqual(target.read_text(), "mine")
-        # Neither is a file left behind by a failed copy.
+        self.assertIn("exists already", self.create(27964, **self.FORM))
+        self.assertIn("[Fan] CTF", target.read_text(encoding="utf-8"))
+        # A failed attempt leaves no file behind.
         with patch.object(control.os, "chown", side_effect=PermissionError("no"), create=True):
-            (action, port, error), = self.ask(b"start 27965 27960")
-        self.assertEqual((error, (self.project / "servers/ca/secret.cfg").exists()), ("no", False))
-        self.assertEqual(control.rename('set sv_hostname "New Year Instagib!"', 27961, 27965), 'set sv_hostname "New Year CA!"')
+            self.assertEqual(self.create(27965, **self.FORM), "no")
+        self.assertFalse(other.exists())
+        # New passwords and a different number of slots.
+        self.assertIsNone(self.create(27965, **{**self.FORM, **self.NEW, "slots": 20, "join": "friends"}))
+        made = other.read_bytes().decode()
+        for cvar, value in (("zmq_rcon_password", "rcon-password"), ("zmq_stats_password", "stats-password"), ("my_cvar", "5"),
+                            ("sv_privatePassword", "private-password"), ("sv_maxClients", "20"), ("g_password", "friends")):
+            self.assertEqual(control.get(made, cvar), value)
+        self.assertEqual(control.rename("New Year Instagib!", 27961, 27965), "New Year CA!")
+
+    def test_settings_from_scratch(self):
+        _, target, _ = self.folders()
+        form = {**self.FORM, "source": None}
+        self.assertEqual(self.create(27964, **form), "Passwords are missing")
+        self.assertIsNone(self.create(27964, **form, **self.NEW))
+        text = target.read_text(encoding="utf-8")
+        self.assertNotIn("CHANGE_ME", text)
+        self.assertEqual([control.get(text, cvar) for cvar in ("sv_hostname", "sv_tags", "qlx_owner", "g_password", "sv_maxClients")],
+                         ["[Fan] CTF", "ru", "76561198000000001", None, None])
+
+    def test_bad_settings_are_refused(self):
+        origin, target, _ = self.folders()
+        origin.write_text('set sv_hostname "FFA"\n')
+        good = {**self.FORM, **self.NEW}
+        for change in (dict(name=""), dict(name=" "), dict(name='a"; quit'), dict(name="a;b"), dict(name="a\\b"), dict(name="a\nset x 1"),
+                       dict(name="a" * 65), dict(name=5), dict(name=None), dict(top='"'), dict(tags="\r"), dict(bottom="\u2028"),
+                       dict(owner=""), dict(owner="1" * 17), dict(owner="76561198000000001\n"), dict(slots="16"), dict(slots=True),
+                       dict(slots=1), dict(slots=65), dict(join=None), dict(join="with space"), dict(join='"'), dict(join="a" * 33),
+                       dict(rcon="short"), dict(rcon="a" * 65), dict(stats="quote\"quote"), dict(private="\u043f\u0430\u0440\u043e\u043b\u044c\u043f\u0430\u0440\u043e\u043b\u044c"),
+                       dict(private="new\nlines-here"), dict(source=6379), dict(source="27960"), dict(source=[27960]), dict(source="../ffa"),
+                       dict(exec="x")):
+            self.assertTrue(self.create(27964, **{**good, **change}), change)
+        partial = dict(good)
+        del partial["stats"]
+        self.assertTrue(self.create(27964, **partial))
+        self.assertFalse(target.exists())
+        self.assertEqual((self.calls, self.commands), ([], []))
+        # Passwords stay out of the log and the snapshot.
+        self.control.request(f"create 27964 {json.dumps(good)}".encode())
+        self.assertNotIn("rcon-password", json.dumps(self.snapshot()))
 
     def test_unknown_requests_are_ignored(self):
         self.assertEqual(self.ask(b"", b"\xff", b"stop", b"stop redis", b"stop 6379", b"stop 27960 27961", b"stop  27960",
                                   b"stop 27960\n", b"kill 27960", b"STOP 27960", b"start ../27960", b"restart 027960",
-                                  b"start 27963 27963", b"start 27963 6379", b"start 27963 ../ffa", b"restart 27963 27960",
-                                  b"start 27963 27960 27961", b"start 27963 "), [])
+                                  b"start 27963 27960", b"start 27963 {}", b"start 27963 ", b"create 27963", b"create 27963 ",
+                                  b"create 27963 5", b"create 27963 []", b"create 27963 {", b"create 6379 {}", b"create {}"), [])
         self.assertEqual((self.calls, self.commands), ([], []))
 
     def test_busy_server_takes_no_second_request(self):

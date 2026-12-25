@@ -291,10 +291,9 @@ function serverState(s, now) {
 const commands = {start:[tr("Запустить"), tr("запустить")], restart:[tr("Перезапустить"), tr("перезапустить")], stop:[tr("Остановить"), tr("остановить")]};
 const serverAsked = new Map();
 
-async function controlServer(s, action, source) {
+async function controlServer(s, action) {
   const now = latest.servers.find(other => other.port === s.port), people = now.online ? now.players.length : 0;
   const question = action === "start" ? now.control?.state === "missing" &&
-      (source ? tr("Настройки и пароли скопируются с ") + source.name + tr(", в названии режим сменится на ") + s.name + ". " : "") +
       tr("Первый запуск может загрузить образ и карты.") + (latest.xdp?.settings && !latest.xdp.paused_until ? tr(" Фильтр XDP забанит источник загрузки, лучше сначала включить паузу в его параметрах.") : "") :
     people ? tr("Сейчас на сервере людей: ") + people + tr(". Их отключит сразу, без предупреждения.") : tr("На сервере никого нет.");
   if (question && !confirm(commands[action][0] + " " + s.name + "? " + question)) return;
@@ -302,7 +301,7 @@ async function controlServer(s, action, source) {
   serverAsked.set(s.port, {time:Date.now(), last:now.control?.last?.id});
   cards(latest);
   try {
-    const res = await command("server", action + " " + s.port + (source ? " " + source.port : ""));
+    const res = await command("server", action + " " + s.port);
     if (!res.ok) throw Error(res.status);
   } catch {
     serverAsked.set(s.port, {failed:true, time:Date.now()});
@@ -323,31 +322,25 @@ function launch(data) {
   $("cardAdd").hidden = !count;
   show("cardAddCount", count);
   if (!$("launch").open) return;
-  const sources = data.servers.filter(s => s.control?.settings);
-  const lines = list.map(s => ({s, title:serverState(s, data.time)[1], copy:s.control?.settings === false,
-    ready:!!s.control?.state && (s.control.settings !== false || !!sources.length)}));
-  // Redrawn only after a change, to leave an open list of choices alone.
-  const shown = JSON.stringify([lines.map(({s, ...line}) => [s.port, line]), sources.map(s => s.port)]);
+  // Without settings of its own a server gets them in a form, which an older service does not know.
+  const lines = list.map(s => ({s, title:serverState(s, data.time)[1], bare:s.control?.settings === false,
+    ready:!!s.control?.state && (s.control.settings !== false || !!s.control.form)}));
+  // Redrawn only after a change, to keep the focus.
+  const shown = JSON.stringify(lines.map(({s, ...line}) => [s.port, line]));
   if (shown === launchShown) return;
   launchShown = shown;
-  show("launchNote", !list.length ? tr("Все серверы запущены.") : list.some(s => !s.control) ?
+  show("launchNote", !list.length ? tr("Все серверы запущены.") : list.some(s => !s.control || s.control.settings === false && !s.control.form) ?
     tr("Чтобы запускать серверы отсюда, установите или обновите службу управления на хосте: sudo python3 control/control.py install") :
-    lines.some(line => line.copy) ? tr("У сервера без своих настроек нет имени и паролей. Их можно скопировать с другого сервера, на хосте появится отдельный secret.cfg.") : "");
-  $("launchRows").replaceChildren(...lines.map(({s, title, copy, ready}) => {
-    const line = node("div", ""), name = node("div", ""), start = node("button", tr("Запустить"));
+    lines.some(line => line.bare) ? tr("У нового сервера ещё нет имени и паролей, панель спросит их перед запуском.") : "");
+  $("launchRows").replaceChildren(...lines.map(({s, title, bare, ready}) => {
+    const line = node("div", ""), name = node("div", ""), start = node("button", bare ? tr("Настроить и запустить") : tr("Запустить"));
     name.append(node("b", s.name), node("span", s.control && !s.control.state ? tr("Docker недоступен") : title));
     line.append(name);
-    const choice = node("select", "");
-    if (copy && sources.length) {
-      const label = node("label", tr("Настройки с "));
-      choice.append(...sources.map(other => new Option(other.name, other.port)));
-      label.append(choice);
-      line.append(label);
-    } else if (copy) line.append(node("span", tr("Нет secret.cfg, скопировать не с чего"), "warn"));
     start.disabled = !ready;
     start.hidden = !s.control;
-    start.setAttribute("aria-label", tr("Запустить ") + s.name);
-    start.onclick = () => controlServer(s, "start", sources.find(other => copy && other.port === +choice.value));
+    start.setAttribute("aria-label", (bare ? tr("Настроить и запустить ") : tr("Запустить ")) + s.name);
+    // The latest state: another server may have got settings since.
+    start.onclick = () => bare ? openCreate(latest.servers.find(other => other.port === s.port)) : controlServer(s, "start");
     line.append(start);
     return line;
   }));
@@ -394,7 +387,7 @@ function cards(data) {
       for (const [action, [title]] of Object.entries(commands)) {
         const button = node("button", title);
         button.value = action;
-        // Without settings of its own the server needs a choice.
+        // Without settings of its own the server needs a form.
         button.onclick = () => action === "start" && latest.servers.find(other => other.port === s.port).control?.settings === false ?
           openLaunch() : controlServer(s, action);
         actions.append(button);
