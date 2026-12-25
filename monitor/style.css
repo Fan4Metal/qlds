@@ -333,23 +333,31 @@ dialog::backdrop { background: #000a }
 #launchRows select { min-width: 110px; margin-left: 4px }
 #launchRows button { border: 1px solid #536375 }
 #launchRows button:disabled { opacity: .5; background: none; cursor: default }
-#filter { width: min(620px, calc(100vw - 16px)); padding-bottom: 18px }
-#filter p { margin: 8px 18px; color: var(--muted); font-size: 14px }
-#filter p:empty { display: none }
-#filter p.warn, #filter .warn { color: var(--warn) }
-#filter h3 { margin: 22px 18px 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 16px }
-#filterFields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; padding: 8px 18px }
-#filterFields label { display: grid; gap: 4px; align-content: start; font-size: 14px }
-#filterFields input { width: 100%; padding: 7px 12px; border: 1px solid #536375; border-radius: 6px; background: var(--bg); color: inherit; font: inherit }
-#filterFields input:focus-visible { outline: 2px solid var(--input); outline-offset: -2px }
-#filterFields input:disabled { opacity: .7 }
-#filterFields [aria-invalid=true] { border-color: var(--warn) }
-#filterFields small { min-height: 18px }
+.settings { width: min(620px, calc(100vw - 16px)); padding-bottom: 18px }
+.settings p { margin: 8px 18px; color: var(--muted); font-size: 14px }
+.settings p:empty { display: none }
+.settings p.warn, .settings .warn { color: var(--warn) }
+.settings h3 { margin: 22px 18px 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 16px }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; padding: 8px 18px }
+.fields label { display: grid; gap: 4px; align-content: start; font-size: 14px }
+.fields input { width: 100%; padding: 7px 12px; border: 1px solid #536375; border-radius: 6px; background: var(--bg); color: inherit; font: inherit }
+.fields input:focus-visible { outline: 2px solid var(--input); outline-offset: -2px }
+.fields input:disabled { opacity: .7 }
+.fields [aria-invalid=true] { border-color: var(--warn) }
+.fields small { min-height: 18px }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 18px 0; font-size: 14px }
 .actions button { border: 1px solid #536375 }
 .actions button:disabled { opacity: .5; background: none; cursor: default }
-#filterSave { background: #344f71 }
-@media (max-width: 480px) { #filterFields { gap: 8px 10px } }
+#filterSave, #botSave { background: #344f71 }
+.actions a { padding: 7px 14px; border-radius: 5px; background: #344f71; color: var(--text); font-weight: 600; text-decoration: none }
+#botOpen { margin-left: 12px; padding: 4px 12px; border: 1px solid #536375; font-size: 13px }
+#botOpen:empty { display: none }
+#botSteps { margin: 8px 18px; padding-left: 20px; color: var(--muted); font-size: 14px }
+#botSteps li { margin: 6px 0 }
+#botCode { display: inline-block; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); user-select: all; overflow-wrap: anywhere }
+#botNow { color: var(--text) }
+#botCancel + span { color: var(--muted) }
+@media (max-width: 480px) { .fields { gap: 8px 10px } }
 
 #statHead { padding: 0 8px }
 #statHead select { margin: 0 }

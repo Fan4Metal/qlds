@@ -22,7 +22,7 @@ from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
 from health import Health, departures, losses, marks, memory, timeline
 import history
-from notify import Alerts, Telegram
+from notify import Alerts, Connection
 
 SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM", 27964: "CTF", 27965: "CA"}
 ROOT = Path(__file__).parent
@@ -195,9 +195,9 @@ class Monitor:
         self.minutes = None
         self.minutes_retry = 0
         self.incidents = []
-        self.telegram = telegram
-        self.telegram_error = None
-        self.alerts = Alerts(telegram.send, lost) if telegram else None
+        self.lost = lost
+        self.connection = None
+        self.notify_through(telegram)
         self.retention = int(os.getenv("HISTORY_DAYS", "730"))
         self.available = False
         self.report_lock = threading.Lock()
@@ -387,6 +387,12 @@ class Monitor:
         cities = Counter(places.values())
         return dict(total=len(places), countries=countries.most_common(8), country_count=len(countries),
                     cities=[(*place, n) for place, n in cities.most_common(8)], city_count=len(cities))
+
+    def notify_through(self, bot, error=None):
+        """Send the messages with this bot from now on, None turns them off."""
+        with self.lock:
+            self.telegram, self.telegram_error = bot, error
+            self.alerts = Alerts(bot.send, self.lost) if bot else None
 
     def unban(self, ip):
         """Ask the filter to lift a ban. It checks the request itself."""
@@ -634,6 +640,7 @@ def application(monitor, password):
         ("/filter.js", "filter.js", "text/javascript"),
         ("/statistics.js", "statistics.js", "text/javascript"),
         ("/attack.js", "attack.js", "text/javascript"),
+        ("/telegram.js", "telegram.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                ("Referrer-Policy", "no-referrer"),
@@ -652,7 +659,10 @@ def application(monitor, password):
                 start("503 Service Unavailable", headers)
                 return [b""]
             mime = "application/json"
-        elif path in ("/unban", "/filter", "/server"):
+        elif path == "/telegram" and env["REQUEST_METHOD"] == "GET":
+            body = json.dumps(monitor.connection.state()).encode()
+            mime = "application/json"
+        elif path in ("/unban", "/filter", "/server", "/telegram"):
             # Another site can make the browser send the saved password, but not this
             # header: that needs a permission this server never gives.
             if (env["REQUEST_METHOD"] != "POST" or env.get("HTTP_X_PANEL") != path[1:]
@@ -660,9 +670,10 @@ def application(monitor, password):
                 start("403 Forbidden", headers)
                 return [b""]
             length = env.get("CONTENT_LENGTH") or "0"
-            text = env["wsgi.input"].read(min(int(length), 512)).decode("ascii", "replace") if length.isdecimal() else ""
+            text = env["wsgi.input"].read(min(int(length), 512)).decode("utf-8", "replace") if length.isdecimal() else ""
             try:
-                done = {"/unban": monitor.unban, "/filter": monitor.configure, "/server": monitor.command}[path](text)
+                done = {"/unban": monitor.unban, "/filter": monitor.configure, "/server": monitor.command,
+                        "/telegram": lambda text: monitor.connection.ask(text)}[path](text)
                 status = "204 No Content" if done else "404 Not Found"
             except ValueError:
                 status = "400 Bad Request"
@@ -769,22 +780,12 @@ if __name__ == "__main__":
     geo, current = cached_city(ARCHIVE.parent, CONFIG, auto)
     detector = Detector(float(os.getenv("ALERT_MBPS", "20")),
                         float(os.getenv("ALERT_PPS", "20000")), ARCHIVE)
-    telegram = telegram_error = None
-    try:
-        telegram = Telegram.load(CONFIG / "telegram.json")
-    except ValueError as error:
-        # A typo in an optional feature must not take the dashboard down.
-        telegram_error = str(error)
-        logging.error("Notifications are off: %s", error)
-    monitor = Monitor(os.getenv("XDP_IFACE", "auto"), detector, geo, telegram,
-                      int(os.getenv("ALERT_LOST", "3")))
-    monitor.telegram_error = telegram_error
+    monitor = Monitor(os.getenv("XDP_IFACE", "auto"), detector, geo, lost=int(os.getenv("ALERT_LOST", "3")))
+    monitor.connection = Connection(CONFIG / "telegram.json", ARCHIVE.with_name("telegram.json"), monitor.notify_through)
     app = application(monitor, password(ARCHIVE.parent, CONFIG))
     if auto:
         threading.Thread(target=maintain_city, args=(ARCHIVE.parent, current, monitor.geo_updates, download_rate),
                          daemon=True).start()
-    if telegram:
-        threading.Thread(target=telegram.run, daemon=True).start()
     threading.Thread(target=monitor.run, daemon=True).start()
     serve(app, host="0.0.0.0", port=8787, threads=2, connection_limit=32,
           max_request_body_size=1024, max_request_header_size=8192)

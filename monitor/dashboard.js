@@ -529,9 +529,7 @@ function render(data) {
     $(id).classList.toggle("warn", id === "ram" && share >= 90);
   }
   $("swapRow").hidden = !data.memory?.swap[1];
-  show("telegram", tr("Уведомления в Telegram ") + (data.telegram_error ? tr("не работают: ") + data.telegram_error :
-    data.telegram ? tr("включены") : tr("не настроены")));
-  $("telegram").className = data.telegram_error ? "warn" : "";
+  telegramState(data);
   cards(data);
   players(data);
   banned(data);

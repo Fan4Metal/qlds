@@ -1,11 +1,15 @@
 """Optional Telegram notifications. Messages carry no nicknames, IPs or Steam IDs."""
 from collections import Counter, deque
+from contextlib import suppress
 import json
 import logging
+import os
 from pathlib import Path
 from queue import Full, Queue
 import re
+import secrets
 import sys
+import threading
 import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -20,6 +24,8 @@ EMPTY_SILENCE = 300
 LOST_WINDOW, LOST_DELAY, LOST_PAUSE = 60, 10, 600
 # Give up on a message that could not be delivered for this long.
 EXPIRE = 6 * 3600
+# How long a new bot waits for the chat to be chosen.
+LINK = 900
 
 
 def number(value, digits=0):
@@ -152,16 +158,24 @@ class Rejected(Exception):
     """Telegram refused the request, repeating it will not help."""
 
 
+def explain(error):
+    return str(getattr(error, "reason", error)) or type(error).__name__
+
+
 class Telegram:
-    def __init__(self, token, chat=None, name=""):
+    def __init__(self, token, chat=None, name="", username="", title=""):
         # Also keeps a malformed token out of the URL and of error messages.
         if not isinstance(token, str) or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
             raise ValueError("telegram.json: wrong token format")
         if chat is not None and not re.fullmatch(r"-?[0-9]+|@[A-Za-z0-9_]+", str(chat)):
             raise ValueError("telegram.json: wrong chat_id format")
         self.token, self.chat, self.name = token, chat, str(name)
+        # Of the bot and of the chat, known when it was connected from the panel.
+        self.username, self.title = str(username), str(title)
         self.queue = Queue(maxsize=100)
         self.error = None
+        self.attempts = 0
+        self.closed = threading.Event()
 
     @classmethod
     def load(cls, path):
@@ -174,7 +188,14 @@ class Telegram:
             raise ValueError(f"telegram.json: {type(error).__name__}") from None
         if not isinstance(config, dict):
             raise ValueError("telegram.json: expected an object")
-        return cls(config.get("token"), config.get("chat_id"), config.get("name", ""))
+        return cls(config.get("token"), config.get("chat_id"), config.get("name", ""),
+                   config.get("bot", ""), config.get("chat", ""))
+
+    def save(self, path):
+        tmp = path.with_suffix(".tmp")
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as file:
+            json.dump(dict(token=self.token, chat_id=self.chat, name=self.name, bot=self.username, chat=self.title), file)
+        tmp.replace(path)
 
     def call(self, method, **params):
         # The URL contains the token: never log it or an exception with it.
@@ -206,34 +227,166 @@ class Telegram:
         except Full:
             logging.warning("Telegram queue is full, message dropped")
 
-    def run(self, sleep=time.sleep):
-        while True:
-            self.process(*self.queue.get(), sleep)
+    def run(self):
+        while not self.closed.is_set():
+            message = self.queue.get()
+            if message:
+                self.process(*message, self.closed.wait)
+
+    def close(self):
+        """Drop what is not delivered yet and stop."""
+        self.closed.set()
+        with suppress(Full):
+            self.queue.put_nowait(None)
 
     def process(self, created, text, sleep):
         """Repeat until delivered: during an attack the network may be down."""
         delay = 5
-        while True:
+        while not self.closed.is_set():
             age = time.time() - created
             late = "" if age < 60 else f"\n(сообщение от {time.strftime('%d.%m %H:%M', time.gmtime(created))} UTC)"
             try:
                 self.deliver(text + late)
                 self.error = None
+                self.attempts += 1
                 return
             except Rejected as error:
                 self.error = str(error)
+                self.attempts += 1
                 logging.warning("Telegram rejected a message: %s", error)
                 return
             except Exception as error:
-                reason = str(getattr(error, "reason", error)) or type(error).__name__
+                reason = explain(error)
                 if self.error != reason:
                     logging.warning("Telegram is unavailable: %s", reason)
                 self.error = reason
+                self.attempts += 1
                 if age > EXPIRE:
                     logging.warning("Telegram message expired")
                     return
                 sleep(max(delay, getattr(error, "delay", 0)))
                 delay = min(delay * 2, 300)
+
+
+class Connection:
+    """The bot in use and connecting another one from the panel.
+
+    A file made on the host comes first, the panel only shows it. The chat of a new bot is
+    the one that sends it a code known to the panel alone: anyone can write to a bot."""
+    def __init__(self, host, own, changed):
+        self.own, self.changed = own, changed
+        self.fixed = host.exists()
+        self.lock = threading.Lock()
+        self.bot = self.error = self.pending = self.failure = None
+        try:
+            bot = Telegram.load(host if self.fixed else own)
+        except ValueError as error:
+            # A typo in an optional feature must not take the dashboard down.
+            self.error = str(error)
+            logging.error("Notifications are off: %s", error)
+            bot = None
+        self.use(bot)
+
+    def use(self, bot):
+        if self.bot:
+            self.bot.close()
+        self.bot = bot
+        if bot:
+            self.error = None
+            threading.Thread(target=bot.run, daemon=True).start()
+        self.changed(bot, self.error)
+
+    def state(self):
+        """What the panel shows. The token never leaves the server again."""
+        with self.lock:
+            bot, new = self.bot, self.pending
+            return dict(fixed=self.fixed, connected=bool(bot), bot=bot and bot.username, chat=bot and bot.title,
+                        name=bot.name if bot else "", error=bot.error if bot else self.error,
+                        attempts=bot.attempts if bot else 0, failure=self.failure,
+                        pending=new and dict(bot=new["bot"].username, code=new["code"], error=new["error"],
+                                             left=max(0, new["until"] - time.time())))
+
+    def ask(self, body):
+        """A request of the panel: a new bot, its name, a test message, giving up or turning off."""
+        try:
+            request = json.loads(body)
+        except RecursionError:
+            raise ValueError("Too deep") from None
+        if not isinstance(request, dict) or not all(type(value) in (str, bool) for value in request.values()):
+            raise ValueError("Not a request")
+        name = " ".join(str(request.get("name", "")).split())[:40]
+        action = request.keys()
+        with self.lock:
+            if action == {"test"} and self.bot:
+                self.bot.send("Проверка уведомлений мониторинга")
+            elif self.fixed:
+                return False
+            elif action == {"token", "name"}:
+                self.failure = None
+                self.pending = dict(bot=Telegram(request["token"], name=name), code=secrets.token_hex(4),
+                                    until=time.time() + LINK, error=None)
+                threading.Thread(target=self.link, args=(self.pending,), daemon=True).start()
+            elif action == {"cancel"}:
+                self.pending = self.failure = None
+            elif action == {"name"} and self.bot:
+                before, self.bot.name = self.bot.name, name
+                try:
+                    self.bot.save(self.own)
+                except OSError:
+                    self.bot.name = before
+                    raise
+            elif action == {"remove"}:
+                self.own.unlink(missing_ok=True)
+                self.error = None
+                self.use(None)
+            else:
+                return False
+        return True
+
+    def finish(self, new, failure=None):
+        with self.lock:
+            if self.pending is new:
+                self.pending, self.failure = None, failure
+
+    def link(self, new):
+        """Check the token, then wait for the code. Asks Telegram outside of the lock."""
+        bot, params = new["bot"], dict(timeout=10, allowed_updates=["message", "channel_post"])
+        while self.pending is new:
+            if time.time() >= new["until"]:
+                return self.finish(new, "expired")
+            try:
+                if not bot.username:
+                    bot.username = str(bot.call("getMe")["username"])
+                updates = bot.call("getUpdates", **params)
+                new["error"] = None
+            except Exception as error:
+                if isinstance(error, Rejected) and not bot.username:
+                    return self.finish(new, explain(error))
+                new["error"] = explain(error)
+                bot.closed.wait(5)
+                continue
+            for update in updates:
+                params["offset"] = update["update_id"] + 1
+                message = update.get("message") or update.get("channel_post") or {}
+                if re.fullmatch(rf"/start(@\w+)?\s+{new['code']}", str(message.get("text", "")).strip()):
+                    return self.connect(new, message["chat"])
+
+    def connect(self, new, chat):
+        bot = new["bot"]
+        bot.chat = chat["id"]
+        bot.title = str(chat.get("title") or chat.get("username") or chat.get("first_name") or chat["id"])
+        with self.lock:
+            if self.pending is not new:
+                return
+            self.pending = None
+            try:
+                bot.save(self.own)
+            except OSError as error:
+                logging.exception("Cannot save the bot")
+                self.failure = explain(error)
+                return
+            self.use(bot)
+        bot.send("✅ Уведомления мониторинга подключены")
 
 
 def main(path):
@@ -258,4 +411,5 @@ def main(path):
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path("/config/telegram.json")))
+    HOST, OWN = Path("/config/telegram.json"), Path("/data/telegram.json")
+    sys.exit(main(OWN if OWN.exists() and not HOST.exists() else HOST))

@@ -14,6 +14,7 @@
   <script defer src="/filter.js"></script>
   <script defer src="/statistics.js"></script>
   <script defer src="/attack.js"></script>
+  <script defer src="/telegram.js"></script>
   <script defer src="/geography.js"></script>
 </head>
 <body>
@@ -294,7 +295,7 @@
     </div>
     <div id="eventKind" role="group" aria-label="Тип события"><button value="all">Все <b></b></button><button value="problems">Проблемы <b></b></button><button value="attack">Атаки <b></b></button><button value="disconnect">Отключения <b></b></button><button value="cpu">CPU от 95% <b></b></button><button value="gap">Сервер замолчал <b></b></button><button value="unban">Снятые баны <b></b></button><button value="filter">Настройка фильтра <b></b></button><button value="server">Управление <b></b></button></div>
     <div id="eventCounts" role="status"></div>
-    <div id="telegram"></div>
+    <div id="telegram"><span id="telegramState"></span><button id="botOpen"></button></div>
     <div class="scroll"><table class="events">
       <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th><th class="num wide">Пик CPU</th><th class="num wide">Пик ядра</th><th class="num wide">Длительность</th></tr></thead>
       <tbody id="eventRows"></tbody>
@@ -397,7 +398,7 @@
   <p id="launchNote"></p>
   <div id="launchRows"></div>
 </dialog>
-<dialog id="filter" aria-labelledby="filterTitle">
+<dialog id="filter" class="settings" aria-labelledby="filterTitle">
   <div class="player-title">
     <h2 id="filterTitle">Параметры фильтра</h2>
     <button id="filterClose" aria-label="Закрыть" title="Закрыть">✕</button>
@@ -405,7 +406,7 @@
   <p>Адрес получает бан, когда общий входящий трафик выше своего порога, а трафик адреса — выше своего. Из двух порогов, Мбит/с и PPS, достаточно одного, 0 его отключает.</p>
   <p id="filterMode" class="warn"></p>
   <form id="filterForm" novalidate>
-    <div id="filterFields"></div>
+    <div id="filterFields" class="fields"></div>
     <p id="filterUrgent"></p>
     <div class="actions">
       <button id="filterSave">Применить</button><button type="button" id="filterReset">Вернуть текущие</button>
@@ -416,6 +417,41 @@
   <p>Новые баны не ставятся, действующие остаются. Нужна перед большой загрузкой на сервер, иначе её источник получит бан. Защита вернётся сама.</p>
   <p id="filterPaused" class="warn"></p>
   <div class="actions" id="filterPause"><button value="900">15 мин</button><button value="1800">30 мин</button><button value="3600">1 ч</button><button value="0" hidden>Включить защиту сейчас</button></div>
+</dialog>
+<dialog id="bot" class="settings" aria-labelledby="botTitle">
+  <div class="player-title">
+    <h2 id="botTitle">Уведомления в Telegram</h2>
+    <button id="botClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <p>Бот напишет о начале и конце атаки, о сервере, который перестал отвечать, и о массовой потере связи. Ников, IP и Steam ID в сообщениях нет.</p>
+  <p id="botFixed" hidden>Бот задан файлом monitor-local/telegram.json на сервере. Чтобы настраивать его отсюда, удалите файл и перезапустите панель.</p>
+  <p id="botNow"></p>
+  <p id="botError" class="warn"></p>
+  <form id="botForm" novalidate hidden>
+    <ol id="botSteps">
+      <li>Откройте <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a> и отправьте ему команду /newbot.</li>
+      <li>Скопируйте токен из его ответа и вставьте сюда. Один бот подходит для нескольких хостов с такой панелью.</li>
+    </ol>
+    <div class="fields">
+      <label id="botTokenField"><span>Токен бота</span><input id="botToken" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100"><small id="botHint" class="warn"></small></label>
+      <label id="botNameField"><span>Имя хоста в сообщениях</span><input id="botName" autocomplete="off" maxlength="40"><small>Необязательно, помогает различать хосты</small></label>
+    </div>
+    <div class="actions">
+      <button id="botSave">Подключить</button><button type="button" id="botTest">Проверить</button><button type="button" id="botRemove">Отключить</button>
+    </div>
+  </form>
+  <div id="botLink" hidden>
+    <div id="botChoose">
+      <h3>Куда писать</h3>
+      <p>Откройте бота и нажмите «Старт», тогда сообщения будут приходить вам. Или добавьте его в группу.</p>
+      <div class="actions"><a id="botPrivate" target="_blank" rel="noreferrer">Писать мне</a><a id="botGroup" target="_blank" rel="noreferrer">Добавить в группу</a></div>
+      <p>Если ссылки не подходят, отправьте боту эту команду. Для канала сначала сделайте бота администратором и отправьте её в канал.</p>
+      <p><code id="botCode" translate="no"></code></p>
+    </div>
+    <p id="botTrouble" class="warn" role="status"></p>
+    <div class="actions"><button id="botCancel">Отмена</button><span id="botWait"></span></div>
+  </div>
+  <p id="botNote" role="status"></p>
 </dialog>
 <footer>IPv4 интерфейса без белого списка · Время браузера · <a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a></footer>
 </body>

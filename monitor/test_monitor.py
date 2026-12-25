@@ -842,6 +842,98 @@ class MonitorTests(unittest.TestCase):
             bot.process(time.time() - notify.EXPIRE - 1, "old", delays.append)
         self.assertEqual(len(delays), 2)
 
+    def test_bot_connected_from_the_panel(self):
+        def wait(ready):
+            until = time.time() + 5
+            while not ready():
+                self.assertLess(time.time(), until, connection.state())
+                time.sleep(.01)
+        def telegram(request, timeout):
+            method, params = request.full_url.rsplit("/", 1)[1], json.loads(request.data)
+            if "BAD" in request.full_url:
+                raise HTTPError("https://secret", 401, "", {}, io.BytesIO(b'{"description": "Unauthorized"}'))
+            if method == "getMe":
+                result = dict(username="ql_bot")
+            elif method == "getUpdates":
+                time.sleep(.01)
+                result = [u for u in updates if u["update_id"] >= params.get("offset", 0)]
+            else:
+                sent.append((params["chat_id"], params["text"]))
+                result = {}
+            return io.BytesIO(json.dumps(dict(ok=True, result=result)).encode())
+        def message(number, text, chat, kind="message"):
+            updates.append({"update_id": number, kind: dict(text=text, chat=chat)})
+        def connect():
+            connection = notify.Connection(host, own, self.panel.notify_through)
+            self.addCleanup(lambda: connection.use(None))
+            self.addCleanup(connection.ask, '{"cancel": true}')
+            return connection
+        host, own, updates, sent = self.root / "host.json", self.root / "telegram.json", [], []
+        change = patch.object(notify, "urlopen", telegram)
+        change.start()
+        self.addCleanup(change.stop)
+        connection = self.panel.connection = connect()
+        app = monitor.application(self.panel, b"example-password")
+        def post(body, method="POST", **extra):
+            statuses, body = [], body.encode()
+            env = dict(PATH_INFO="/telegram", QUERY_STRING="", REQUEST_METHOD=method, HTTP_X_PANEL="telegram",
+                       CONTENT_LENGTH=str(len(body)), HTTP_AUTHORIZATION="Basic " +
+                       base64.b64encode(b"admin:example-password").decode())
+            env["wsgi.input"] = io.BytesIO(body)
+            answer = app({**env, **extra}, lambda status, headers: statuses.append(status[:3]))
+            return statuses[0] if method == "POST" else json.loads(answer[0])
+        good = '{"token": "1:SECRET", "name": " Мой  хост "}'
+        for refused in (dict(HTTP_AUTHORIZATION=""), dict(HTTP_X_PANEL=""), dict(HTTP_SEC_FETCH_SITE="cross-site")):
+            self.assertIn(post(good, **refused), ("401", "403"))
+        for body in ("", "[]", "{}x", '{"token": "a/b", "name": ""}', '{"token": 5, "name": ""}', '{"token": true, "name": ""}'):
+            self.assertEqual(post(body), "400", body)
+        for body in ("{}", '{"test": true}', '{"name": "x"}', '{"other": true}'):
+            self.assertEqual(post(body), "404", body)
+        self.assertFalse(connection.state()["pending"])
+
+        self.assertEqual(post('{"token": "1:BAD", "name": ""}'), "204")
+        wait(lambda: connection.state()["failure"] == "Unauthorized")
+        self.assertEqual(post(good), "204")
+        wait(lambda: connection.state()["pending"]["bot"])
+        state = post("", "GET")
+        self.assertNotIn("SECRET", json.dumps(state))
+        code = state["pending"]["code"]
+        # Strangers do not know the code.
+        message(1, "/start", dict(id=1, first_name="Stranger"))
+        message(2, "/start 00000000 " + code, dict(id=1, first_name="Stranger"))
+        message(3, "/start@ql_bot " + code, dict(id=-100, title="Админы"), "channel_post")
+        wait(lambda: sent)
+        self.assertEqual(sent, [(-100, "Мой хост: ✅ Уведомления мониторинга подключены")])
+        state = connection.state()
+        self.assertEqual((state["connected"], state["bot"], state["chat"], state["name"], state["pending"]),
+                         (True, "ql_bot", "Админы", "Мой хост", None))
+        self.assertIs(self.panel.telegram, connection.bot)
+        self.assertTrue(self.panel.alerts)
+        if os.name == "posix":
+            self.assertEqual(own.stat().st_mode & 0o777, 0o600)
+
+        self.assertEqual((post('{"name": "ql4"}'), post('{"test": true}')), ("204", "204"))
+        wait(lambda: len(sent) == 2)
+        self.assertEqual(sent[1], (-100, "ql4: Проверка уведомлений мониторинга"))
+        # Survives a restart, and a file made on the host comes before it.
+        self.assertEqual(connect().state()["chat"], "Админы")
+        host.write_text('{"token": "2:HOST", "chat_id": 7}')
+        fixed = connect()
+        self.assertTrue(fixed.state()["fixed"])
+        self.assertEqual([fixed.ask(body) for body in (good, '{"name": "x"}', '{"remove": true}', '{"test": true}')],
+                         [False, False, False, True])
+        self.assertTrue(own.exists())
+
+        with patch.object(notify, "LINK", -1):
+            post(good)
+            wait(lambda: connection.state()["failure"] == "expired")
+        self.assertTrue(connection.state()["connected"], "the old bot works until another is connected")
+        old = connection.bot
+        self.assertEqual(post('{"remove": true}'), "204")
+        self.assertTrue(old.closed.is_set())
+        self.assertFalse(own.exists())
+        self.assertEqual((connection.state()["connected"], self.panel.telegram, self.panel.alerts), (False, None, None))
+
     def test_collect_sends_notifications(self):
         bot = notify.Telegram("1:a", 5)
         panel = monitor.Monitor("eth0", self.detector, telegram=bot)
