@@ -94,9 +94,39 @@ class ControlTests(unittest.TestCase):
         self.result = SimpleNamespace(returncode=1, stderr="pulling\nport is already allocated\n")
         self.assertEqual(self.ask(b"start 27963"), [("start", 27963, "port is already allocated")])
 
+    def test_copy_of_settings(self):
+        for name in ("ffa", "instagib_ffa_pql", "ctf", "ca"):
+            (self.project / name).mkdir()
+        (self.project / "access.txt").touch()
+        origin, target = self.project / "ffa/secret.cfg", self.project / "ctf/secret.cfg"
+        (action, port, error), = self.ask(b"start 27964 27960")
+        self.assertIn("ffa/secret.cfg is missing", error)
+        self.assertFalse(target.exists())
+        text = ('// Names\r\nset zmq_rcon_password "ffa"\nset sv_hostname "[Fan] RU Classic FFA 3"\n'
+                'set qlx_serverBrandTopField "^7Fan\'s Server \u2605"\nset qlx_serverBrandBottomField "^7FFA street"\n'
+                'set sv_tags "ru,ffa,stats"\n// set sv_hostname "FFA"\n')
+        origin.write_bytes(text.encode())
+        self.assertEqual(self.ask(b"start 27964 27960"), [("start", 27964, None)])
+        self.assertEqual(target.read_bytes().decode(), text.replace("Classic FFA 3", "Classic CTF 3")
+                         .replace("\u2605", "\u2605 CTF").replace("ru,ffa,stats", "ru,stats"))
+        self.assertEqual(target.stat().st_mode, origin.stat().st_mode)
+        self.assertEqual(origin.read_bytes(), text.encode())
+        self.assertEqual(len(self.commands), 1)
+        # Settings that exist are not replaced.
+        target.write_text("mine")
+        self.assertEqual(self.ask(b"start 27964 27960"), [("start", 27964, None)])
+        self.assertEqual(target.read_text(), "mine")
+        # Neither is a file left behind by a failed copy.
+        with patch.object(control.os, "chown", side_effect=PermissionError("no"), create=True):
+            (action, port, error), = self.ask(b"start 27965 27960")
+        self.assertEqual((error, (self.project / "ca/secret.cfg").exists()), ("no", False))
+        self.assertEqual(control.rename('set sv_hostname "New Year Instagib!"', 27961, 27965), 'set sv_hostname "New Year CA!"')
+
     def test_unknown_requests_are_ignored(self):
         self.assertEqual(self.ask(b"", b"\xff", b"stop", b"stop redis", b"stop 6379", b"stop 27960 27961", b"stop  27960",
-                                  b"stop 27960\n", b"kill 27960", b"STOP 27960", b"start ../27960", b"restart 027960"), [])
+                                  b"stop 27960\n", b"kill 27960", b"STOP 27960", b"start ../27960", b"restart 027960",
+                                  b"start 27963 27963", b"start 27963 6379", b"start 27963 ../ffa", b"restart 27963 27960",
+                                  b"start 27963 27960 27961", b"start 27963 "), [])
         self.assertEqual((self.calls, self.commands), ([], []))
 
     def test_busy_server_takes_no_second_request(self):
@@ -112,6 +142,10 @@ class ControlTests(unittest.TestCase):
         data = self.snapshot()
         self.assertEqual(data["states"], {"27960": "running", "27961": "missing", "27962": "exited", "27963": "missing",
                                           "27964": "missing", "27965": "missing"})
+        self.assertEqual(set(data["settings"].values()), {False})
+        (self.project / "ffa").mkdir()
+        (self.project / "ffa/secret.cfg").touch()
+        self.assertEqual([port for port, known in self.snapshot()["settings"].items() if known], ["27960"])
         self.assertAlmostEqual(data["time"], time.time(), delta=5)
         self.failure = "Docker is unavailable"
         self.assertEqual(self.ask(b"stop 27960"), [("stop", 27960, "Docker is unavailable")])
@@ -133,7 +167,7 @@ class ControlTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "monitor"))
         self.addCleanup(sys.path.remove, str(ROOT / "monitor"))
         import monitor
-        self.assertEqual(control.SERVERS.keys(), monitor.SERVERS.keys())
+        self.assertEqual(control.MODES, monitor.SERVERS)
         # Every published port is behind the country filter, in both places that name the range.
         first, last = min(found), max(found)
         self.assertEqual(sorted(found), list(range(first, last + 1)))

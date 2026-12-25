@@ -33,7 +33,9 @@
     <div>Пропущено<strong id="pass">—</strong><span id="passPps"></span></div>
     <div>Отброшено<strong id="drop">—</strong><span id="dropPps"></span></div>
   </section>
-  <div id="cards" aria-label="Серверы"></div>
+  <div id="cards" aria-label="Серверы">
+    <button class="card" id="cardAdd" title="Незапущенные серверы" aria-haspopup="dialog" hidden><b>+</b><span id="cardAddCount"></span></button>
+  </div>
   <div class="grid">
     <section class="chart" id="charts">
       <div class="heading">
@@ -333,6 +335,14 @@
         <p>Elo — классический рейтинг QLStats, тот же, что в приветствии на сервере. Панель запрашивает его только по кнопке и передаёт QLStats один Steam ID. Фраги и победы она не собирает.</p></details>
     </div>
   </div>
+</dialog>
+<dialog id="launch" aria-labelledby="launchTitle">
+  <div class="player-title">
+    <h2 id="launchTitle">Незапущенные серверы</h2>
+    <button id="launchClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <p id="launchNote"></p>
+  <div id="launchRows"></div>
 </dialog>
 <dialog id="filter" aria-labelledby="filterTitle">
   <div class="player-title">

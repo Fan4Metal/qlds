@@ -246,20 +246,27 @@ class Monitor:
         result = {}
         for port in SERVERS:
             state, busy = data["states"].get(str(port)), data["busy"].get(str(port))
+            if data["states"] and not state:
+                # The service is older than the panel and does not know this server.
+                continue
             last = next((entry for entry in reversed(data["log"]) if entry["port"] == port), None)
             stopped = state in ("exited", "created", "missing")
             # A server silent for one of these reasons has not failed.
             expected = bool(stopped or busy or last and not last["error"] and now - last["end"] < STARTUP)
             result[port] = dict(state=state, busy=busy and busy[0], last=last, stopped=stopped, expected=expected,
+                                # Whether it has a secret.cfg, None if the service does not tell.
+                                settings=data.get("settings", {}).get(str(port)),
                                 since=last["end"] if last and not last["error"] else 0)
         return result
 
     def command(self, text):
-        """Ask the control service to start, stop or restart a server."""
-        request = re.fullmatch(r"(?:start|stop|restart) ([0-9]{5})", text)
-        if not request or int(request[1]) not in SERVERS:
+        """Ask the control service to start, stop or restart a server. A start may name
+        another server, whose settings a server without its own gets."""
+        request = re.fullmatch(r"(?:start|stop|restart) ([0-9]{5})|start ([0-9]{5}) ([0-9]{5})", text)
+        ports = [int(port) for port in request.groups() if port] if request else []
+        if not ports or not SERVERS.keys() >= set(ports) or len(set(ports)) < len(ports):
             raise ValueError("Unknown request")
-        control = self.control(time.time()).get(int(request[1]))
+        control = self.control(time.time()).get(ports[0])
         if not control or control["busy"]:
             return False
         send(CONTROL / "control.sock", text)

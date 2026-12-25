@@ -289,16 +289,18 @@ function serverState(s, now) {
 const commands = {start:["Запустить", "запустить"], restart:["Перезапустить", "перезапустить"], stop:["Остановить", "остановить"]};
 const serverAsked = new Map();
 
-async function controlServer(s, action) {
+async function controlServer(s, action, source) {
   const now = latest.servers.find(other => other.port === s.port), people = now.online ? now.players.length : 0;
-  const question = action === "start" ? now.control?.state === "missing" && "Первый запуск может загрузить образ и карты." +
-      (latest.xdp?.settings && !latest.xdp.paused_until ? " Фильтр XDP забанит источник загрузки, лучше сначала включить паузу в его параметрах." : "") :
+  const question = action === "start" ? now.control?.state === "missing" &&
+      (source ? "Настройки и пароли скопируются с " + source.name + ", в названии режим сменится на " + s.name + ". " : "") +
+      "Первый запуск может загрузить образ и карты." + (latest.xdp?.settings && !latest.xdp.paused_until ? " Фильтр XDP забанит источник загрузки, лучше сначала включить паузу в его параметрах." : "") :
     people ? "Сейчас на сервере людей: " + people + ". Их отключит сразу, без предупреждения." : "На сервере никого нет.";
   if (question && !confirm(commands[action][0] + " " + s.name + "? " + question)) return;
+  if ($("launch").open) $("launch").close();
   serverAsked.set(s.port, {time:Date.now(), last:now.control?.last?.id});
   cards(latest);
   try {
-    const res = await command("server", action + " " + s.port);
+    const res = await command("server", action + " " + s.port + (source ? " " + source.port : ""));
     if (!res.ok) throw Error(res.status);
   } catch {
     serverAsked.set(s.port, {failed:true, time:Date.now()});
@@ -306,6 +308,56 @@ async function controlServer(s, action) {
   }
   refresh();
 }
+
+const recentError = (s, now) => !!s.control?.last?.error && !s.control.busy && now - s.control.last.end < 600;
+
+/* Servers that are not running share one small card. The dialog behind it starts them.
+   A server that has just been asked to start or failed to do so has its own card. */
+const idle = (s, now) => serverState(s, now)[0] === "off" && !serverAsked.has(s.port);
+const unused = (s, now) => idle(s, now) && !recentError(s, now);
+let launchShown = "";
+function launch(data) {
+  const list = data.servers.filter(s => idle(s, data.time)), count = list.filter(s => unused(s, data.time)).length;
+  $("cardAdd").hidden = !count;
+  show("cardAddCount", count);
+  if (!$("launch").open) return;
+  const sources = data.servers.filter(s => s.control?.settings);
+  const lines = list.map(s => ({s, title:serverState(s, data.time)[1], copy:s.control?.settings === false,
+    ready:!!s.control?.state && (s.control.settings !== false || !!sources.length)}));
+  // Redrawn only after a change, to leave an open list of choices alone.
+  const shown = JSON.stringify([lines.map(({s, ...line}) => [s.port, line]), sources.map(s => s.port)]);
+  if (shown === launchShown) return;
+  launchShown = shown;
+  show("launchNote", !list.length ? "Все серверы запущены." : list.some(s => !s.control) ?
+    "Чтобы запускать серверы отсюда, установите или обновите службу управления на хосте: sudo python3 control/control.py install" :
+    lines.some(line => line.copy) ? "У сервера без своих настроек нет имени и паролей. Их можно скопировать с другого сервера, на хосте появится отдельный secret.cfg." : "");
+  $("launchRows").replaceChildren(...lines.map(({s, title, copy, ready}) => {
+    const line = node("div", ""), name = node("div", ""), start = node("button", "Запустить");
+    name.append(node("b", s.name), node("span", s.control && !s.control.state ? "Docker недоступен" : title));
+    line.append(name);
+    const choice = node("select", "");
+    if (copy && sources.length) {
+      const label = node("label", "Настройки с ");
+      choice.append(...sources.map(other => new Option(other.name, other.port)));
+      label.append(choice);
+      line.append(label);
+    } else if (copy) line.append(node("span", "Нет secret.cfg, скопировать не с чего", "warn"));
+    start.disabled = !ready;
+    start.hidden = !s.control;
+    start.setAttribute("aria-label", "Запустить " + s.name);
+    start.onclick = () => controlServer(s, "start", sources.find(other => copy && other.port === +choice.value));
+    line.append(start);
+    return line;
+  }));
+}
+function openLaunch() {
+  launchShown = "";
+  $("launch").showModal();
+  launch(latest);
+}
+$("cardAdd").onclick = openLaunch;
+$("launchClose").onclick = () => $("launch").close();
+$("launch").onclick = ev => { if (ev.target === $("launch")) $("launch").close(); };
 
 function serverControls(card, s, now) {
   const control = s.control, asked = serverAsked.get(s.port), [, actions, note] = card.children;
@@ -322,7 +374,7 @@ function serverControls(card, s, now) {
   const last = control?.last;
   note.textContent = serverAsked.get(s.port)?.failed ? "Служба управления не ответила" :
     control && !control.state ? "Docker недоступен" :
-    last?.error && !control.busy && now - last.end < 600 ? "Не удалось " + commands[last.action][1] + ": " + last.error : "";
+    recentError(s, now) ? "Не удалось " + commands[last.action][1] + ": " + last.error : "";
 }
 
 function cards(data) {
@@ -340,15 +392,18 @@ function cards(data) {
       for (const [action, [title]] of Object.entries(commands)) {
         const button = node("button", title);
         button.value = action;
-        button.onclick = () => controlServer(s, action);
+        // Without settings of its own the server needs a choice.
+        button.onclick = () => action === "start" && latest.servers.find(other => other.port === s.port).control?.settings === false ?
+          openLaunch() : controlServer(s, action);
         actions.append(button);
       }
       box.append(open, actions, node("div", "", "card-note warn"));
-      $("cards").append(box);
+      $("cardAdd").before(box);
     }
     const card = box.firstChild, [state, title] = serverState(s, data.time);
     box.className = "card " + state;
     serverControls(box, s, data.time);
+    box.hidden = unused(s, data.time);
     const parts = [node("b", s.name), node("span", title, "state")];
     if (s.online) {
       const pings = playing(s).map(p => p.ping).filter(n => n > 0 && n < 999);
@@ -368,6 +423,7 @@ function cards(data) {
     }
     card.replaceChildren(...parts);
   }
+  launch(data);
 }
 
 // Without a column the rows keep the order of the server slots and stay in place.

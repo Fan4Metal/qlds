@@ -407,11 +407,17 @@ class MonitorTests(unittest.TestCase):
             for refused in (dict(HTTP_AUTHORIZATION=""), dict(REQUEST_METHOD="GET"), dict(HTTP_X_PANEL="filter"),
                             dict(HTTP_SEC_FETCH_SITE="cross-site")):
                 self.assertIn(post("stop 27960", **refused), ("401", "403"), refused)
-            for body in ("", "stop", "stop 6379", "stop 27966", "kill 27960", "stop 27960 27961", "stop 27960\n"):
+            for body in ("", "stop", "stop 6379", "stop 27966", "kill 27960", "stop 27960 27961", "stop 27960\n",
+                         "start 27961 27961", "start 27961 6379", "start 27961 27960 27962"):
                 self.assertEqual(post(body), "400", body)
             self.assertEqual(sent, [])
             self.assertEqual((post("stop 27960"), post("start 27961")), ("204", "204"))
             self.assertEqual(sent, [("control.sock", "stop 27960"), ("control.sock", "start 27961")])
+            self.assertEqual((post("start 27961 27960"), sent.pop()), ("204", ("control.sock", "start 27961 27960")))
+            # An older service does not know the new servers and tells nothing about the settings.
+            self.assertEqual(post("start 27965"), "404")
+            servers = {s["port"]: s["control"] for s in self.panel.status["servers"]}
+            self.assertEqual((servers[27965], servers[27961]["settings"]), (None, None))
             publish(3, busy=["stop", t+3])
             self.assertEqual(post("restart 27960"), "404")
 
