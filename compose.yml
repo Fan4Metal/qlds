@@ -22,8 +22,7 @@ services:
       - ./workshop.txt:/workshop.txt:ro
       - ./scripts/download-workshop.sh:/download-workshop.sh:ro
 
-  # An empty server exits by itself (sv_idleExit) and Docker starts it again. One
-  # stopped by hand stays stopped, even after a reboot.
+  # Docker starts a server again after a crash or a reboot, but not one stopped by hand.
   ffa:
     image: *ql-image
     profiles: ["ffa", "ffa_all", "all"]
