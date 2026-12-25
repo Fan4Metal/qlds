@@ -200,7 +200,8 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 .tip .nick:disabled { color: var(--text) }
 .tip i { display: inline-block; width: 12px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: middle }
 .protection h2 + div { border: 0 }
-.protection small + h2 { margin-top: 18px }
+.protection h2:not(:first-child) { margin-top: 18px }
+#filterOpen { display: block; width: 100%; margin-top: 12px; border: 1px solid #536375 }
 .protection b.warn { color: var(--warn) }
 
 #eventKind { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px 12px }
@@ -272,6 +273,23 @@ dialog::backdrop { background: #000a }
 #playerChart .chosen { background: #1b2530 }
 .player-axis { display: flex; justify-content: space-between; gap: 10px; padding: 4px 18px 0; color: var(--muted); font-size: 13px }
 .player-axis b { color: var(--text); font-weight: 400; text-align: center }
+#filter { width: min(620px, calc(100vw - 16px)); padding-bottom: 18px }
+#filter p { margin: 8px 18px; color: var(--muted); font-size: 14px }
+#filter p:empty { display: none }
+#filter p.warn, #filter .warn { color: var(--warn) }
+#filter h3 { margin: 22px 18px 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 16px }
+#filterFields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; padding: 8px 18px }
+#filterFields label { display: grid; gap: 4px; align-content: start; font-size: 14px }
+#filterFields input { width: 100%; padding: 7px 12px; border: 1px solid #536375; border-radius: 6px; background: var(--bg); color: inherit; font: inherit }
+#filterFields input:focus-visible { outline: 2px solid var(--input); outline-offset: -2px }
+#filterFields input:disabled { opacity: .7 }
+#filterFields [aria-invalid=true] { border-color: var(--warn) }
+#filterFields small { min-height: 18px }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 18px 0; font-size: 14px }
+.actions button { border: 1px solid #536375 }
+.actions button:disabled { opacity: .5; background: none; cursor: default }
+#filterSave { background: #344f71 }
+@media (max-width: 480px) { #filterFields { gap: 8px 10px } }
 /* The rest of these columns is in the player card. */
 @media (max-width: 720px) {
   .wide { display: none }

@@ -1,4 +1,4 @@
-"""Private Quake Live dashboard. Reads snapshots only, never controls the filter."""
+"""Private Quake Live dashboard. Reads snapshots. The filter decides itself which requests to accept."""
 import base64
 from collections import deque
 from functools import lru_cache
@@ -122,6 +122,7 @@ class Monitor:
         self.previous = {}
         self.addresses = {}
         self.unbans = {}
+        self.filter = None
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -257,13 +258,53 @@ class Monitor:
             ban = next((ban for ban in sample.get("banned", ()) if ban["ip"] == ip), None)
             if not sample.get("unban") or not ban:
                 return False
-            path = XDP / (self.iface + ".sock")
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
-            client.settimeout(1)
-            client.sendto(f"unban {ip}".encode(), str(path))
+        self.ask_filter(f"unban {ip}")
         with self.lock:
             self.unbans[ip] = time.time(), ", ".join(ban["players"])
         return True
+
+    def ask_filter(self, request):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+            client.settimeout(1)
+            client.sendto(request.encode(), str(XDP / (self.iface + ".sock")))
+
+    def configure(self, body):
+        """Ask the filter to pause or to change settings. It checks the values itself."""
+        with self.lock:
+            sample = self.status.get("xdp") or {}
+        if not sample.get("config"):
+            return False
+        try:
+            request = json.loads(body)
+        except RecursionError:
+            raise ValueError("Too deep") from None
+        if not isinstance(request, dict) or not request:
+            raise ValueError("Not a set of settings")
+        if any(type(value) not in (int, float) or not math.isfinite(value) for value in request.values()):
+            raise ValueError("Not a number")
+        if request.keys() == {"pause"} and type(request["pause"]) is int:
+            self.ask_filter(f"pause {request['pause']}")
+        elif request.keys() <= sample["limits"].keys():
+            self.ask_filter("set " + json.dumps(request))
+        else:
+            raise ValueError("Unknown setting")
+        return True
+
+    def filter_changes(self, now, sample):
+        """Record changed settings and pauses, whoever made them."""
+        settings = sample.get("settings")
+        if not isinstance(settings, dict):
+            return
+        current = self.iface, settings, sample.get("paused_until")
+        if self.filter and self.filter[0] == self.iface:
+            _, before, paused = self.filter
+            changes = {key: [before[key], value] for key, value in settings.items()
+                       if key in before and before[key] != value}
+            if paused != current[2]:
+                changes["paused_until"] = [paused, current[2]]
+            if changes:
+                self.health.filter_changed(now, changes)
+        self.filter = current
 
     def network_sample(self, now):
         paths = XDP.glob("*.json") if self.auto_iface else [XDP / (self.iface + ".json")]
@@ -319,6 +360,8 @@ class Monitor:
                 if self.health is None:
                     self.health = Health(self.health_path)
                 cpu = self.health.update(now, servers)
+                if sample:
+                    self.filter_changes(now, sample)
                 # Record a removal once the filter confirms it.
                 for ip, (asked, names) in list(self.unbans.items()):
                     if sample and sample["time"] > asked and ip not in active:
@@ -424,6 +467,7 @@ def application(monitor, password):
         ("/dashboard.js", "dashboard.js", "text/javascript"),
         ("/geography.js", "geography.js", "text/javascript"),
         ("/player.js", "player.js", "text/javascript"),
+        ("/filter.js", "filter.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                ("Referrer-Policy", "no-referrer"),
@@ -442,17 +486,20 @@ def application(monitor, password):
                 start("503 Service Unavailable", headers)
                 return [b""]
             mime = "application/json"
-        elif path == "/unban":
+        elif path in ("/unban", "/filter"):
             # Another site can make the browser send the saved password, but not this
             # header: that needs a permission this server never gives.
-            if (env["REQUEST_METHOD"] != "POST" or env.get("HTTP_X_PANEL") != "unban"
+            if (env["REQUEST_METHOD"] != "POST" or env.get("HTTP_X_PANEL") != path[1:]
                     or env.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin"):
                 start("403 Forbidden", headers)
                 return [b""]
             length = env.get("CONTENT_LENGTH") or "0"
-            ip = env["wsgi.input"].read(min(int(length), 64)).decode("ascii", "replace") if length.isdecimal() else ""
+            text = env["wsgi.input"].read(min(int(length), 512)).decode("ascii", "replace") if length.isdecimal() else ""
             try:
-                status = "204 No Content" if monitor.unban(ip) else "404 Not Found"
+                done = monitor.unban(text) if path == "/unban" else monitor.configure(text)
+                status = "204 No Content" if done else "404 Not Found"
+            except ValueError:
+                status = "400 Bad Request"
             except OSError:
                 logging.exception("Cannot reach the filter")
                 status = "502 Bad Gateway"
@@ -472,7 +519,7 @@ def application(monitor, password):
                 return [b""]
             mime = "application/json"
         elif path == "/events":
-            query = re.fullmatch(r"(1|24|168|720)&(all|problems|attack|disconnect|cpu|gap|unban)&([0-9]{1,3})",
+            query = re.fullmatch(r"(1|24|168|720)&(all|problems|attack|disconnect|cpu|gap|unban|filter)&([0-9]{1,3})",
                                  env["QUERY_STRING"])
             if not query:
                 start("400 Bad Request", headers)

@@ -9,6 +9,7 @@
   <script defer src="/chart.js"></script>
   <script defer src="/dashboard.js"></script>
   <script defer src="/player.js"></script>
+  <script defer src="/filter.js"></script>
   <script defer src="/geography.js"></script>
 </head>
 <body>
@@ -52,6 +53,7 @@
     <section class="protection">
       <h2>Защита XDP <small id="iface"></small></h2>
       <strong id="alarm" role="status"></strong>
+      <div id="paused" class="warn" hidden>Защита приостановлена <b id="pausedLeft"></b></div>
       <div>Доля отброшенных пакетов <b id="ratio"></b></div>
       <progress max="100" value="0" aria-label="Доля отброшенных пакетов"></progress>
       <div><span id="banLabel">Активные баны</span><b id="bans"></b></div>
@@ -59,6 +61,7 @@
       <div>IP, чей трафик пропущен <b id="sources"></b></div>
       <div>Цикл демона <b id="tick"></b></div>
       <small id="limits"></small>
+      <button id="filterOpen" hidden>Параметры фильтра</button>
       <h2>Ресурсы хоста</h2>
       <div>CPU, весь сервер <b id="cpuHost">—</b></div>
       <div>CPU, самое занятое ядро <b id="cpuCore">—</b></div>
@@ -187,7 +190,7 @@
         <option value="168">За 7 дней</option><option value="720">За 30 дней</option>
       </select>
     </div>
-    <div id="eventKind" role="group" aria-label="Тип события"><button value="all">Все <b></b></button><button value="problems">Проблемы <b></b></button><button value="attack">Атаки <b></b></button><button value="disconnect">Отключения <b></b></button><button value="cpu">CPU от 95% <b></b></button><button value="gap">Сервер замолчал <b></b></button><button value="unban">Снятые баны <b></b></button></div>
+    <div id="eventKind" role="group" aria-label="Тип события"><button value="all">Все <b></b></button><button value="problems">Проблемы <b></b></button><button value="attack">Атаки <b></b></button><button value="disconnect">Отключения <b></b></button><button value="cpu">CPU от 95% <b></b></button><button value="gap">Сервер замолчал <b></b></button><button value="unban">Снятые баны <b></b></button><button value="filter">Настройка фильтра <b></b></button></div>
     <div id="eventCounts" role="status"></div>
     <div id="telegram"></div>
     <div class="scroll"><table class="events">
@@ -248,6 +251,26 @@
         <p>Elo — классический рейтинг QLStats, тот же, что в приветствии на сервере. Панель запрашивает его только по кнопке и передаёт QLStats один Steam ID. Фраги и победы она не собирает.</p></details>
     </div>
   </div>
+</dialog>
+<dialog id="filter" aria-labelledby="filterTitle">
+  <div class="player-title">
+    <h2 id="filterTitle">Параметры фильтра</h2>
+    <button id="filterClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <p>Адрес получает бан, когда общий входящий трафик выше своего порога, а трафик адреса — выше своего. Из двух порогов, Мбит/с и PPS, достаточно одного, 0 его отключает.</p>
+  <p id="filterMode" class="warn"></p>
+  <form id="filterForm" novalidate>
+    <div id="filterFields"></div>
+    <p id="filterUrgent"></p>
+    <div class="actions">
+      <button id="filterSave">Применить</button><button type="button" id="filterReset">Вернуть текущие</button>
+      <span id="filterNote" role="status"></span>
+    </div>
+  </form>
+  <h3>Пауза</h3>
+  <p>Новые баны не ставятся, действующие остаются. Нужна перед большой загрузкой на сервер, иначе её источник получит бан. Защита вернётся сама.</p>
+  <p id="filterPaused" class="warn"></p>
+  <div class="actions" id="filterPause"><button value="900">15 мин</button><button value="1800">30 мин</button><button value="3600">1 ч</button><button value="0" hidden>Включить защиту сейчас</button></div>
 </dialog>
 <footer>IPv4 интерфейса без белого списка · Время браузера · <a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a></footer>
 </body>

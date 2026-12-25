@@ -406,7 +406,7 @@ function render(data) {
   show("size", fmt(total?.[1] ? total[0] * 125000 / total[1] : null, 0, " Б"));
   show("sources", fmt(s?.active_sources) + (s?.scan_limited ? " (лимит)" : ""));
   show("tick", fmt(s?.tick_ms, 2, " мс"));
-  show("limits", "Пороги " + fmt(data.limits[0], 2, " Мбит/с") + " или " + fmt(data.limits[1], 0, " PPS"));
+  show("limits", "Атака отмечается от " + fmt(data.limits[0], 2, " Мбит/с") + " или " + fmt(data.limits[1], 0, " PPS"));
   for (const [id, value] of [["cpuHost", data.cpu?.host], ["cpuCore", data.cpu?.core], ["cpuSteal", data.cpu?.steal]]) {
     show(id, percent(value));
     $(id).classList.toggle("warn", value >= 95);
@@ -423,6 +423,7 @@ function render(data) {
   cards(data);
   players(data);
   banned(data);
+  filterState(data);
   playerNow();
   plot();
 }
@@ -475,13 +476,16 @@ function banned(data) {
   });
 }
 
+// The header proves that the request comes from this page.
+const command = (path, body) => fetch("/" + path, {method:"POST", headers:{"X-Panel":path}, body,
+  signal: AbortSignal.timeout(5000)});
+
 async function unban(ip, names) {
   if (!confirm("Снять бан с " + ip + (names === "—" ? "" : " (" + names + ")") + "?")) return;
   unbanning.set(ip, Date.now());
   banned(latest);
   try {
-    const res = await fetch("/unban", {method:"POST", headers:{"X-Panel":"unban"}, body:ip,
-      signal: AbortSignal.timeout(5000)});
+    const res = await command("unban", ip);
     // Gone already is as good as removed, the next refresh shows it.
     if (!res.ok && res.status !== 404) throw Error(res.status);
   } catch {
@@ -494,7 +498,8 @@ async function unban(ip, names) {
 /* Events: attacks, CPU load, lost players and silent servers in one list. */
 const reasons = {timeout:"Тайм-аут", lost:"Потеря соединения", kick:"Исключение",
   quit:"Вышел", unknown:"Причина неизвестна"};
-const kinds = {attack:"Возможная атака", cpu:"Высокая нагрузка", gap:"Сервер замолчал", disconnect:"Отключение", unban:"Бан снят"};
+const kinds = {attack:"Возможная атака", cpu:"Высокая нагрузка", gap:"Сервер замолчал", disconnect:"Отключение", unban:"Бан снят",
+  filter:"Настройка фильтра"};
 
 // The connection before it broke. A snapshot comes every 3 seconds, a shorter silence means nothing.
 function connection(e) {
@@ -513,6 +518,7 @@ function describeEvent(e) {
       ...(e.active ? ["идёт сейчас"] : e.interrupted ? ["наблюдение прервано"] : [])].join(" · ");
   }
   if (e.kind === "unban") return "Вручную из панели";
+  if (e.kind === "filter") return describeFilter(e);
   return (e.kind === "cpu" ? "Пик в " + clock(e.peak_at) : e.kind === "gap" ? "Было на сервере " + e.players :
     (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? " · совпало с атакой" : "");
 }
@@ -570,7 +576,7 @@ async function loadEvents() {
     if (!recent.rows.length) row("recent", ["За сутки проблем не было"], true);
     const c = data.counts;
     const kindCounts = {all:c.total, problems:c.problems, attack:c.attacks, disconnect:c.disconnects,
-      cpu:c.cpu, gap:c.gaps, unban:c.unbans};
+      cpu:c.cpu, gap:c.gaps, unban:c.unbans, filter:c.filters};
     for (const button of $("eventKind").children) {
       button.querySelector("b").textContent = fmt(kindCounts[button.value]);
       button.classList.toggle("none", !kindCounts[button.value]);

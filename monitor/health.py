@@ -1,5 +1,6 @@
 """Sample host CPU and memory and keep a bounded, private timeline of availability events."""
 from collections import deque
+import json
 import math
 from pathlib import Path
 import sqlite3
@@ -184,6 +185,12 @@ class Health:
             self.db.execute("INSERT OR IGNORE INTO events(id,kind,start,end,name) VALUES (?, 'unban', ?, ?, ?)",
                             (f"unban:{now}:{names}", now, now, names or None))
 
+    def filter_changed(self, now, changes):
+        """Settings of the filter as {key: [before, after]}."""
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO events(id,kind,start,end,reason) VALUES (?, 'filter', ?, ?, ?)",
+                            (f"filter:{now}", now, now, json.dumps(changes)))
+
     def update(self, now, servers):
         with self.db:
             if now - self.last_time >= 1 or now < self.last_time:
@@ -205,9 +212,9 @@ class Health:
 # A client that lost its connection is dropped only after a timeout.
 AFTERMATH = 60
 LOST = "reason IN ('timeout','lost')"
-KINDS = {"all": "1", "problems": f"(kind NOT IN ('disconnect','unban') OR {LOST})",
+KINDS = {"all": "1", "problems": f"(kind NOT IN ('disconnect','unban','filter') OR {LOST})",
          "attack": "0", "disconnect": "kind='disconnect'", "cpu": "kind='cpu'", "gap": "kind='gap'",
-         "unban": "kind='unban'"}
+         "unban": "kind='unban'", "filter": "kind='filter'"}
 
 
 def marks(path, since, until, incidents):
@@ -249,6 +256,7 @@ def timeline(path, now, hours, kind, page, incidents=()):
                    count(CASE WHEN {KINDS["problems"]} THEN 1 END) AS problems,
                    count(CASE WHEN kind='cpu' THEN 1 END) AS cpu,
                    count(CASE WHEN kind='unban' THEN 1 END) AS unbans,
+                   count(CASE WHEN kind='filter' THEN 1 END) AS filters,
                    count(CASE WHEN kind='disconnect' THEN 1 END) AS disconnects,
                    count(CASE WHEN reason='timeout' THEN 1 END) AS timeouts,
                    count(CASE WHEN kind='gap' THEN 1 END) AS gaps,

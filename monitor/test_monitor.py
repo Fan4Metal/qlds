@@ -253,6 +253,57 @@ class MonitorTests(unittest.TestCase):
         publish(4004, "192.0.2.1", unban=False)
         self.assertEqual(post(), "404")
 
+    def test_filter_settings(self):
+        t = time.time()
+        settings = dict(global_mbps_limit=3, ban_seconds=3000, smart_global_enabled=True)
+        def publish(offset, config=True, paused=None, **changes):
+            settings.update(changes)
+            (self.root / "eth0.json").write_text(json.dumps(dict(
+                sample(t+offset), config=config, settings=settings, paused_until=paused,
+                limits=dict(global_mbps_limit=[.5, 10000], ban_seconds=[10, 604800]))))
+            self.panel.status = self.panel.collect(t+offset)
+        def journal(kind="filter"):
+            return [json.loads(r["reason"]) for r in
+                    health.timeline(self.panel.health_path, t+60, 1, kind, 0)["rows"]]
+        publish(0)
+        app = monitor.application(self.panel, b"example-password")
+        sent, statuses = [], []
+        def post(body, **extra):
+            env = dict(PATH_INFO="/filter", QUERY_STRING="", REQUEST_METHOD="POST", HTTP_X_PANEL="filter",
+                       CONTENT_LENGTH=str(len(body)), HTTP_AUTHORIZATION="Basic " +
+                       base64.b64encode(b"admin:example-password").decode())
+            env["wsgi.input"] = io.BytesIO(body.encode())
+            app({**env, **extra}, lambda status, headers: statuses.append(status[:3]))
+            return statuses[-1]
+        with patch.object(self.panel, "ask_filter", sent.append):
+            good = '{"global_mbps_limit": 5.5, "ban_seconds": 600}'
+            for refused in (dict(HTTP_AUTHORIZATION=""), dict(REQUEST_METHOD="GET"), dict(HTTP_X_PANEL="unban"),
+                            dict(HTTP_SEC_FETCH_SITE="cross-site")):
+                self.assertIn(post(good, **refused), ("401", "403"), refused)
+            for body in ("", "{", "[]", "{}", "5", "["*500, '{"whitelist": 1}', '{"smart_global_enabled": 0}',
+                         '{"ban_seconds": "60"}', '{"ban_seconds": true}', '{"ban_seconds": NaN}',
+                         '{"pause": 1.5}', '{"pause": 60, "ban_seconds": 60}', " "*600 + good):
+                self.assertEqual(post(body), "400", body)
+            self.assertEqual(sent, [])
+            self.assertEqual((post(good), post('{"pause": 900}')), ("204", "204"))
+            self.assertEqual(sent, ["set " + good, "pause 900"])
+            publish(1, config=False)
+            self.assertEqual(post(good), "404")
+        self.assertEqual(journal(), [])
+        # Changes are recorded when the filter confirms them, also those made on the host.
+        publish(2, global_mbps_limit=5.5, paused=t+900)
+        publish(3, paused=t+900)
+        publish(4)
+        self.assertEqual(journal(), [{"paused_until": [t+900, None]},
+                                     {"global_mbps_limit": [3, 5.5], "paused_until": [None, t+900]}])
+        self.assertEqual(journal("problems"), [])
+        # An older filter without settings changes nothing.
+        (self.root / "eth0.json").write_text(json.dumps(sample(t+5)))
+        self.panel.status = self.panel.collect(t+5)
+        with patch.object(self.panel, "ask_filter", sent.append):
+            self.assertEqual(post(good), "404")
+        self.assertEqual(len(journal()), 2)
+
     def test_cpu_episodes(self):
         t = 10000000
         h = health.Health(self.panel.health_path)
