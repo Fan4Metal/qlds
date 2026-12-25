@@ -216,9 +216,10 @@
         <option value="0">Весь период</option>
       </select>
       <div class="switch" id="region" role="group" aria-label="Область карты"><button value="players" aria-pressed="true">Игроки</button><button value="europe">Европа</button><button value="world">Мир</button></div>
+      <button id="mapWide" aria-pressed="false" title="Список окажется под картой">Во всю ширину</button>
       <a id="download" download hidden>Скачать сводку CSV</a>
     </div>
-    <div class="atlas">
+    <div class="atlas" id="atlas">
       <div>
         <div class="map-frame">
           <canvas id="map" tabindex="0" aria-label="Карта игроков, те же города есть в списке. Плюс и минус меняют масштаб, стрелки перемещают карту, Home возвращает к игрокам."></canvas>

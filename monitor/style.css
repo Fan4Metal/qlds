@@ -101,7 +101,16 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
   #map { aspect-ratio: 1.2 }
   .atlas th, .atlas td { padding: 6px }
 }
-@media (max-width: 1100px) { .atlas { grid-template-columns: 100% } }
+#mapWide { border: 1px solid #536375 }
+/* The wide map leaves room on the screen for the beginning of the list below it. */
+@media (min-width: 1101px) {
+  .atlas.big { grid-template-columns: 100% }
+  .big #map { aspect-ratio: auto; height: clamp(420px, calc(100dvh - 260px), 56vw) }
+}
+@media (max-width: 1100px) {
+  .atlas { grid-template-columns: 100% }
+  #mapWide { display: none }
+}
 .legend, .keys { display: flex; align-items: center; gap: 8px 24px; flex-wrap: wrap; padding: 12px 18px; font-size: 13px }
 .legend span::before, .keys span::before { content: ""; display: inline-block; margin-right: 6px; width: 14px; height: 10px; border-radius: 2px; vertical-align: middle; background: var(--key, var(--pass)) }
 .keys { padding-top: 0 }

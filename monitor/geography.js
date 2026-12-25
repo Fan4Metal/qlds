@@ -377,7 +377,19 @@
     ev.preventDefault();
   };
   // The canvas has no size while its tab is hidden: a chosen region is fitted when it opens.
-  window.addEventListener("resize", () => preset ? go(preset) : paint());
+  const refit = () => preset ? go(preset) : map.clientWidth && view(zoom, center);
+  window.addEventListener("resize", refit);
+  function widen(wide) {
+    $("atlas").classList.toggle("big", wide);
+    $("mapWide").setAttribute("aria-pressed", String(wide));
+  }
+  $("mapWide").onclick = () => {
+    const wide = !$("atlas").classList.contains("big");
+    widen(wide);
+    save("mapWide", wide);
+    refit();
+  };
+  widen(saved("mapWide") === true);
 
   const sortUnique = sorting("uniqueSort", uniquePlayers);
   function uniquePlayers() {
