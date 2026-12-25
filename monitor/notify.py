@@ -85,10 +85,15 @@ class Alerts:
     def _servers(self, now, servers):
         for server in servers:
             port, name = server["port"], server["name"]
+            control = server.get("control") or {}
             if server["online"]:
                 self.seen[port] = server["time"], len(server["players"])
                 if port in self.down:
                     yield f"✅ {name} снова на связи, перерыв {duration(server['time'] - self.down.pop(port))}"
+            elif control.get("stopped"):
+                self.seen.pop(port, None)
+            elif control.get("expected"):
+                continue
             # Servers that were already silent when the monitor started are not news.
             elif port in self.seen and port not in self.down:
                 stamp, players = self.seen[port]

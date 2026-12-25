@@ -1,4 +1,5 @@
-"""Private Quake Live dashboard. Reads snapshots. The filter decides itself which requests to accept."""
+"""Private Quake Live dashboard. Reads snapshots. The filter and the service that controls
+the servers decide themselves which requests to accept."""
 import base64
 from collections import deque
 from functools import lru_cache
@@ -27,9 +28,12 @@ SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM"}
 ROOT = Path(__file__).parent
 PLAYERS = Path("/run/ql-players")
 XDP = Path("/run/xdp-rate-monitor")
+CONTROL = Path("/run/qlds-control")
 ARCHIVE = Path("/data/incidents.json")
 CONFIG = Path("/config")
 QLSTATS = "https://qlstats.net/elo/"
+# A server loads the maps and joins Steam before its plugin reports for the first time.
+STARTUP = 120
 
 
 def read(path):
@@ -38,6 +42,12 @@ def read(path):
             return json.loads(f.read(131072))
     except (OSError, ValueError):
         return None
+
+
+def send(path, request):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+        client.settimeout(1)
+        client.sendto(request.encode(), str(path))
 
 
 def fresh(sample, now, ttl):
@@ -138,6 +148,7 @@ class Monitor:
         self.addresses = {}
         self.unbans = {}
         self.filter = None
+        self.actions = []
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -215,13 +226,45 @@ class Monitor:
         code, city, _, _ = self.lookup(ip)
         return ", ".join(filter(None, (city, code if code != "??" else "")))
 
+    def control(self, now):
+        """{port: state, request in progress, last result} from control/control.py, if it runs."""
+        data = read(CONTROL / "servers.json")
+        if not fresh(data, now, 10):
+            self.actions = []
+            return {}
+        self.actions = data["log"]
+        result = {}
+        for port in SERVERS:
+            state, busy = data["states"].get(str(port)), data["busy"].get(str(port))
+            last = next((entry for entry in reversed(data["log"]) if entry["port"] == port), None)
+            stopped = state in ("exited", "created", "missing")
+            # A server silent for one of these reasons has not failed.
+            expected = bool(stopped or busy or last and not last["error"] and now - last["end"] < STARTUP)
+            result[port] = dict(state=state, busy=busy and busy[0], last=last, stopped=stopped, expected=expected,
+                                since=last["end"] if last and not last["error"] else 0)
+        return result
+
+    def command(self, text):
+        """Ask the control service to start, stop or restart a server."""
+        request = re.fullmatch(r"(?:start|stop|restart) ([0-9]{5})", text)
+        if not request or int(request[1]) not in SERVERS:
+            raise ValueError("Unknown request")
+        control = self.control(time.time()).get(int(request[1]))
+        if not control or control["busy"]:
+            return False
+        send(CONTROL / "control.sock", text)
+        return True
+
     def servers(self, now, sources):
         result = []
+        control = self.control(now)
         for port, name in SERVERS.items():
-            row = dict(name=name, port=port, online=False)
+            row = dict(name=name, port=port, online=False, control=control.get(port))
             result.append(row)
             data = read(PLAYERS / f"{port}.json")
-            if not fresh(data, now, 10):
+            # The last snapshot of a stopped or restarted server stays fresh for some seconds.
+            if not fresh(data, now, 10) or row["control"] and (
+                    row["control"]["stopped"] or data["time"] < row["control"]["since"]):
                 self.previous.pop(port, None)
                 # Tell a server that is not running from one that went silent.
                 if fresh(data, now, math.inf):
@@ -279,9 +322,7 @@ class Monitor:
         return True
 
     def ask_filter(self, request):
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
-            client.settimeout(1)
-            client.sendto(request.encode(), str(XDP / (self.iface + ".sock")))
+        send(XDP / (self.iface + ".sock"), request)
 
     def configure(self, body):
         """Ask the filter to pause or to change settings. It checks the values itself."""
@@ -377,6 +418,7 @@ class Monitor:
                 cpu = self.health.update(now, servers)
                 if sample:
                     self.filter_changes(now, sample)
+                self.health.server_actions(now, self.actions)
                 # Record a removal once the filter confirms it.
                 for ip, (asked, names) in list(self.unbans.items()):
                     if sample and sample["time"] > asked and ip not in active:
@@ -501,7 +543,7 @@ def application(monitor, password):
                 start("503 Service Unavailable", headers)
                 return [b""]
             mime = "application/json"
-        elif path in ("/unban", "/filter"):
+        elif path in ("/unban", "/filter", "/server"):
             # Another site can make the browser send the saved password, but not this
             # header: that needs a permission this server never gives.
             if (env["REQUEST_METHOD"] != "POST" or env.get("HTTP_X_PANEL") != path[1:]
@@ -511,12 +553,12 @@ def application(monitor, password):
             length = env.get("CONTENT_LENGTH") or "0"
             text = env["wsgi.input"].read(min(int(length), 512)).decode("ascii", "replace") if length.isdecimal() else ""
             try:
-                done = monitor.unban(text) if path == "/unban" else monitor.configure(text)
+                done = {"/unban": monitor.unban, "/filter": monitor.configure, "/server": monitor.command}[path](text)
                 status = "204 No Content" if done else "404 Not Found"
             except ValueError:
                 status = "400 Bad Request"
             except OSError:
-                logging.exception("Cannot reach the filter")
+                logging.exception("Cannot pass the request on")
                 status = "502 Bad Gateway"
             start(status, headers)
             return [b""]
@@ -534,7 +576,7 @@ def application(monitor, password):
                 return [b""]
             mime = "application/json"
         elif path == "/events":
-            query = re.fullmatch(r"(1|24|168|720)&(all|problems|attack|disconnect|cpu|gap|unban|filter)&([0-9]{1,3})",
+            query = re.fullmatch(r"(1|24|168|720)&(all|problems|attack|disconnect|cpu|gap|unban|filter|server)&([0-9]{1,3})",
                                  env["QUERY_STRING"])
             if not query:
                 start("400 Bad Request", headers)

@@ -479,6 +479,10 @@ Two more data sources are optional, too. Traffic and attacks come from
 [xdp-rate-limit-smart](https://github.com/Fan4Metal/xdp-rate-limit-smart) installed on
 the host, and denied addresses from the geo-blocking rules with `GEOBLOCK_SAMPLE=1`.
 
+The dashboard can also start, stop and restart the game servers. This is off until you
+install a small service on the host: `sudo python3 control/control.py install`. Whoever
+knows the password of the dashboard can then stop the servers.
+
 To turn monitoring off, run `docker compose rm -sf monitor`, set `MONITORING=0` and run
 `docker compose up -d`. The collected history stays in the `monitor-data` volume.
 

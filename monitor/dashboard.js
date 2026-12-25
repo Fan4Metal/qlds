@@ -269,32 +269,86 @@ const playing = s => s.players.filter(p => p.team !== "spectator");
 
 // An empty server restarts itself, a silent one with players is a failure.
 function serverState(s, now) {
+  const control = s.control;
+  if (control?.busy) return ["idle", {start:"Запускается…", stop:"Останавливается…", restart:"Перезапускается…"}[control.busy]];
   if (s.online) {
     const count = playing(s).length;
     if (count) return ["on", "В игре " + count];
     return s.players.length ? ["on", "Только зрители"] : ["idle", "Пусто"];
   }
-  if (s.seen == null) return ["off", "Не запущен"];
+  if (control?.stopped) return ["off", control.state === "missing" ? "Не запущен" : "Остановлен"];
+  if (control?.expected) return ["idle", "Запускается…"];
+  if (s.seen == null) return control?.state ? ["bad", "⚠ Запущен, данных нет"] : ["off", "Не запущен"];
   const since = now - s.seen < 43200 ? clock(s.seen) : stamp(s.seen);
   if (s.left) return ["bad", "⚠ Нет связи с " + since + " · было " + s.left];
   return now - s.seen < 300 ? ["idle", "Перезапускается"] : ["bad", "⚠ Нет данных с " + since];
 }
 
+/* Requests to start, stop or restart a server. The service on the host carries them out,
+   its snapshot shows the progress and the result. */
+const commands = {start:["Запустить", "запустить"], restart:["Перезапустить", "перезапустить"], stop:["Остановить", "остановить"]};
+const serverAsked = new Map();
+
+async function controlServer(s, action) {
+  const now = latest.servers.find(other => other.port === s.port), people = now.online ? now.players.length : 0;
+  const question = action === "start" ? now.control?.state === "missing" && "Первый запуск может загрузить образ и карты." +
+      (latest.xdp?.settings && !latest.xdp.paused_until ? " Фильтр XDP забанит источник загрузки, лучше сначала включить паузу в его параметрах." : "") :
+    people ? "Сейчас на сервере людей: " + people + ". Их отключит сразу, без предупреждения." : "На сервере никого нет.";
+  if (question && !confirm(commands[action][0] + " " + s.name + "? " + question)) return;
+  serverAsked.set(s.port, {time:Date.now(), last:now.control?.last?.id});
+  cards(latest);
+  try {
+    const res = await command("server", action + " " + s.port);
+    if (!res.ok) throw Error(res.status);
+  } catch {
+    serverAsked.set(s.port, {failed:true, time:Date.now()});
+    cards(latest);
+  }
+  refresh();
+}
+
+function serverControls(card, s, now) {
+  const control = s.control, asked = serverAsked.get(s.port), [, actions, note] = card.children;
+  // Accepted, or finished already.
+  if (asked && !asked.failed && (control?.busy || control?.last?.id !== asked.last)) serverAsked.delete(s.port);
+  else if (asked && !asked.failed && Date.now() - asked.time > 8000) serverAsked.set(s.port, {failed:true, time:Date.now()});
+  else if (asked?.failed && Date.now() - asked.time > 20000) serverAsked.delete(s.port);
+  const waiting = serverAsked.has(s.port) && !serverAsked.get(s.port).failed;
+  actions.hidden = !control;
+  for (const button of actions.children) {
+    button.hidden = (button.value === "start") !== !!control?.stopped;
+    button.disabled = !control?.state || !!control.busy || waiting;
+  }
+  const last = control?.last;
+  note.textContent = serverAsked.get(s.port)?.failed ? "Служба управления не ответила" :
+    control && !control.state ? "Docker недоступен" :
+    last?.error && !control.busy && now - last.end < 600 ? "Не удалось " + commands[last.action][1] + ": " + last.error : "";
+}
+
 function cards(data) {
   for (const s of data.servers) {
-    let card = $("card-" + s.port);
-    if (!card) {
-      card = node("button", "");
-      card.id = "card-" + s.port;
-      card.onclick = () => {
+    let box = $("card-" + s.port);
+    if (!box) {
+      box = node("div", "");
+      box.id = "card-" + s.port;
+      const open = node("button", ""), actions = node("div", "", "card-actions");
+      open.onclick = () => {
         $("server").value = s.port;
         players(latest);
         location.hash = "players";
       };
-      $("cards").append(card);
+      for (const [action, [title]] of Object.entries(commands)) {
+        const button = node("button", title);
+        button.value = action;
+        button.onclick = () => controlServer(s, action);
+        actions.append(button);
+      }
+      box.append(open, actions, node("div", "", "card-note warn"));
+      $("cards").append(box);
     }
-    const [state, title] = serverState(s, data.time);
-    card.className = "card " + state;
+    const card = box.firstChild, [state, title] = serverState(s, data.time);
+    box.className = "card " + state;
+    serverControls(box, s, data.time);
     const parts = [node("b", s.name), node("span", title, "state")];
     if (s.online) {
       const pings = playing(s).map(p => p.ping).filter(n => n > 0 && n < 999);
@@ -499,7 +553,7 @@ async function unban(ip, names) {
 const reasons = {timeout:"Тайм-аут", lost:"Потеря соединения", kick:"Исключение",
   quit:"Вышел", unknown:"Причина неизвестна"};
 const kinds = {attack:"Возможная атака", cpu:"Высокая нагрузка", gap:"Сервер замолчал", disconnect:"Отключение", unban:"Бан снят",
-  filter:"Настройка фильтра"};
+  filter:"Настройка фильтра", server:"Управление"};
 
 // The connection before it broke. A snapshot comes every 3 seconds, a shorter silence means nothing.
 function connection(e) {
@@ -519,6 +573,11 @@ function describeEvent(e) {
   }
   if (e.kind === "unban") return "Вручную из панели";
   if (e.kind === "filter") return describeFilter(e);
+  if (e.kind === "server") {
+    const [action, error] = JSON.parse(e.reason);
+    return error ? "Не удалось " + commands[action][1] + ": " + error :
+      {start:"Запущен", stop:"Остановлен", restart:"Перезапущен"}[action] + " из панели";
+  }
   return (e.kind === "cpu" ? "Пик в " + clock(e.peak_at) : e.kind === "gap" ? "Было на сервере " + e.players :
     (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? " · совпало с атакой" : "");
 }
@@ -547,7 +606,9 @@ function eventRow(id, e, full) {
   if (e.steam) tr.cells[3].replaceChildren(nick(e.name, e.steam));
   tr.classList.toggle("nobody", !e.name);
   if (e.kind === "attack") tr.cells[1].classList.add("warn");
-  if (e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) tr.cells[4].classList.add("warn");
+  // What somebody did on purpose is only marked if it failed.
+  const done = ["unban", "filter", "server"].includes(e.kind);
+  if (done ? e.kind === "server" && JSON.parse(e.reason)[1] : e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) tr.cells[4].classList.add("warn");
   if (full && e.host >= 95) tr.cells[5].classList.add("warn");
   if (full && e.core >= 95) tr.cells[6].classList.add("warn");
 }
@@ -576,7 +637,7 @@ async function loadEvents() {
     if (!recent.rows.length) row("recent", ["За сутки проблем не было"], true);
     const c = data.counts;
     const kindCounts = {all:c.total, problems:c.problems, attack:c.attacks, disconnect:c.disconnects,
-      cpu:c.cpu, gap:c.gaps, unban:c.unbans, filter:c.filters};
+      cpu:c.cpu, gap:c.gaps, unban:c.unbans, filter:c.filters, server:c.actions};
     for (const button of $("eventKind").children) {
       button.querySelector("b").textContent = fmt(kindCounts[button.value]);
       button.classList.toggle("none", !kindCounts[button.value]);

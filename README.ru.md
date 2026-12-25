@@ -477,6 +477,11 @@ SSH-сессией, [пропишите его в файле `config`](monitor/R
 [xdp-rate-limit-smart](https://github.com/Fan4Metal/xdp-rate-limit-smart), установленный
 на хосте, а отклонённые адреса даёт геоблокировка с `GEOBLOCK_SAMPLE=1`.
 
+Из панели можно запускать, останавливать и перезапускать игровые серверы. Возможность
+выключена, пока на хосте не установлена небольшая служба:
+`sudo python3 control/control.py install`. После этого остановить серверы сможет каждый,
+кто знает пароль панели.
+
 Для отключения выполните `docker compose rm -sf monitor`, задайте `MONITORING=0`
 и выполните `docker compose up -d`. Накопленная история остаётся в томе `monitor-data`.
 

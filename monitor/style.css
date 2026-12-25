@@ -173,14 +173,20 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 .more { margin-left: auto }
 
 #cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px }
-.card { display: flex; flex-direction: column; gap: 5px; padding: 14px 18px; text-align: left; font-weight: 400; border: 1px solid var(--border); border-left-width: 4px; border-radius: 9px; background: var(--surface) }
+.card { display: flex; flex-direction: column; border: 1px solid var(--border); border-left-width: 4px; border-radius: 9px; background: var(--surface) }
+.card > button { display: flex; flex-direction: column; flex: 1; gap: 5px; padding: 14px 18px; text-align: left; font-weight: 400 }
+.card-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px 14px }
+.card-actions button { min-width: 0; padding: 4px 12px; border: 1px solid #536375; font-size: 13px }
+.card-actions button:disabled { opacity: .5; background: none; cursor: default }
+.card-note { padding: 0 18px 12px; font-size: 13px; overflow-wrap: anywhere }
+.card-note:empty { display: none }
 .card b { font-size: 18px }
 .card .state { margin-bottom: 4px; color: var(--muted) }
 .card.on { border-left-color: var(--ok) }
 .card.on .state { color: var(--ok) }
 .card.bad { border-color: var(--warn) }
 .card.bad .state { color: var(--warn) }
-.card.off { opacity: .6 }
+.card.off > button { opacity: .6 }
 .fact { display: flex; justify-content: space-between; gap: 12px; color: var(--muted) }
 .fact i { font-style: normal; color: var(--text); overflow-wrap: anywhere; text-align: right }
 .fact i.warn { color: var(--warn) }
@@ -235,7 +241,8 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 @media (max-width: 720px) {
   #tabs { order: 1; width: 100%; margin: 0; justify-content: space-between }
   #tabs a { padding: 7px 8px; font-size: 14px }
-  .card { padding: 12px }
+  .card > button { padding: 12px }
+  .card-actions, .card-note { padding: 0 12px 12px }
   .switch { max-width: 100% }
   .switch button { min-width: 0 }
 }

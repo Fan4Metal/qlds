@@ -35,6 +35,7 @@ class MonitorTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         for obj, name, path in [(monitor, "PLAYERS", self.root), (monitor, "XDP", self.root),
+                                (monitor, "CONTROL", self.root / "control"),
                                 (geography, "DENIED", self.root / "denied"),
                                 (geography, "RULES", self.root / "geoblock.conf")]:
             change = patch.object(obj, name, path)
@@ -363,6 +364,84 @@ class MonitorTests(unittest.TestCase):
         with patch.object(self.panel, "ask_filter", sent.append):
             self.assertEqual(post(good), "404")
         self.assertEqual(len(journal()), 2)
+
+    def test_server_control(self):
+        t = time.time()
+        folder = self.root / "control"
+        folder.mkdir()
+        messages = []
+        self.panel.alerts = notify.Alerts(messages.append)
+        def publish(offset, state="running", busy=None, log=(), players=2, game=None, service=True):
+            """`game` is the time of the last snapshot of the game, now by default."""
+            game = offset if game is None else game
+            (self.root / "27960.json").write_text(json.dumps(dict(
+                time=t+game, rx=0, tx=0, players=[dict(steam=f"7656119800000000{i}", name=f"Nick{i}", ip=f"192.0.2.{i}",
+                                                       team="free", ping=9) for i in range(players)])))
+            if service:
+                (folder / "servers.json").write_text(json.dumps(dict(
+                    time=t+offset, states={"27960": state, "27961": "missing"}, busy={"27960": busy} if busy else {},
+                    log=[dict(id=i, time=t+at, end=t+at+1, port=27960, action=action, error=error)
+                         for i, (at, action, error) in enumerate(log)])))
+            self.panel.status = self.panel.collect(t+offset)
+            return self.panel.status["servers"][0]
+        def journal(kind):
+            return [(r["kind"], r["reason"] and json.loads(r["reason"])) for r in
+                    health.timeline(self.panel.health_path, t+900, 1, kind, 0)["rows"]]
+
+        self.assertIsNone(publish(0, service=False)["control"])
+        app = monitor.application(self.panel, b"example-password")
+        sent, statuses = [], []
+        def post(body, **extra):
+            env = dict(PATH_INFO="/server", QUERY_STRING="", REQUEST_METHOD="POST", HTTP_X_PANEL="server",
+                       CONTENT_LENGTH=str(len(body)), HTTP_AUTHORIZATION="Basic " +
+                       base64.b64encode(b"admin:example-password").decode())
+            env["wsgi.input"] = io.BytesIO(body.encode())
+            app({**env, **extra}, lambda status, headers: statuses.append(status[:3]))
+            return statuses[-1]
+        with patch.object(monitor, "send", lambda path, text: sent.append((path.name, text))), \
+             patch.object(monitor.time, "time", lambda: t+3):
+            self.assertEqual(post("stop 27960"), "404")
+            server = publish(3)
+            self.assertEqual((server["online"], server["control"]["state"], server["control"]["expected"]),
+                             (True, "running", False))
+            for refused in (dict(HTTP_AUTHORIZATION=""), dict(REQUEST_METHOD="GET"), dict(HTTP_X_PANEL="filter"),
+                            dict(HTTP_SEC_FETCH_SITE="cross-site")):
+                self.assertIn(post("stop 27960", **refused), ("401", "403"), refused)
+            for body in ("", "stop", "stop 6379", "stop 27964", "kill 27960", "stop 27960 27961", "stop 27960\n"):
+                self.assertEqual(post(body), "400", body)
+            self.assertEqual(sent, [])
+            self.assertEqual((post("stop 27960"), post("start 27961")), ("204", "204"))
+            self.assertEqual(sent, [("control.sock", "stop 27960"), ("control.sock", "start 27961")])
+            publish(3, busy=["stop", t+3])
+            self.assertEqual(post("restart 27960"), "404")
+
+        # Stopped with people on it: offline at once, neither a failure nor an alert.
+        stop = (3, "stop", None)
+        server = publish(5, "exited", log=[stop], game=3)
+        self.assertEqual((server["online"], server["control"]["stopped"], server["left"]), (False, True, 2))
+        publish(400, "exited", log=[stop], game=3)
+        self.assertEqual((journal("gap"), messages), ([], []))
+        # Started, then restarted with people on it.
+        log = [stop, (400, "start", None)]
+        self.assertTrue(publish(403, log=log, game=3)["control"]["expected"])
+        self.assertTrue(publish(430, log=log)["online"])
+        log.append((440, "restart", None))
+        # The snapshot of the previous process is fresh, but says nothing about the new one.
+        self.assertFalse(publish(442, log=log, game=439)["online"])
+        self.assertTrue(publish(455, log=log, game=439)["control"]["expected"])
+        self.assertEqual((journal("gap"), messages), ([], []))
+        # It never came back, that is a failure.
+        publish(600, log=log, game=439)
+        self.assertEqual(len(messages), 1)
+        self.assertIn("не отвечает", messages[0])
+        log.append((610, "start", "port is already allocated"))
+        publish(612, log=log, game=439)
+        self.assertEqual(journal("server"), [("server", [action, error]) for _, action, error in reversed(log)])
+        self.assertEqual(journal("problems"), [])
+        # A silent server without any request is still a failure.
+        publish(700, log=log)
+        publish(712, log=log, game=700)
+        self.assertEqual(journal("gap"), [("gap", None)])
 
     def test_cpu_episodes(self):
         t = 10000000

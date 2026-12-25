@@ -145,7 +145,7 @@ class Health:
                 self.servers.pop(port)
             # An empty server restarts itself (sv_idleExit), so its gaps are
             # routine and would push real events out of the bounded log.
-            if prev and prev[1]:
+            if prev and prev[1] and not (server.get("control") or {}).get("expected"):
                 self.db.execute("""
                     INSERT OR IGNORE INTO events(id,kind,start,end,port,host,core,players)
                     VALUES (?, 'gap', ?, ?, ?, ?, ?, ?)
@@ -191,6 +191,16 @@ class Health:
             self.db.execute("INSERT OR IGNORE INTO events(id,kind,start,end,reason) VALUES (?, 'filter', ?, ?, ?)",
                             (f"filter:{now}", now, now, json.dumps(changes)))
 
+    def server_actions(self, now, actions):
+        """Finished requests to start, stop or restart a server. They are repeated for a while."""
+        with self.db:
+            for entry in actions:
+                if now - entry["end"] < 86400:
+                    self.db.execute("""INSERT OR IGNORE INTO events(id,kind,start,end,port,reason)
+                                       VALUES (?, 'server', ?, ?, ?, ?)""",
+                                    (f"server:{entry['id']}", entry["time"], entry["end"], entry["port"],
+                                     json.dumps([entry["action"], entry["error"]])))
+
     def update(self, now, servers):
         with self.db:
             if now - self.last_time >= 1 or now < self.last_time:
@@ -212,9 +222,9 @@ class Health:
 # A client that lost its connection is dropped only after a timeout.
 AFTERMATH = 60
 LOST = "reason IN ('timeout','lost')"
-KINDS = {"all": "1", "problems": f"(kind NOT IN ('disconnect','unban','filter') OR {LOST})",
+KINDS = {"all": "1", "problems": f"(kind NOT IN ('disconnect','unban','filter','server') OR {LOST})",
          "attack": "0", "disconnect": "kind='disconnect'", "cpu": "kind='cpu'", "gap": "kind='gap'",
-         "unban": "kind='unban'", "filter": "kind='filter'"}
+         "unban": "kind='unban'", "filter": "kind='filter'", "server": "kind='server'"}
 
 
 def marks(path, since, until, incidents):
@@ -257,6 +267,7 @@ def timeline(path, now, hours, kind, page, incidents=()):
                    count(CASE WHEN kind='cpu' THEN 1 END) AS cpu,
                    count(CASE WHEN kind='unban' THEN 1 END) AS unbans,
                    count(CASE WHEN kind='filter' THEN 1 END) AS filters,
+                   count(CASE WHEN kind='server' THEN 1 END) AS actions,
                    count(CASE WHEN kind='disconnect' THEN 1 END) AS disconnects,
                    count(CASE WHEN reason='timeout' THEN 1 END) AS timeouts,
                    count(CASE WHEN kind='gap' THEN 1 END) AS gaps,

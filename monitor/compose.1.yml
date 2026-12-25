@@ -21,6 +21,7 @@ services:
       - players:/run/ql-players:ro
       - /run/xdp-rate-monitor:/run/xdp-rate-monitor:ro
       - /run/qlds-geoblock:/run/qlds-geoblock:ro
+      - /run/qlds-control:/run/qlds-control:ro
       - ./geoblock/geoblock.conf:/config-geoblock/geoblock.conf:ro
       - ./monitor-local:/config:ro
       - monitor-data:/data
