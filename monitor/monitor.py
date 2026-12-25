@@ -45,6 +45,21 @@ def fresh(sample, now, ttl):
             and -1 <= now - sample["time"] <= ttl)
 
 
+def download_rate():
+    """Bytes per second for our own downloads, so that the filter does not ban their
+    source: half of what it allows one address. None without a filter."""
+    paths = list(XDP.glob("*.json"))
+    if not paths:
+        return None
+    limits = [1_000_000]
+    for path in paths:
+        # An older filter does not tell its settings, assume the strict ones from its guide.
+        settings = (read(path) or {}).get("settings") or {}
+        limits.append(settings.get("smart_ban_min_mbps", .25) * 125000 / 2)
+        limits.append(settings.get("smart_ban_min_pps", 350) * 1000 / 2)
+    return min(limit for limit in limits if limit > 0)
+
+
 class Detector:
     """Hysteresis on aggregate rates, independent of automatic ban decisions."""
     def __init__(self, mbps, pps, archive):
@@ -601,7 +616,7 @@ if __name__ == "__main__":
     monitor.telegram_error = telegram_error
     app = application(monitor, password(ARCHIVE.parent, CONFIG))
     if auto:
-        threading.Thread(target=maintain_city, args=(ARCHIVE.parent, current, monitor.geo_updates),
+        threading.Thread(target=maintain_city, args=(ARCHIVE.parent, current, monitor.geo_updates, download_rate),
                          daemon=True).start()
     if telegram:
         threading.Thread(target=telegram.run, daemon=True).start()

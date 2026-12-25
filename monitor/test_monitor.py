@@ -131,11 +131,71 @@ class MonitorTests(unittest.TestCase):
     def test_broken_geo_download_preserves_previous_file(self):
         old = self.root / "city-2025-12.mmdb"
         old.write_bytes(b"old")
-        with patch.object(bootstrap, "urlopen", return_value=io.BytesIO(gzip.compress(b"broken"))), \
+        response = io.BytesIO(gzip.compress(b"broken"))
+        response.headers = {}
+        with patch.object(bootstrap, "build_opener", lambda *args: SimpleNamespace(open=lambda *a, **k: response)), \
              patch.object(bootstrap, "open_city", side_effect=ValueError()):
             with self.assertRaises(ValueError):
                 bootstrap.download_city(self.root, "2026-01")
         self.assertEqual(list(self.root.iterdir()), [old])
+
+    def test_geo_download_is_slow_and_resumes(self):
+        content = os.urandom(50000)
+        clock, sleeps, requests = [100.0], [], []
+        def sleep(seconds):
+            sleeps.append(seconds)
+            clock[0] += seconds
+        class Response(io.BytesIO):
+            status, headers = 200, {"Content-Length": "50000", "ETag": '"1"'}
+        def fetch(request, timeout):
+            requests.append(request.headers)
+            start = int(request.headers.get("Range", "bytes=0-")[6:-1])
+            # Every connection breaks after 20000 bytes.
+            response = Response(content[start:start+20000])
+            response.status = 206 if start else 200
+            return response
+        fake = SimpleNamespace(sleep=sleep, monotonic=lambda: clock[0])
+        def load(rate, open=fetch):
+            result = b""
+            with patch.object(bootstrap, "time", fake), \
+                 patch.object(bootstrap, "build_opener", lambda *args: SimpleNamespace(open=open)), \
+                 bootstrap.Download("https://example.com/", lambda: rate) as download:
+                while chunk := download.read(131072):
+                    result += chunk
+            return result
+        with self.assertLogs(level="WARNING") as logs:
+            self.assertEqual(load(10000), content)
+        self.assertEqual(len(logs.records), 2)
+        self.assertEqual([(r.get("Range"), r.get("If-range")) for r in requests],
+                         [(None, None), ("bytes=20000-", '"1"'), ("bytes=40000-", '"1"')])
+        # Five seconds for the bytes and two waits of a minute.
+        self.assertAlmostEqual(clock[0], 225, places=3)
+        self.assertLess(max(s for s in sleeps if s != 60), .5)
+        # A missing release is reported at once, a lasting failure in the end.
+        def missing(request, timeout):
+            raise HTTPError("https://example.com/", 404, "", {}, None)
+        del sleeps[:]
+        with self.assertRaises(HTTPError):
+            load(None, missing)
+        self.assertEqual(sleeps, [])
+        def banned(request, timeout):
+            if "Range" in request.headers:
+                raise TimeoutError()
+            return fetch(request, timeout)
+        with self.assertRaises(TimeoutError), self.assertLogs(level="WARNING"):
+            load(None, banned)
+        self.assertEqual(sleeps, [60, 120, 240, 480, 960, 1920])
+
+    def test_download_rate_follows_the_filter(self):
+        self.assertIsNone(monitor.download_rate())
+        path = self.root / "eth0.json"
+        for settings, rate in ((None, 15625), (dict(smart_ban_min_mbps=3, smart_ban_min_pps=0), 187500),
+                               (dict(smart_ban_min_mbps=0, smart_ban_min_pps=200), 100000),
+                               (dict(smart_ban_min_mbps=900, smart_ban_min_pps=0), 1000000)):
+            path.write_text(json.dumps(dict(sample(1), settings=settings)))
+            self.assertEqual(monitor.download_rate(), rate)
+        path.write_text("{")
+        self.assertEqual(monitor.download_rate(), 15625)
 
     def test_disconnect_hook(self):
         class Plugin:
