@@ -5,15 +5,15 @@ const attackView = $("attack");
 let attackStart = null, attackTimer;
 // The report shows all of the attack, there is nothing to scroll to.
 const drawAttack = timeChart($("attackChart"), () => {});
-const volume = mb => mb >= 1000 ? fmt(mb / 1000, 1, " ГБ") : fmt(mb, 0, " МБ");
+const volume = mb => mb >= 1000 ? fmt(mb / 1000, 1, tr(" ГБ")) : fmt(mb, 0, tr(" МБ"));
 
 function openAttack(start) {
   attackStart = start;
   // An older report does not bring the line about the last attack back.
   save("attackSeen", Math.max(start, saved("attackSeen") || 0));
   if (latest) attackNews(latest);
-  show("attackTime", new Date(start * 1000).toLocaleString("ru-RU", {dateStyle:"long", timeStyle:"medium"}));
-  show("attackNote", "Загрузка…");
+  show("attackTime", new Date(start * 1000).toLocaleString(LOCALE, {dateStyle:"long", timeStyle:"medium"}));
+  show("attackNote", tr("Загрузка…"));
   $("attackBody").hidden = true;
   if (!attackView.open) attackView.showModal();
   attackView.scrollTop = 0;
@@ -27,7 +27,7 @@ async function loadAttack() {
   try {
     const res = await fetch("/attack?" + Math.floor(start), {signal: AbortSignal.timeout(10000)});
     if (start !== attackStart) return;
-    if (res.status === 404) return show("attackNote", "Запись об этой атаке уже удалена: хранятся последние 100");
+    if (res.status === 404) return show("attackNote", tr("Запись об этой атаке уже удалена: хранятся последние 100"));
     if (!res.ok) throw Error(res.status);
     const data = await res.json();
     if (start !== attackStart) return;
@@ -35,7 +35,7 @@ async function loadAttack() {
     if (data.active) again = 3000;
   } catch {
     if (start !== attackStart) return;
-    show("attackNote", "Отчёт временно недоступен");
+    show("attackNote", tr("Отчёт временно недоступен"));
     again = 3000;
   }
   if (again) attackTimer = setTimeout(loadAttack, again);
@@ -44,46 +44,46 @@ async function loadAttack() {
 function attackReport(e) {
   const least = e.partial ? "≥ " : "", seconds = Math.max(1, e.end - e.start);
   const day = t => new Date(t * 1000).toDateString();
-  show("attackTime", new Date(e.start * 1000).toLocaleString("ru-RU", {dateStyle:"long", timeStyle:"medium"}) + " – " +
+  show("attackTime", new Date(e.start * 1000).toLocaleString(LOCALE, {dateStyle:"long", timeStyle:"medium"}) + " – " +
     (day(e.start) === day(e.end) ? clock(e.end) : stamp(e.end)));
-  show("attackNote", [e.active ? "Атака ещё идёт, отчёт обновляется" : "",
-    e.interrupted ? "Наблюдение прервано: данные фильтра пропали до конца атаки" : "",
-    e.dry_run ? "Фильтр был в режиме симуляции, трафик не блокировался" : ""].filter(Boolean).join(". "));
+  show("attackNote", [e.active ? tr("Атака ещё идёт, отчёт обновляется") : "",
+    e.interrupted ? tr("Наблюдение прервано: данные фильтра пропали до конца атаки") : "",
+    e.dry_run ? tr("Фильтр был в режиме симуляции, трафик не блокировался") : ""].filter(Boolean).join(". "));
   show("attackLong", exactTime(Math.round(seconds)));
-  show("attackEnd", e.active ? "идёт сейчас" : "");
-  show("attackPeak", least + fmt(e.peak_mbps, 1, " Мбит/с"));
+  show("attackEnd", e.active ? tr("идёт сейчас") : "");
+  show("attackPeak", least + fmt(e.peak_mbps, 1, tr(" Мбит/с")));
   show("attackPps", least + fmt(e.peak_pps, 0, " PPS"));
   show("attackVolume", least + volume(e.megabytes));
-  show("attackMean", "в среднем " + least + fmt(e.megabytes * 8 / seconds, 1, " Мбит/с"));
+  show("attackMean", tr("в среднем ") + least + fmt(e.megabytes * 8 / seconds, 1, tr(" Мбит/с")));
   show("attackDropped", e.partial ? "—" : percent(ratio(e.dropped, e.packets)));
-  show("attackPackets", e.partial ? "фильтр не считал" : fmt(e.dropped) + " из " + fmt(e.packets) + " пакетов");
+  show("attackPackets", e.partial ? tr("фильтр не считал") : fmt(e.dropped) + tr(" из ") + fmt(e.packets) + tr(" пакетов"));
   const countries = Object.entries(e.countries || {}).sort((a, b) => b[1] - a[1]);
   show("attackBans", fmt(e.bans));
-  show("attackPlaces", countries.length ? "стран " + fmt(countries.length) + ", городов " + fmt(e.city_count) : "");
+  show("attackPlaces", countries.length ? tr("стран ") + fmt(countries.length) + tr(", городов ") + fmt(e.city_count) : "");
   const lost = e.lost.reduce((sum, [, n]) => sum + n, 0);
   show("attackLost", fmt(lost));
   $("attackLost").className = lost ? "warn" : "";
-  show("attackServers", lost ? e.lost.map(([port, n]) => serverName(port) + " " + n).join(", ") : "никто");
+  show("attackServers", lost ? e.lost.map(([port, n]) => serverName(port) + " " + n).join(", ") : tr("никто"));
 
-  const at = metric === "pps" ? 3 : 1, unit = metric === "pps" ? " PPS" : " Мбит/с", digits = metric === "pps" ? 0 : 1;
+  const at = metric === "pps" ? 3 : 1, unit = metric === "pps" ? " PPS" : tr(" Мбит/с"), digits = metric === "pps" ? 0 : 1;
   const points = e.points.map(p => [p[0], p[at], p[at + 1]]);
   drawAttack({points, from: Math.min(e.start, points[0]?.[0] ?? e.start), to: Math.max(e.end, points.at(-1)?.[0] ?? e.end),
-    title:unit.trim(), empty:"Ход атаки не записан", floor:1, gap:e.step * 3.5, format: n => fmt(n, digits, unit),
-    series:[{name:"пропущено", color:color("--pass")}, {name:"отброшено", color:color("--drop")}],
+    title:unit.trim(), empty:tr("Ход атаки не записан"), floor:1, gap:e.step * 3.5, format: n => fmt(n, digits, unit),
+    series:[{name:tr("пропущено"), color:color("--pass")}, {name:tr("отброшено"), color:color("--drop")}],
     limit: latest?.limits[metric === "pps" ? 1 : 0],
-    notes: p => p[2] == null ? [] : ["Всего " + fmt(p[1] + p[2], digits, unit)]});
-  show("attackCoarse", e.coarse ? "Точки — пики минут: посекундный ход этой атаки не записан." : "");
+    notes: p => p[2] == null ? [] : [tr("Всего ") + fmt(p[1] + p[2], digits, unit)]});
+  show("attackCoarse", e.coarse ? tr("Точки — пики минут: посекундный ход этой атаки не записан.") : "");
   const i = e.impact, change = i?.before != null && i.least != null;
-  show("attackImpact", [change ? "Игроков перед атакой " + i.before + ", наименьшее во время неё " + i.least : "",
-    i?.cpu != null ? "CPU хоста до " + percent(i.cpu) + ", самое занятое ядро до " + percent(i.core) : ""].filter(Boolean).join(" · "));
+  show("attackImpact", [change ? tr("Игроков перед атакой ") + i.before + tr(", наименьшее во время неё ") + i.least : "",
+    i?.cpu != null ? tr("CPU хоста до ") + percent(i.cpu) + tr(", самое занятое ядро до ") + percent(i.core) : ""].filter(Boolean).join(" · "));
 
   $("attackFrom").hidden = !countries.length;
-  show("attackOrigin", countries.length ? "Доля от числа забаненных адресов. Место определено по базе IP и может быть неточным." :
-    e.bans ? "Страны этой атаки не записаны: она была до обновления панели." : "Баны не выдавались, поэтому страны неизвестны.");
+  show("attackOrigin", countries.length ? tr("Доля от числа забаненных адресов. Место определено по базе IP и может быть неточным.") :
+    e.bans ? tr("Страны этой атаки не записаны: она была до обновления панели.") : tr("Баны не выдавались, поэтому страны неизвестны."));
   if (countries.length) {
     const total = countries.reduce((sum, [, n]) => sum + n, 0);
-    originRows("attackCountries", countries.slice(0, 8).map(([cc, n]) => [regionName(cc), n]), total, countries.length, "Другие страны");
-    originRows("attackCities", e.cities.slice(0, 8).map(([cc, city, n]) => [cityLabel(cc, city), n]), total, e.city_count, "Другие города");
+    originRows("attackCountries", countries.slice(0, 8).map(([cc, n]) => [regionName(cc), n]), total, countries.length, tr("Другие страны"));
+    originRows("attackCities", e.cities.slice(0, 8).map(([cc, city, n]) => [cityLabel(cc, city), n]), total, e.city_count, tr("Другие города"));
   }
   // Drawn hidden, the chart would have no size.
   if ($("attackBody").hidden) {
@@ -97,8 +97,8 @@ function attackNews(data) {
   const e = data.last_attack;
   $("news").hidden = !e || data.alert?.confirmed || (saved("attackSeen") || 0) >= e.start;
   if ($("news").hidden) return;
-  show("newsText", [(e.interrupted ? "Наблюдение за атакой прервано в " : "Атака закончилась в ") + clock(e.end),
-    "длилась " + exactTime(Math.max(1, Math.round(e.end - e.start))), "пик " + fmt(e.peak_mbps, 1, " Мбит/с"),
+  show("newsText", [(e.interrupted ? tr("Наблюдение за атакой прервано в ") : tr("Атака закончилась в ")) + clock(e.end),
+    tr("длилась ") + exactTime(Math.max(1, Math.round(e.end - e.start))), tr("пик ") + fmt(e.peak_mbps, 1, tr(" Мбит/с")),
     ...attackOrigins(e.countries || {})].join(" · "));
   $("newsOpen").onclick = () => openAttack(e.start);
   $("newsClose").onclick = () => {

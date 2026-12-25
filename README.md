@@ -490,6 +490,7 @@ the servers do not depend on it.
 - a journal of possible attacks, CPU saturation and lost connections;
 - unique players and their geography, with an anonymous CSV summary;
 - optional Telegram messages about attacks, silent servers and mass disconnects.
+- English and Russian interface, switched in the header.
 
 To enable it, set `MONITORING=1` in `.env` and start the project again. This
 recreates the running game servers once, so do it between matches.

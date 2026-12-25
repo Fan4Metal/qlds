@@ -2,15 +2,15 @@
 const $ = id => document.getElementById(id);
 const show = (id, value) => { $(id).textContent = value; };
 const fmt = (n, digits = 0, unit = "") => n == null ? "—" :
-  n.toLocaleString("ru-RU", {maximumFractionDigits: digits}) + unit;
+  n.toLocaleString(LOCALE, {maximumFractionDigits: digits}) + unit;
 const percent = n => fmt(n, 1, "%");
-const clock = t => new Date(t * 1000).toLocaleTimeString("ru-RU");
-const stamp = t => new Date(t * 1000).toLocaleString("ru-RU");
+const clock = t => new Date(t * 1000).toLocaleTimeString(LOCALE);
+const stamp = t => new Date(t * 1000).toLocaleString(LOCALE);
 // Day and minute, with the year only when it is another one.
-const brief = t => new Date(t * 1000).toLocaleString("ru-RU", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit",
+const brief = t => new Date(t * 1000).toLocaleString(LOCALE, {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit",
   ...(new Date(t * 1000).getFullYear() === new Date().getFullYear() ? {} : {year:"numeric"})});
 const ratio = (count, total) => total ? 100 * count / total : null;
-const size = bytes => bytes < 2**30 ? fmt(bytes / 2**20, 0, " МБ") : fmt(bytes / 2**30, 1, " ГБ");
+const size = bytes => bytes < 2**30 ? fmt(bytes / 2**20, 0, tr(" МБ")) : fmt(bytes / 2**30, 1, tr(" ГБ"));
 const HIGH_PING = 120;
 // Choices kept in this browser.
 function saved(key) {
@@ -21,17 +21,17 @@ function save(key, value) {
 }
 
 function row(id, columns, empty = false) {
-  const tr = $(id).insertRow();
-  for (const text of columns) tr.insertCell().textContent = text;
-  if (empty) tr.cells[0].colSpan = 8;
-  else dress(tr, id);
-  return tr;
+  const line = $(id).insertRow();
+  for (const text of columns) line.insertCell().textContent = text;
+  if (empty) line.cells[0].colSpan = 8;
+  else dress(line, id);
+  return line;
 }
 
 // The classes of a column (num, mono, wide) are named once, in its header.
-function dress(tr, id) {
+function dress(line, id) {
   const head = $(id).closest("table").tHead.rows[0].cells;
-  Array.from(tr.cells).forEach((cell, i) => { cell.className = head[i].className; });
+  Array.from(line.cells).forEach((cell, i) => { cell.className = head[i].className; });
 }
 
 /* Sorting by the headers of a list. The first click sorts, numbers from the largest,
@@ -67,7 +67,7 @@ function sorting(id, redraw) {
       const x = a[order.key], y = b[order.key];
       // Missing values stay at the bottom in both directions.
       if (none(x) || none(y)) return none(x) - none(y);
-      return sign * (digits ? x - y : String(x).localeCompare(String(y), "ru", {numeric:true}));
+      return sign * (digits ? x - y : String(x).localeCompare(String(y), LANG, {numeric:true}));
     });
   };
 }
@@ -152,7 +152,7 @@ function controls() {
 // One line about a yellow mark: when, who, where and why.
 function lostEvent(e) {
   const line = node("div", clock(e.start) + " ");
-  line.append(e.kind === "gap" ? node("b", "Сервер замолчал") : nick(e.name, e.steam),
+  line.append(e.kind === "gap" ? node("b", tr("Сервер замолчал")) : nick(e.name, e.steam),
     " · " + serverName(e.port) + " · " + describeEvent(e));
   return line;
 }
@@ -179,7 +179,7 @@ function plot() {
   const partial = stored && stored.key !== key && (stored.since > from || stored.until < to - 60);
   $("charts").classList.toggle("loading", !ready || !stored || partial);
   const middle = t => Math.min(latest.time, t + stored.step / 2);
-  const date = t => new Date(t * 1000).toLocaleDateString("ru-RU");
+  const date = t => new Date(t * 1000).toLocaleDateString(LOCALE);
   const days = range && (date(from) !== date(latest.time) || date(to) !== date(latest.time)) ?
     " · " + [...new Set([date(from), date(to)])].join(" – ") : "";
   const marks = stored?.marks;
@@ -187,7 +187,7 @@ function plot() {
     ({start, kind, port, name, reason, players, steam, ping, ping_max, silent,
       attack: marks.attacks.some(([a, b]) => a <= start && start <= b + 60)}));
 
-  const unit = metric === "pps" ? " PPS" : " Мбит/с", digits = metric === "pps" ? 0 : 2;
+  const unit = metric === "pps" ? " PPS" : tr(" Мбит/с"), digits = metric === "pps" ? 0 : 2;
   // The short periods come from the memory of the panel. What it does not have after
   // a restart is filled with the stored minutes.
   const since = live => live[0]?.[0] ?? Infinity;
@@ -196,18 +196,18 @@ function plot() {
   const reach = stored && !(short && since(latest.points) <= from + 60) ? stored.step / 2 : 0, attacks = marks?.attacks;
   $("calm").disabled = !attacks?.some(([a, b]) => b >= from && a <= to);
   const notes = t => (attacks || []).filter(([a, b]) => a - reach <= t && t <= b + reach)
-    .map(([a, b, mbps, pps]) => "⚠ Возможная атака " + clock(a) + "–" + clock(b) + ", пик " +
+    .map(([a, b, mbps, pps]) => tr("⚠ Возможная атака ") + clock(a) + "–" + clock(b) + tr(", пик ") +
       fmt(metric === "pps" ? pps : mbps, metric === "pps" ? 0 : 1, unit));
 
   if (ready) {
     const old = (stored?.traffic || []).map(p => [middle(p[0]), p[1], p[2]]);
     const points = short ? fill(old, latest.points.map(p => [p[0], p[2], p[3]])) : old;
-    drawTraffic({points, from, to, title:unit.trim() + days, empty:"Нет данных XDP", floor:1,
-      series:[{name:"пропущено", color:color("--pass")}, {name:"отброшено", color:color("--drop")}],
+    drawTraffic({points, from, to, title:unit.trim() + days, empty:tr("Нет данных XDP"), floor:1,
+      series:[{name:tr("пропущено"), color:color("--pass")}, {name:tr("отброшено"), color:color("--drop")}],
       gap: short ? Math.max(period === "1h" ? 21 : 4, (latest.xdp?.interval || 1) * 3) : stored.step * 1.6,
       early: short && early(latest.points), format: n => fmt(n, digits, unit), limit: latest.limits[metric === "pps" ? 1 : 0],
       attacks, reach, calm, lost, event: lostEvent,
-      notes: p => [...(p[2] == null ? [] : ["Всего " + fmt(p[1] + p[2], digits, unit)]), ...notes(p[0])]});
+      notes: p => [...(p[2] == null ? [] : [tr("Всего ") + fmt(p[1] + p[2], digits, unit)]), ...notes(p[0])]});
   }
   if (stored) {
     // Servers that are not running are left out unless somebody played there at that time.
@@ -220,10 +220,10 @@ function plot() {
     // Minutes since the last load of the history are not known yet, they are not a gap.
     const gap = stored.step * 1.6, last = points.at(-1)?.[0], unknown = Math.max(0, to - stored.until);
     if (short && live.length) points.push([to, ...split(Object.fromEntries(live.map(s => [s.port, playing(s).length])))]);
-    drawOnline({points, from, to, title:"Игроки" + days, empty:"История ещё не накоплена", floor:5,
+    drawOnline({points, from, to, title:tr("Игроки") + days, empty:tr("История ещё не накоплена"), floor:5,
       series: shown.map(s => ({name:s.name, color:color(s.color)})),
       gap: short ? gap + unknown : gap, early: short && last && [last, gap], format:n => fmt(n), attacks,
-      notes: p => ["Всего " + p.slice(1).reduce((a, b) => a + b, 0)]});
+      notes: p => [tr("Всего ") + p.slice(1).reduce((a, b) => a + b, 0)]});
   }
 
   // Every second for the shortest period, stored minutes for the others.
@@ -232,12 +232,12 @@ function plot() {
   if (live ? latest.key === key : stored) {
     const old = (stored?.load || []).map(([t, ...values]) => [middle(t), ...values]);
     const load = live ? fill(old, latest.load) : old;
-    const view = {from, to, empty:"История ещё не накоплена", floor:100, lines:true, format:percent,
+    const view = {from, to, empty:tr("История ещё не накоплена"), floor:100, lines:true, format:percent,
       gap: live ? 4 : stored.step * 1.6, early: live && early(latest.load), attacks};
     drawCpu({...view, title:"CPU, %" + days, points: load.filter(p => p[1] != null).map(p => p.slice(0, 3)),
-      series:[{name:"весь сервер", color:color("--pass")}, {name:"самое занятое ядро", color:color("--core")}]});
-    drawRam({...view, title:"Память, %" + days, points: load.filter(p => p[3] != null).map(p => [p[0], p[3]]),
-      series:[{name:"занято", color:color("--input")}]});
+      series:[{name:tr("весь сервер"), color:color("--pass")}, {name:tr("самое занятое ядро"), color:color("--core")}]});
+    drawRam({...view, title:tr("Память, %") + days, points: load.filter(p => p[3] != null).map(p => [p[0], p[3]]),
+      series:[{name:tr("занято"), color:color("--input")}]});
   }
 }
 
@@ -272,31 +272,31 @@ const playing = s => s.players.filter(p => p.team !== "spectator");
 // An empty server gets time to come back, a silent one with players is a failure.
 function serverState(s, now) {
   const control = s.control;
-  if (control?.busy) return ["idle", {start:"Запускается…", stop:"Останавливается…", restart:"Перезапускается…"}[control.busy]];
+  if (control?.busy) return ["idle", {start:tr("Запускается…"), stop:tr("Останавливается…"), restart:tr("Перезапускается…")}[control.busy]];
   if (s.online) {
     const count = playing(s).length;
-    if (count) return ["on", "В игре " + count];
-    return s.players.length ? ["on", "Только зрители"] : ["idle", "Пусто"];
+    if (count) return ["on", tr("В игре ") + count];
+    return s.players.length ? ["on", tr("Только зрители")] : ["idle", tr("Пусто")];
   }
-  if (control?.stopped) return ["off", control.state === "missing" ? "Не запущен" : "Остановлен"];
-  if (control?.expected) return ["idle", "Запускается…"];
-  if (s.seen == null) return control?.state ? ["bad", "⚠ Запущен, данных нет"] : ["off", "Не запущен"];
+  if (control?.stopped) return ["off", control.state === "missing" ? tr("Не запущен") : tr("Остановлен")];
+  if (control?.expected) return ["idle", tr("Запускается…")];
+  if (s.seen == null) return control?.state ? ["bad", tr("⚠ Запущен, данных нет")] : ["off", tr("Не запущен")];
   const since = now - s.seen < 43200 ? clock(s.seen) : stamp(s.seen);
-  if (s.left) return ["bad", "⚠ Нет связи с " + since + " · было " + s.left];
-  return now - s.seen < 300 ? ["idle", "Перезапускается"] : ["bad", "⚠ Нет данных с " + since];
+  if (s.left) return ["bad", tr("⚠ Нет связи с ") + since + tr(" · было ") + s.left];
+  return now - s.seen < 300 ? ["idle", tr("Перезапускается")] : ["bad", tr("⚠ Нет данных с ") + since];
 }
 
 /* Requests to start, stop or restart a server. The service on the host carries them out,
    its snapshot shows the progress and the result. */
-const commands = {start:["Запустить", "запустить"], restart:["Перезапустить", "перезапустить"], stop:["Остановить", "остановить"]};
+const commands = {start:[tr("Запустить"), tr("запустить")], restart:[tr("Перезапустить"), tr("перезапустить")], stop:[tr("Остановить"), tr("остановить")]};
 const serverAsked = new Map();
 
 async function controlServer(s, action, source) {
   const now = latest.servers.find(other => other.port === s.port), people = now.online ? now.players.length : 0;
   const question = action === "start" ? now.control?.state === "missing" &&
-      (source ? "Настройки и пароли скопируются с " + source.name + ", в названии режим сменится на " + s.name + ". " : "") +
-      "Первый запуск может загрузить образ и карты." + (latest.xdp?.settings && !latest.xdp.paused_until ? " Фильтр XDP забанит источник загрузки, лучше сначала включить паузу в его параметрах." : "") :
-    people ? "Сейчас на сервере людей: " + people + ". Их отключит сразу, без предупреждения." : "На сервере никого нет.";
+      (source ? tr("Настройки и пароли скопируются с ") + source.name + tr(", в названии режим сменится на ") + s.name + ". " : "") +
+      tr("Первый запуск может загрузить образ и карты.") + (latest.xdp?.settings && !latest.xdp.paused_until ? tr(" Фильтр XDP забанит источник загрузки, лучше сначала включить паузу в его параметрах.") : "") :
+    people ? tr("Сейчас на сервере людей: ") + people + tr(". Их отключит сразу, без предупреждения.") : tr("На сервере никого нет.");
   if (question && !confirm(commands[action][0] + " " + s.name + "? " + question)) return;
   if ($("launch").open) $("launch").close();
   serverAsked.set(s.port, {time:Date.now(), last:now.control?.last?.id});
@@ -330,23 +330,23 @@ function launch(data) {
   const shown = JSON.stringify([lines.map(({s, ...line}) => [s.port, line]), sources.map(s => s.port)]);
   if (shown === launchShown) return;
   launchShown = shown;
-  show("launchNote", !list.length ? "Все серверы запущены." : list.some(s => !s.control) ?
-    "Чтобы запускать серверы отсюда, установите или обновите службу управления на хосте: sudo python3 control/control.py install" :
-    lines.some(line => line.copy) ? "У сервера без своих настроек нет имени и паролей. Их можно скопировать с другого сервера, на хосте появится отдельный secret.cfg." : "");
+  show("launchNote", !list.length ? tr("Все серверы запущены.") : list.some(s => !s.control) ?
+    tr("Чтобы запускать серверы отсюда, установите или обновите службу управления на хосте: sudo python3 control/control.py install") :
+    lines.some(line => line.copy) ? tr("У сервера без своих настроек нет имени и паролей. Их можно скопировать с другого сервера, на хосте появится отдельный secret.cfg.") : "");
   $("launchRows").replaceChildren(...lines.map(({s, title, copy, ready}) => {
-    const line = node("div", ""), name = node("div", ""), start = node("button", "Запустить");
-    name.append(node("b", s.name), node("span", s.control && !s.control.state ? "Docker недоступен" : title));
+    const line = node("div", ""), name = node("div", ""), start = node("button", tr("Запустить"));
+    name.append(node("b", s.name), node("span", s.control && !s.control.state ? tr("Docker недоступен") : title));
     line.append(name);
     const choice = node("select", "");
     if (copy && sources.length) {
-      const label = node("label", "Настройки с ");
+      const label = node("label", tr("Настройки с "));
       choice.append(...sources.map(other => new Option(other.name, other.port)));
       label.append(choice);
       line.append(label);
-    } else if (copy) line.append(node("span", "Нет secret.cfg, скопировать не с чего", "warn"));
+    } else if (copy) line.append(node("span", tr("Нет secret.cfg, скопировать не с чего"), "warn"));
     start.disabled = !ready;
     start.hidden = !s.control;
-    start.setAttribute("aria-label", "Запустить " + s.name);
+    start.setAttribute("aria-label", tr("Запустить ") + s.name);
     start.onclick = () => controlServer(s, "start", sources.find(other => copy && other.port === +choice.value));
     line.append(start);
     return line;
@@ -374,9 +374,9 @@ function serverControls(card, s, now) {
     button.disabled = !control?.state || !!control.busy || waiting;
   }
   const last = control?.last;
-  note.textContent = serverAsked.get(s.port)?.failed ? "Служба управления не ответила" :
-    control && !control.state ? "Docker недоступен" :
-    recentError(s, now) ? "Не удалось " + commands[last.action][1] + ": " + last.error : "";
+  note.textContent = serverAsked.get(s.port)?.failed ? tr("Служба управления не ответила") :
+    control && !control.state ? tr("Docker недоступен") :
+    recentError(s, now) ? tr("Не удалось ") + commands[last.action][1] + ": " + last.error : "";
 }
 
 function cards(data) {
@@ -410,13 +410,13 @@ function cards(data) {
     if (s.online) {
       const pings = playing(s).map(p => p.ping).filter(n => n > 0 && n < 999);
       const worst = Math.max(...pings);
-      const facts = [["Карта", s.map],
-        ["Пинг", pings.length ? fmt(pings.reduce((a, b) => a + b, 0) / pings.length) +
-          " · макс. " + fmt(worst, 0, " мс") : "—", worst >= HIGH_PING],
-        ["CPU игры", percent(s.game_cpu), s.game_cpu >= 95],
-        ["Сеть, Кбит/с", "↓ " + fmt(s.rx_kbps) + " ↑ " + fmt(s.tx_kbps)]];
+      const facts = [[tr("Карта"), s.map],
+        [tr("Пинг"), pings.length ? fmt(pings.reduce((a, b) => a + b, 0) / pings.length) +
+          tr(" · макс. ") + fmt(worst, 0, tr(" мс")) : "—", worst >= HIGH_PING],
+        [tr("CPU игры"), percent(s.game_cpu), s.game_cpu >= 95],
+        [tr("Сеть, Кбит/с"), "↓ " + fmt(s.rx_kbps) + " ↑ " + fmt(s.tx_kbps)]];
       const watching = s.players.length - playing(s).length;
-      if (watching || s.bots) facts.push(["Зрители · боты", watching + " · " + s.bots]);
+      if (watching || s.bots) facts.push([tr("Зрители · боты"), watching + " · " + s.bots]);
       for (const [name, value, high] of facts) {
         const line = node("span", name, "fact");
         line.append(node("i", value, high ? "warn" : ""));
@@ -443,44 +443,44 @@ function players(data) {
   const active = live.reduce((n, s) => n + playing(s).length, 0);
   const everyone = live.reduce((n, s) => n + s.players.length, 0);
   show("online", live.length ? active : "—");
-  show("spec", live.length ? "+ " + (everyone - active) + " наблюдают" : "Серверы недоступны");
+  show("spec", live.length ? "+ " + (everyone - active) + tr(" наблюдают") : tr("Серверы недоступны"));
   const chosen = live.filter(s => !select.value || s.port === +select.value);
   const list = chosen.flatMap(s => s.players.map(p => ({...p, server:s.name})));
-  playerTable(sortPlayers(list), chosen.length ? "Нет игроков" : "Нет свежих данных minqlx");
+  playerTable(sortPlayers(list), chosen.length ? tr("Нет игроков") : tr("Нет свежих данных minqlx"));
   const here = new Set(live.flatMap(s => s.players.map(p => p.steam)));
   if (here.size !== onlineNow.size || [...here].some(id => !onlineNow.has(id))) {
     onlineNow = here;
     document.dispatchEvent(new Event("online"));
   }
-  show("detail", data.geo ? "" : "База GeoIP не подключена, города неизвестны.");
+  show("detail", data.geo ? "" : tr("База GeoIP не подключена, города неизвестны."));
 }
 
 // Rows are kept and updated in place, like those of the bans: they have a button.
 const playerRows = new Map();
 function playerTable(list, empty) {
   const body = $("players"), keys = list.map(p => p.server + " " + p.steam);
-  for (const tr of [...body.rows]) if (!keys.includes(tr.dataset.key)) {
-    tr.remove();
-    playerRows.delete(tr.dataset.key);
+  for (const line of [...body.rows]) if (!keys.includes(line.dataset.key)) {
+    line.remove();
+    playerRows.delete(line.dataset.key);
   }
   list.forEach((p, i) => {
-    let tr = playerRows.get(keys[i]);
-    if (!tr) {
-      tr = document.createElement("tr");
-      tr.dataset.key = keys[i];
-      for (let n = 0; n < 8; n++) tr.insertCell();
-      dress(tr, "players");
-      tr.cells[1].append(nick(p.name, p.steam), node("span", ""));
-      tr.cells[4].append(account(p.steam));
-      playerRows.set(keys[i], tr);
+    let line = playerRows.get(keys[i]);
+    if (!line) {
+      line = document.createElement("tr");
+      line.dataset.key = keys[i];
+      for (let n = 0; n < 8; n++) line.insertCell();
+      dress(line, "players");
+      line.cells[1].append(nick(p.name, p.steam), node("span", ""));
+      line.cells[4].append(account(p.steam));
+      playerRows.set(keys[i], line);
     }
-    if (body.rows[i] !== tr) body.insertBefore(tr, body.rows[i] || null);
-    const [button, note] = tr.cells[1].children;
+    if (body.rows[i] !== line) body.insertBefore(line, body.rows[i] || null);
+    const [button, note] = line.cells[1].children;
     if (button.textContent !== p.name) button.replaceWith(nick(p.name, p.steam));
-    note.textContent = p.team === "spectator" ? " (набл.)" : "";
-    const cells = [i + 1, null, p.server, p.ip || "—", null, p.location || "—", fmt(p.ping, 0, " мс"), fmt(p.kbps, 1)];
-    cells.forEach((text, n) => { if (text != null && tr.cells[n].textContent !== String(text)) tr.cells[n].textContent = text; });
-    tr.cells[6].classList.toggle("warn", p.ping >= HIGH_PING);
+    note.textContent = p.team === "spectator" ? tr(" (набл.)") : "";
+    const cells = [i + 1, null, p.server, p.ip || "—", null, p.location || "—", fmt(p.ping, 0, tr(" мс")), fmt(p.kbps, 1)];
+    cells.forEach((text, n) => { if (text != null && line.cells[n].textContent !== String(text)) line.cells[n].textContent = text; });
+    line.cells[6].classList.toggle("warn", p.ping >= HIGH_PING);
   });
   if (!list.length) row("players", [empty], true);
 }
@@ -490,47 +490,47 @@ function render(data) {
   latest = data;
   // The journal may have come before the names of the servers.
   if (first) loadEvents();
-  show("status", "Обновлено " + clock(data.time));
+  show("status", tr("Обновлено ") + clock(data.time));
   $("status").className = "";
   const s = data.xdp;
   const total = s?.drop ? s.pass.map((v, i) => v + s.drop[i]) : null;
   for (const [id, rate] of [["input", total], ["pass", s?.pass], ["drop", s?.drop]]) {
-    show(id, fmt(rate?.[0], 2, " Мбит/с"));
+    show(id, fmt(rate?.[0], 2, tr(" Мбит/с")));
     show(id + "Pps", fmt(rate?.[1], 0, " PPS"));
   }
   const share = total && ratio(s.drop[1], total[1]);
   show("iface", data.iface + (s?.dry_run ? " · DRY RUN" : ""));
   const attack = data.alert?.confirmed;
-  show("alarm", !s ? "Нет свежих данных XDP" : attack ? "⚠ Возможная DDoS-атака" :
-    data.alert ? "⚠ Всплеск трафика" : !total ? "Нет счётчика DROP" : "В пределах порогов");
+  show("alarm", !s ? tr("Нет свежих данных XDP") : attack ? tr("⚠ Возможная DDoS-атака") :
+    data.alert ? tr("⚠ Всплеск трафика") : !total ? tr("Нет счётчика DROP") : tr("В пределах порогов"));
   $("alarm").className = data.alert || !total ? "warn" : "";
   $("banner").hidden = !attack;
-  if (attack) show("banner", "⚠ Возможная DDoS-атака с " + clock(data.alert.start) + " · пик " +
-    fmt(data.alert.peak_mbps, 1, " Мбит/с") + ", " + fmt(data.alert.peak_pps, 0, " PPS"));
+  if (attack) show("banner", tr("⚠ Возможная DDoS-атака с ") + clock(data.alert.start) + tr(" · пик ") +
+    fmt(data.alert.peak_mbps, 1, tr(" Мбит/с")) + ", " + fmt(data.alert.peak_pps, 0, " PPS"));
   const active = data.servers.filter(s => s.online).reduce((n, s) => n + playing(s).length, 0);
-  document.title = (attack ? "⚠ Атака · " : active ? active + " в игре · " : "") + "Quake Live · Мониторинг";
+  document.title = (attack ? tr("⚠ Атака · ") : active ? active + tr(" в игре · ") : "") + tr("Quake Live · Мониторинг");
   show("ratio", percent(share));
   const bar = document.querySelector("progress");
   bar.value = share || 0;
   bar.className = share == null ? "empty" : "";
-  show("banLabel", s?.dry_run ? "Баны в симуляции" : "Активные баны");
+  show("banLabel", s?.dry_run ? tr("Баны в симуляции") : tr("Активные баны"));
   show("bans", fmt(s?.bans));
-  show("size", fmt(total?.[1] ? total[0] * 125000 / total[1] : null, 0, " Б"));
-  show("sources", fmt(s?.active_sources) + (s?.scan_limited ? " (лимит)" : ""));
-  show("tick", fmt(s?.tick_ms, 2, " мс"));
-  show("limits", "Атака отмечается от " + fmt(data.limits[0], 2, " Мбит/с") + " или " + fmt(data.limits[1], 0, " PPS"));
+  show("size", fmt(total?.[1] ? total[0] * 125000 / total[1] : null, 0, tr(" Б")));
+  show("sources", fmt(s?.active_sources) + (s?.scan_limited ? tr(" (лимит)") : ""));
+  show("tick", fmt(s?.tick_ms, 2, tr(" мс")));
+  show("limits", tr("Атака отмечается от ") + fmt(data.limits[0], 2, tr(" Мбит/с")) + tr(" или ") + fmt(data.limits[1], 0, " PPS"));
   for (const [id, value] of [["cpuHost", data.cpu?.host], ["cpuCore", data.cpu?.core], ["cpuSteal", data.cpu?.steal]]) {
     show(id, percent(value));
     $(id).classList.toggle("warn", value >= 95);
   }
   for (const id of ["ram", "swap"]) {
     const [used, total] = data.memory?.[id] || [], share = ratio(used, total);
-    show(id, total ? size(used) + " из " + size(total) + " · " + percent(share) : "—");
+    show(id, total ? size(used) + tr(" из ") + size(total) + " · " + percent(share) : "—");
     $(id).classList.toggle("warn", id === "ram" && share >= 90);
   }
   $("swapRow").hidden = !data.memory?.swap[1];
-  show("telegram", "Уведомления в Telegram " + (data.telegram_error ? "не работают: " + data.telegram_error :
-    data.telegram ? "включены" : "не настроены"));
+  show("telegram", tr("Уведомления в Telegram ") + (data.telegram_error ? tr("не работают: ") + data.telegram_error :
+    data.telegram ? tr("включены") : tr("не настроены")));
   $("telegram").className = data.telegram_error ? "warn" : "";
   cards(data);
   players(data);
@@ -543,7 +543,7 @@ function render(data) {
 
 /* Bans of the XDP filter. Rows are updated in place: a table rebuilt every two
    seconds would swallow clicks. */
-const banReasons = {"smart-global":"Высокий общий трафик", "direct-per-ip":"Лимит на адрес"};
+const banReasons = {"smart-global":tr("Высокий общий трафик"), "direct-per-ip":tr("Лимит на адрес")};
 const banRows = new Map(), unbanning = new Map();
 
 function timeLeft(seconds) {
@@ -552,17 +552,17 @@ function timeLeft(seconds) {
 }
 
 // Where the banned addresses are, in numbers and shares.
-const regions = new Intl.DisplayNames("ru", {type:"region"});
-const regionName = cc => /^[A-Z]{2}$/.test(cc) ? regions.of(cc) : "Неизвестно";
-const cityLabel = (cc, city) => city ? city + ", " + cc : cc === "??" ? "Неизвестно" : "Город неизвестен, " + cc;
+const regions = new Intl.DisplayNames(LANG, {type:"region"});
+const regionName = cc => /^[A-Z]{2}$/.test(cc) ? regions.of(cc) : tr("Неизвестно");
+const cityLabel = (cc, city) => city ? city + ", " + cc : cc === "??" ? tr("Неизвестно") : tr("Город неизвестен, ") + cc;
 // [name, addresses] of the first of `count` places, the others share the last row.
 function originRows(id, list, total, count, others) {
   const shown = list.reduce((sum, [, n]) => sum + n, 0), most = list[0][1];
   $(id).replaceChildren();
   for (const [name, n] of list) {
-    const tr = row(id, [name, "", fmt(n), percent(ratio(n, total))]), bar = node("i", "");
+    const line = row(id, [name, "", fmt(n), percent(ratio(n, total))]), bar = node("i", "");
     bar.style.width = 100 * n / most + "%";
-    tr.cells[1].append(bar);
+    line.cells[1].append(bar);
   }
   if (shown < total) row(id, [others + ": " + fmt(count - list.length), "", fmt(total - shown), percent(ratio(total - shown, total))]);
 }
@@ -574,10 +574,10 @@ function origins(data) {
   const key = JSON.stringify([from, total]);
   if ($("origins").hidden || key === originsShown) return;
   originsShown = key;
-  originRows("banCountries", from.countries.map(([cc, n]) => [regionName(cc), n]), from.total, from.country_count, "Другие страны");
-  originRows("banCities", from.cities.map(([cc, city, n]) => [cityLabel(cc, city), n]), from.total, from.city_count, "Другие города");
-  show("originsNote", (from.total < total ? "Посчитаны последние " + fmt(from.total) + " из " + fmt(total) + ". " : "") +
-    "Доля от числа адресов. Место определено по базе IP и может быть неточным.");
+  originRows("banCountries", from.countries.map(([cc, n]) => [regionName(cc), n]), from.total, from.country_count, tr("Другие страны"));
+  originRows("banCities", from.cities.map(([cc, city, n]) => [cityLabel(cc, city), n]), from.total, from.city_count, tr("Другие города"));
+  show("originsNote", (from.total < total ? tr("Посчитаны последние ") + fmt(from.total) + tr(" из ") + fmt(total) + ". " : "") +
+    tr("Доля от числа адресов. Место определено по базе IP и может быть неточным."));
 }
 
 function banned(data) {
@@ -586,36 +586,36 @@ function banned(data) {
   $("banned").hidden = !list.length;
   show("bannedCount", total);
   const failed = [...unbanning].filter(([ip, asked]) => asked === 0 && list.some(b => b.ip === ip));
-  show("bannedNote", failed.length ? "Не удалось снять бан: " + failed.map(([ip]) => ip).join(", ") :
-    list.length < total ? "В списке последние " + list.length : "");
+  show("bannedNote", failed.length ? tr("Не удалось снять бан: ") + failed.map(([ip]) => ip).join(", ") :
+    list.length < total ? tr("В списке последние ") + list.length : "");
   $("bannedNote").className = failed.length ? "warn" : "";
-  for (const [ip, tr] of banRows) if (!list.some(b => b.ip === ip)) {
-    tr.remove();
+  for (const [ip, line] of banRows) if (!list.some(b => b.ip === ip)) {
+    line.remove();
     banRows.delete(ip);
     unbanning.delete(ip);
   }
   list.forEach((ban, i) => {
-    let tr = banRows.get(ban.ip);
-    if (!tr) {
-      tr = document.createElement("tr");
-      for (let n = 0; n < 7; n++) tr.insertCell();
-      dress(tr, "bannedRows");
-      const button = node("button", "Снять бан");
-      button.onclick = () => unban(ban.ip, tr.cells[1].textContent);
-      tr.cells[6].append(button);
-      banRows.set(ban.ip, tr);
+    let line = banRows.get(ban.ip);
+    if (!line) {
+      line = document.createElement("tr");
+      for (let n = 0; n < 7; n++) line.insertCell();
+      dress(line, "bannedRows");
+      const button = node("button", tr("Снять бан"));
+      button.onclick = () => unban(ban.ip, line.cells[1].textContent);
+      line.cells[6].append(button);
+      banRows.set(ban.ip, line);
     }
-    if ($("bannedRows").rows[i] !== tr) $("bannedRows").insertBefore(tr, $("bannedRows").rows[i] || null);
+    if ($("bannedRows").rows[i] !== line) $("bannedRows").insertBefore(line, $("bannedRows").rows[i] || null);
     const cells = [ban.ip, ban.players.join(", ") || "—", ban.location || "—", banReasons[ban.reason] || "—",
-      ban.mbps == null ? "—" : fmt(ban.mbps, 2, " Мбит/с") + " · " + fmt(ban.pps, 0, " PPS"),
-      ban.until == null ? "Бессрочно" : timeLeft(Math.max(0, ban.until - data.time))];
-    cells.forEach((text, n) => { if (tr.cells[n].textContent !== text) tr.cells[n].textContent = text; });
-    tr.cells[1].classList.toggle("warn", ban.players.length > 0);
-    const button = tr.cells[6].firstChild, asked = unbanning.get(ban.ip);
+      ban.mbps == null ? "—" : fmt(ban.mbps, 2, tr(" Мбит/с")) + " · " + fmt(ban.pps, 0, " PPS"),
+      ban.until == null ? tr("Бессрочно") : timeLeft(Math.max(0, ban.until - data.time))];
+    cells.forEach((text, n) => { if (line.cells[n].textContent !== text) line.cells[n].textContent = text; });
+    line.cells[1].classList.toggle("warn", ban.players.length > 0);
+    const button = line.cells[6].firstChild, asked = unbanning.get(ban.ip);
     if (asked && Date.now() - asked > 8000) unbanning.set(ban.ip, 0);
     button.hidden = !data.xdp.unban;
     button.disabled = !!unbanning.get(ban.ip);
-    button.textContent = button.disabled ? "Снимаю…" : "Снять бан";
+    button.textContent = button.disabled ? tr("Снимаю…") : tr("Снять бан");
   });
 }
 
@@ -624,7 +624,7 @@ const command = (path, body) => fetch("/" + path, {method:"POST", headers:{"X-Pa
   signal: AbortSignal.timeout(5000)});
 
 async function unban(ip, names) {
-  if (!confirm("Снять бан с " + ip + (names === "—" ? "" : " (" + names + ")") + "?")) return;
+  if (!confirm(tr("Снять бан с ") + ip + (names === "—" ? "" : " (" + names + ")") + "?")) return;
   unbanning.set(ip, Date.now());
   banned(latest);
   try {
@@ -639,45 +639,45 @@ async function unban(ip, names) {
 }
 
 /* Events: attacks, CPU load, lost players and silent servers in one list. */
-const reasons = {timeout:"Тайм-аут", lost:"Потеря соединения", kick:"Исключение",
-  quit:"Вышел", unknown:"Причина неизвестна"};
-const kinds = {attack:"Возможная атака", cpu:"Высокая нагрузка", gap:"Сервер замолчал", disconnect:"Отключение", unban:"Бан снят",
-  filter:"Настройка фильтра", server:"Управление"};
+const reasons = {timeout:tr("Тайм-аут"), lost:tr("Потеря соединения"), kick:tr("Исключение"),
+  quit:tr("Вышел"), unknown:tr("Причина неизвестна")};
+const kinds = {attack:tr("Возможная атака"), cpu:tr("Высокая нагрузка"), gap:tr("Сервер замолчал"), disconnect:tr("Отключение"), unban:tr("Бан снят"),
+  filter:tr("Настройка фильтра"), server:tr("Управление")};
 
 // The connection before it broke. A snapshot comes every 3 seconds, a shorter silence means nothing.
 function connection(e) {
   if (e.ping == null || !["timeout", "lost"].includes(e.reason)) return "";
-  return " · пинг " + fmt(e.ping, 0, " мс") + (e.ping_max > e.ping + 10 ? ", до " + fmt(e.ping_max, 0) : "") +
-    (e.silent >= 6 ? " · без ответа " + fmt(e.silent, 0, " с") : "");
+  return tr(" · пинг ") + fmt(e.ping, 0, tr(" мс")) + (e.ping_max > e.ping + 10 ? tr(", до ") + fmt(e.ping_max, 0) : "") +
+    (e.silent >= 6 ? tr(" · без ответа ") + fmt(e.silent, 0, tr(" с")) : "");
 }
 
 function attackOrigins(countries) {
   const list = Object.entries(countries).sort((a, b) => b[1] - a[1]), total = list.reduce((sum, c) => sum + c[1], 0);
   if (!total) return [];
   const rest = list.slice(4).reduce((sum, c) => sum + c[1], 0);
-  return ["откуда: " + [...list.slice(0, 4).map(([cc, n]) => regionName(cc) + " " + fmt(ratio(n, total), 0, "%")),
-    ...(rest ? ["другие " + fmt(ratio(rest, total), 0, "%")] : [])].join(", ")];
+  return [tr("откуда: ") + [...list.slice(0, 4).map(([cc, n]) => regionName(cc) + " " + fmt(ratio(n, total), 0, "%")),
+    ...(rest ? [tr("другие ") + fmt(ratio(rest, total), 0, "%")] : [])].join(", ")];
 }
 
 function describeEvent(e) {
   if (e.kind === "attack") {
     const least = e.partial ? "≥ " : "";
-    return ["до " + least + fmt(e.peak_mbps, 1, " Мбит/с") + " и " + least + fmt(e.peak_pps, 0, " PPS"),
-      "вход " + least + fmt(e.megabytes, 1, " МБ"),
-      "отброшено " + (e.partial ? "—" : percent(ratio(e.dropped, e.packets))),
-      "пропускались до " + fmt(e.sources) + " IP одновременно", "выдано банов " + fmt(e.bans) + (e.dry_run ? " (симуляция)" : ""),
+    return [tr("до ") + least + fmt(e.peak_mbps, 1, tr(" Мбит/с")) + tr(" и ") + least + fmt(e.peak_pps, 0, " PPS"),
+      tr("вход ") + least + fmt(e.megabytes, 1, tr(" МБ")),
+      tr("отброшено ") + (e.partial ? "—" : percent(ratio(e.dropped, e.packets))),
+      tr("пропускались до ") + fmt(e.sources) + tr(" IP одновременно"), tr("выдано банов ") + fmt(e.bans) + (e.dry_run ? tr(" (симуляция)") : ""),
       ...attackOrigins(e.countries || {}),
-      ...(e.active ? ["идёт сейчас"] : e.interrupted ? ["наблюдение прервано"] : [])].join(" · ");
+      ...(e.active ? [tr("идёт сейчас")] : e.interrupted ? [tr("наблюдение прервано")] : [])].join(" · ");
   }
-  if (e.kind === "unban") return "Вручную из панели";
+  if (e.kind === "unban") return tr("Вручную из панели");
   if (e.kind === "filter") return describeFilter(e);
   if (e.kind === "server") {
     const [action, error] = JSON.parse(e.reason);
-    return error ? "Не удалось " + commands[action][1] + ": " + error :
-      {start:"Запущен", stop:"Остановлен", restart:"Перезапущен"}[action] + " из панели";
+    return error ? tr("Не удалось ") + commands[action][1] + ": " + error :
+      {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен")}[action] + tr(" из панели");
   }
-  return (e.kind === "cpu" ? "Пик в " + clock(e.peak_at) : e.kind === "gap" ? "Было на сервере " + e.players :
-    (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? " · совпало с атакой" : "");
+  return (e.kind === "cpu" ? tr("Пик в ") + clock(e.peak_at) : e.kind === "gap" ? tr("Было на сервере ") + e.players :
+    (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? tr(" · совпало с атакой") : "");
 }
 
 // The charts around an event, with a line at its beginning.
@@ -689,31 +689,31 @@ function showMoment(start, end) {
   $("charts").scrollIntoView();
 }
 
-const dayName = t => new Date(t * 1000).toLocaleDateString("ru-RU", {weekday:"long", day:"numeric", month:"long"});
+const dayName = t => new Date(t * 1000).toLocaleDateString(LOCALE, {weekday:"long", day:"numeric", month:"long"});
 function eventRow(id, e, full) {
-  const server = e.port ? serverName(e.port) : "Хост";
+  const server = e.port ? serverName(e.port) : tr("Хост");
   const lasting = e.kind === "attack" || e.kind === "cpu";
   const cells = ["", kinds[e.kind], server, e.name || "—", describeEvent(e)];
-  if (full) cells.push(percent(e.host), percent(e.core), lasting ? fmt(e.end - e.start, 1, " с") : "—");
-  const tr = row(id, cells);
+  if (full) cells.push(percent(e.host), percent(e.core), lasting ? fmt(e.end - e.start, 1, tr(" с")) : "—");
+  const line = row(id, cells);
   // The journal names the day above its events, which are ordered by their end.
   const time = node("button", full && dayName(e.start) === dayName(e.end) ? clock(e.start) : brief(e.start), "nick");
-  time.title = "Показать на графике";
+  time.title = tr("Показать на графике");
   time.onclick = () => showMoment(e.start, e.end);
-  tr.cells[0].append(time);
-  if (e.steam) tr.cells[3].replaceChildren(nick(e.name, e.steam));
-  tr.classList.toggle("nobody", !e.name);
+  line.cells[0].append(time);
+  if (e.steam) line.cells[3].replaceChildren(nick(e.name, e.steam));
+  line.classList.toggle("nobody", !e.name);
   if (e.kind === "attack") {
-    tr.cells[1].classList.add("warn");
-    const report = node("button", "Отчёт", "nick");
+    line.cells[1].classList.add("warn");
+    const report = node("button", tr("Отчёт"), "nick");
     report.onclick = () => openAttack(e.start);
-    tr.cells[4].append(" · ", report);
+    line.cells[4].append(" · ", report);
   }
   // What somebody did on purpose is only marked if it failed.
   const done = ["unban", "filter", "server"].includes(e.kind);
-  if (done ? e.kind === "server" && JSON.parse(e.reason)[1] : e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) tr.cells[4].classList.add("warn");
-  if (full && e.host >= 95) tr.cells[5].classList.add("warn");
-  if (full && e.core >= 95) tr.cells[6].classList.add("warn");
+  if (done ? e.kind === "server" && JSON.parse(e.reason)[1] : e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) line.cells[4].classList.add("warn");
+  if (full && e.host >= 95) line.cells[5].classList.add("warn");
+  if (full && e.core >= 95) line.cells[6].classList.add("warn");
 }
 
 async function fetchEvents(query) {
@@ -737,7 +737,7 @@ async function loadEvents() {
     if (request !== eventRequest) return;
     $("recent").replaceChildren();
     recent.rows.slice(0, 6).forEach(e => eventRow("recent", e, false));
-    if (!recent.rows.length) row("recent", ["За сутки проблем не было"], true);
+    if (!recent.rows.length) row("recent", [tr("За сутки проблем не было")], true);
     const c = data.counts;
     const kindCounts = {all:c.total, problems:c.problems, attack:c.attacks, disconnect:c.disconnects,
       cpu:c.cpu, gap:c.gaps, unban:c.unbans, filter:c.filters, server:c.actions};
@@ -745,8 +745,8 @@ async function loadEvents() {
       button.querySelector("b").textContent = fmt(kindCounts[button.value]);
       button.classList.toggle("none", !kindCounts[button.value]);
     }
-    show("eventCounts", "Тайм-аутов среди отключений " + c.timeouts +
-      " · весь CPU на 100% — " + c.full + " · хотя бы одно ядро на 100% — " + c.core_full);
+    show("eventCounts", tr("Тайм-аутов среди отключений ") + c.timeouts +
+      tr(" · весь CPU на 100% — ") + c.full + tr(" · хотя бы одно ядро на 100% — ") + c.core_full);
     $("eventRows").replaceChildren();
     let day = "";
     for (const e of data.rows) {
@@ -756,7 +756,7 @@ async function loadEvents() {
       }
       eventRow("eventRows", e, true);
     }
-    if (!data.rows.length) row("eventRows", ["За этот период событий не записано"], true);
+    if (!data.rows.length) row("eventRows", [tr("За этот период событий не записано")], true);
     $("eventPages").hidden = !eventPage && !data.more;
     $("eventPrev").disabled = eventPage === 0;
     $("eventNext").disabled = !data.more;
@@ -764,10 +764,10 @@ async function loadEvents() {
   } catch {
     if (request !== eventRequest) return;
     delay = 3000;
-    show("eventCounts", "Журнал временно недоступен");
+    show("eventCounts", tr("Журнал временно недоступен"));
     for (const id of ["recent", "eventRows"]) {
       $(id).replaceChildren();
-      row(id, ["Журнал временно недоступен"], true);
+      row(id, [tr("Журнал временно недоступен")], true);
     }
     $("eventPages").hidden = true;
   } finally {
@@ -807,7 +807,7 @@ async function refresh() {
     if (request === refresh.id) render({...data, key});
   } catch {
     if (request !== refresh.id) return;
-    show("status", "Связь потеряна · " + (latest ? clock(latest.time) : "нет данных"));
+    show("status", tr("Связь потеряна · ") + (latest ? clock(latest.time) : tr("нет данных")));
     $("status").className = "warn";
   } finally {
     if (request === refresh.id) pending = setTimeout(refresh, document.hidden ? 15000 : 2000);

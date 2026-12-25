@@ -15,17 +15,17 @@ function timeChart(canvas, move) {
   // Yellow marks: events closer than their width share one. A click pins its list.
   let marks = [], pinned = null, listed = "";
 
-  const day = date => date.toLocaleDateString("ru-RU", {day:"2-digit", month:"2-digit"});
+  const day = date => date.toLocaleDateString(LOCALE, {day:"2-digit", month:"2-digit"});
   function label(t) {
     const date = new Date(t * 1000), long = view.to - view.from > 3600;
-    const time = date.toLocaleTimeString("ru-RU", long ? {hour:"2-digit", minute:"2-digit"} : {});
+    const time = date.toLocaleTimeString(LOCALE, long ? {hour:"2-digit", minute:"2-digit"} : {});
     return long ? day(date) + " " + time : time;
   }
   // Midnight shows the day that begins.
   function tick(t, step) {
     const date = new Date(t * 1000);
     if (step >= 86400 || (step >= 60 && !date.getHours() && !date.getMinutes())) return day(date);
-    return date.toLocaleTimeString("ru-RU", step < 60 ? {} : {hour:"2-digit", minute:"2-digit"});
+    return date.toLocaleTimeString(LOCALE, step < 60 ? {} : {hour:"2-digit", minute:"2-digit"});
   }
 
   // view: points [[t, value, ...]], series [{name, color}] from the bottom up,
@@ -63,7 +63,7 @@ function timeChart(canvas, move) {
 
     ctx.fillStyle = ink;
     const highest = seen.reduce((best, p) => !best || level(p) > level(best) ? p : best, null);
-    const title = view.title + (quiet.length && level(highest) > top ? " · пики атак выше шкалы" : "");
+    const title = view.title + (quiet.length && level(highest) > top ? tr(" · пики атак выше шкалы") : "");
     ctx.fillText(title, 16, 13);
     caption(highest && level(highest), highest, left + width, left + width - 32 - ctx.measureText(title).width);
     ctx.strokeStyle = grid;
@@ -148,7 +148,7 @@ function timeChart(canvas, move) {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.textAlign = "left";
-      ctx.fillText("порог", left + 6, y(view.limit) - 5);
+      ctx.fillText(tr("порог"), left + 6, y(view.limit) - 5);
     }
     inspect();
   }
@@ -162,7 +162,7 @@ function timeChart(canvas, move) {
       texts = [label(at[0]) + " · " + values.map(([n, name]) => n + " " + name).join(" · "),
         values.map(([n]) => n).join(" · ")];
     } else if (peak && hover == null) {
-      texts = ["макс. " + view.format(peak) + " · " + label(highest[0]), "макс. " + view.format(peak)];
+      texts = [tr("макс. ") + view.format(peak) + " · " + label(highest[0]), tr("макс. ") + view.format(peak)];
     }
     const value = texts?.find(s => ctx.measureText(s).width <= room);
     if (!value) return;
@@ -205,11 +205,11 @@ function timeChart(canvas, move) {
       listed = key;
       const close = document.createElement("button");
       close.textContent = "✕";
-      close.title = "Закрыть";
+      close.title = tr("Закрыть");
       close.className = "close";
       close.onclick = () => pin(null);
       const days = [...new Set([held.items[0], held.items.at(-1)].map(i => day(new Date(i.start * 1000))))];
-      tip.replaceChildren(close, small(days.join(" – ") + " · событий " + held.items.length), ...held.items.map(view.event));
+      tip.replaceChildren(close, small(days.join(" – ") + tr(" · событий ") + held.items.length), ...held.items.map(view.event));
       return;
     }
     listed = "";
@@ -229,7 +229,7 @@ function timeChart(canvas, move) {
     }
     if (near) {
       tip.append(...near.items.slice(0, 5).map(view.event));
-      if (near.items.length > 5) tip.append(small("и ещё " + (near.items.length - 5) + ", щёлкните метку"));
+      if (near.items.length > 5) tip.append(small(tr("и ещё ") + (near.items.length - 5) + tr(", щёлкните метку")));
     }
   }
 

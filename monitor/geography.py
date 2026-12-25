@@ -79,7 +79,18 @@ def csv_label(value):
     return "'" + value if value.startswith(("=", "+", "-", "@")) else value
 
 
-def statistics_csv(db, now, days, retention):
+CSV_ENGLISH = {
+    "Период, дней UTC": "Period, UTC days", "Разрез": "Breakdown", "Группа": "Group",
+    "Уникальные игроки": "Unique players", "Человеко-часы": "Player hours", "Игроки с пингом": "Players with ping",
+    "Средний пинг, мс": "Average ping, ms", "Медиана пинга, мс": "Median ping, ms", "P90 пинга, мс": "P90 ping, ms",
+    "Все игроки": "All players", "Все локации": "All locations", "Страна": "Country", "Город": "City",
+    "Время в игре": "Time played", "Средний пинг игрока": "Average ping of a player",
+    "До 1 ч": "Up to 1 h", "1–5 ч": "1–5 h", "5–20 ч": "5–20 h", "От 20 ч": "From 20 h",
+    "До 30 мс": "Up to 30 ms", "30–49 мс": "30–49 ms", "50–79 мс": "50–79 ms", "80–119 мс": "80–119 ms",
+    "От 120 мс": "From 120 ms"}
+
+
+def statistics_csv(db, now, days, retention, language="ru"):
     """Build only anonymous group summaries, independently of the admin UI data."""
     days = min(days or retention, retention)
     end = int(now // 86400)
@@ -113,10 +124,14 @@ def statistics_csv(db, now, days, retention):
             add("Средний пинг игрока", band, player, hours, ping, measured)
 
     out = io.StringIO(newline="")
-    writer = csv.writer(out, delimiter=";")
-    writer.writerow(["Период, дней UTC", "Разрез", "Группа", "Уникальные игроки",
+    english = language == "en"
+    def words(text):
+        return CSV_ENGLISH.get(text, text) if english else text
+    # Spreadsheets expect the separators of their language.
+    writer = csv.writer(out, delimiter="," if english else ";")
+    writer.writerow([words(title) for title in ["Период, дней UTC", "Разрез", "Группа", "Уникальные игроки",
                      "Человеко-часы", "Игроки с пингом", "Средний пинг, мс",
-                     "Медиана пинга, мс", "P90 пинга, мс"])
+                     "Медиана пинга, мс", "P90 пинга, мс"]])
     for (kind, label), group in groups.items():
         if len(group) < MIN_PLAYERS:
             continue
@@ -126,8 +141,9 @@ def statistics_csv(db, now, days, retention):
             stats = [len(pings), round(statistics.mean(pings)), round(statistics.median(pings)),
                      round(pings[math.ceil(0.9 * len(pings)) - 1])]
         total = sum(v[0] for v in group.values())
-        writer.writerow([days, kind, csv_label(label), len(group),
-                         f"{total:.1f}".replace(".", ","), *stats])
+        hours = f"{total:.1f}"
+        writer.writerow([days, words(kind), csv_label(words(label)), len(group),
+                         hours if english else hours.replace(".", ","), *stats])
     return out.getvalue().encode("utf-8-sig")
 
 

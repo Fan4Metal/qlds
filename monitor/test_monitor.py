@@ -17,6 +17,8 @@ import geography
 import bootstrap
 import gzip
 from datetime import datetime, timezone
+from html.parser import HTMLParser
+import re
 import health
 import history
 import monitor
@@ -27,6 +29,70 @@ def sample(t, drop=(30, 20000)):
     return {"version": 1, "time": t, "interval": 1, "elapsed": 1, "pass": [2, 300],
             "drop": drop, "active_sources": 3, "new_bans": 1, "dry_run": False,
             "sources": {"192.0.2.1": [0.125, 10]}}
+
+
+def literals(code, start=0, inside=False):
+    """(prefix, text) of the strings in JavaScript and where it ends; a value in a template is {}."""
+    found, i, depth = [], start, 0
+    while i < len(code):
+        c = code[i]
+        if code.startswith("//", i):
+            i = code.index("\n", i)
+        elif code.startswith("/*", i):
+            i = code.index("*/", i) + 2
+        elif c in "\"'`":
+            j, text = i + 1, ""
+            while code[j] != c:
+                if c == "`" and code.startswith("${", j):
+                    inner, j = literals(code, j + 2, True)
+                    found += inner
+                    text += "{}"
+                else:
+                    size = 2 if code[j] == "\\" else 1
+                    text += code[j+size-1]
+                    j += size
+            found.append((code[max(0, i-3):i], text))
+            i = j + 1
+        elif inside and c == "}" and not depth:
+            return found, i + 1
+        else:
+            depth += (c == "{") - (c == "}")
+            i += 1
+    return found, i
+
+
+class LanguageTests(unittest.TestCase):
+    def test_everything_is_translated(self):
+        root = Path(monitor.__file__).parent
+        source = (root / "english.js").read_text(encoding="utf-8")
+        pairs = json.loads(source[source.index("= {") + 2:source.rindex(";")], object_pairs_hook=list)
+        english = dict(pairs)
+        self.assertEqual(len(pairs), len(english), "repeated keys")
+        russian = re.compile("[А-Яа-яЁё]").search
+        used = set()
+        class Page(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                if ("translate", "no") not in attrs:
+                    used.update(value for _, value in attrs if value and russian(value))
+            def handle_data(self, data):
+                if russian(data):
+                    used.add(" ".join(data.split()))
+        Page().feed((root / "index.html").read_text(encoding="utf-8"))
+        for path in root.glob("*.js"):
+            if path.name == "english.js":
+                continue
+            code = path.read_text(encoding="utf-8")
+            # A variable with this name would hide the function: tr() then fails in the browser.
+            self.assertEqual(re.findall(r"""^.*(?<!["'])\btr\b(?![(`"']).*$""", re.sub("//.*|function tr", "", code), re.M), [], path.name)
+            for prefix, text in literals(code)[0]:
+                if russian(text):
+                    self.assertTrue(prefix.endswith(("tr", "tr(")), f"{path.name}: {text} is not in tr()")
+                    used.add(text)
+        self.assertEqual(sorted(used - english.keys()), [], "without a translation")
+        self.assertEqual(sorted(english.keys() - used), [], "not used any more")
+        for key, text in english.items():
+            self.assertFalse(russian(text), key)
+            self.assertEqual(key.count("{}"), text.count("{}"), key)
 
 
 class MonitorTests(unittest.TestCase):
@@ -1127,6 +1193,13 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(groups["Все локации"][3], "6")
         self.assertEqual(groups["'=Big;City, DE"][5:], ["6", "35", "35", "60"])
         self.assertEqual(groups["Warsaw, PL"][5:], [""] * 4)
+        env["QUERY_STRING"] = "1&en"
+        text = app(env, start)[0].decode("utf-8-sig")
+        self.assertNotRegex(text, "[А-Яа-яЁё]")
+        english = {r[2]: r for r in csv.reader(io.StringIO(text))}
+        self.assertEqual(english["All locations"][1:4], ["All players", "All locations", "6"])
+        self.assertEqual(english["All locations"][4], groups["Все локации"][4].replace(",", "."))
+        self.assertEqual(len(english), len(rows) + 1)
         env["QUERY_STRING"] = "7"
         self.assertIn(b"Paris", app(env, start)[0])
 

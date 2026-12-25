@@ -204,7 +204,8 @@ class Monitor:
         self.reports = {}
         self.ratings = {}
 
-    def report(self, period, export=False):
+    def report(self, period, export=None):
+        """The report as JSON or, with the language of `export`, as CSV."""
         if not self.available or period not in ("1", "7", "30", "90", "365", "0"):
             return b"null"
         # Query only when a browser is open. Keep long date ranges off the
@@ -216,7 +217,7 @@ class Monitor:
                 db = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
                 try:
                     if export:
-                        return statistics_csv(db, now, int(period), self.retention)
+                        return statistics_csv(db, now, int(period), self.retention, export)
                     data = Geography.report(db, now, int(period), self.retention)
                     data["trends"] = Geography.trends(db, now, int(period), self.retention)
                     data["activity"] = self.activity(data["trends"]["start"] * 86400)
@@ -624,6 +625,8 @@ def application(monitor, password):
     files = {path: ((ROOT / name).read_bytes(), mime) for path, name, mime in [
         ("/", "index.html", "text/html"), ("/style.css", "style.css", "text/css"),
         ("/favicon.svg", "favicon.svg", "image/svg+xml"),
+        ("/english.js", "english.js", "text/javascript"),
+        ("/i18n.js", "i18n.js", "text/javascript"),
         ("/chart.js", "chart.js", "text/javascript"),
         ("/dashboard.js", "dashboard.js", "text/javascript"),
         ("/geography.js", "geography.js", "text/javascript"),
@@ -710,8 +713,8 @@ def application(monitor, password):
                 return [b""]
             mime = "application/json"
         elif path == "/statistics.csv":
-            period = env["QUERY_STRING"]
-            body = monitor.report(period, export=True)
+            period, _, language = env["QUERY_STRING"].partition("&")
+            body = monitor.report(period, export="en" if language == "en" else "ru")
             if body == b"null":
                 start("503 Service Unavailable", headers)
                 return [b""]

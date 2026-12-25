@@ -34,7 +34,10 @@ h1, h2 { margin: 0; line-height: 1.3 }
 h1 { font-size: 25px }
 h1 span { color: var(--muted); font-weight: 400; margin-left: 6px }
 h2 { font-size: 20px }
+.translating body { visibility: hidden }
 #status { margin-left: auto }
+#language { order: 1 }
+#language button { min-width: 0; padding: 4px 9px; font-size: 13px }
 #status::before { content: ""; display: inline-block; border-radius: 50%; width: 10px; height: 10px; margin-right: 8px; background: #54e77b }
 #status.warn::before { background: currentColor }
 .warn, #alarm.warn { color: var(--warn) }
@@ -253,7 +256,7 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 #eventPages button:disabled { color: #78838e; cursor: default }
 #eventPage { margin: 0 10px }
 @media (max-width: 720px) {
-  #tabs { order: 1; width: 100%; margin: 0; justify-content: space-between }
+  #tabs { order: 2; width: 100%; margin: 0; justify-content: space-between }
   #tabs a { padding: 7px 8px; font-size: 14px }
   .card { flex-basis: 100% }
   #cardAdd { flex: 1 1 100%; flex-direction: row; gap: 10px; padding: 8px }

@@ -6,12 +6,14 @@
   <title>Quake Live · Мониторинг</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
+  <script src="/english.js"></script>
+  <script src="/i18n.js"></script>
   <script defer src="/chart.js"></script>
   <script defer src="/dashboard.js"></script>
   <script defer src="/player.js"></script>
   <script defer src="/filter.js"></script>
   <script defer src="/statistics.js"></script>
-<script defer src="/attack.js"></script>
+  <script defer src="/attack.js"></script>
   <script defer src="/geography.js"></script>
 </head>
 <body>
@@ -23,6 +25,7 @@
   <nav id="tabs" aria-label="Разделы">
     <a href="#overview">Обзор</a><a href="#players">Игроки</a><a href="#statistics">Статистика</a><a href="#geography">География</a><a href="#events">События</a>
   </nav>
+  <div class="switch" id="language" role="group" aria-label="Язык"><button value="ru" lang="ru" title="Русский" translate="no">RU</button><button value="en" lang="en" title="English" translate="no">EN</button></div>
   <div id="status" role="status">Подключение…</div>
 </header>
 <div id="banner" role="alert" hidden></div>
