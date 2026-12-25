@@ -1,2 +1,0 @@
-# Compatibility with existing COMPOSE_FILE settings. Included by compose.yml now.
-services: {}

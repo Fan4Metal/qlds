@@ -36,10 +36,10 @@ services:
     volumes:
       - players:/run/ql-players
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
-      - ./ffa/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
-      - ./ffa/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
-      - ./ffa/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
-      - ./ffa/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
+      - ./servers/ffa/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
+      - ./servers/ffa/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
+      - ./servers/ffa/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
+      - ./servers/ffa/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
       # minqlx plugins are shared by both servers (see ./minqlx-plugins).
       - ./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro
       # Shared workshop list — the `workshop` init service downloads exactly this.
@@ -81,16 +81,16 @@ services:
     volumes:
       - players:/run/ql-players
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
-      - ./instagib_ffa_pql/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
-      - ./instagib_ffa_pql/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
-      - ./instagib_ffa_pql/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
-      - ./instagib_ffa_pql/mappool_instagib_ffa_pql.txt:/home/steam/ql/baseq3/mappool.txt:ro
+      - ./servers/instagib_ffa_pql/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
+      - ./servers/instagib_ffa_pql/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
+      - ./servers/instagib_ffa_pql/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
+      - ./servers/instagib_ffa_pql/mappool_instagib_ffa_pql.txt:/home/steam/ql/baseq3/mappool.txt:ro
       # Shared with the ffa server (see ./minqlx-plugins).
       - ./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro
       # Same shared workshop list as ffa (downloaded by the `workshop` service).
       - ./workshop.txt:/home/steam/ql/baseq3/workshop.txt:ro
       # Custom game factory: QL loads *.factories from baseq3/scripts/.
-      - ./instagib_ffa_pql/instagib_ffa_pql.factories:/home/steam/ql/baseq3/scripts/instagib_ffa_pql.factories:ro
+      - ./servers/instagib_ffa_pql/instagib_ffa_pql.factories:/home/steam/ql/baseq3/scripts/instagib_ffa_pql.factories:ro
       - steamapps:/home/steam/ql/steamapps:ro
     depends_on:
       workshop:
@@ -114,10 +114,10 @@ services:
     volumes:
       - players:/run/ql-players
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
-      - ./duel/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
-      - ./duel/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
-      - ./duel/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
-      - ./duel/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
+      - ./servers/duel/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
+      - ./servers/duel/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
+      - ./servers/duel/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
+      - ./servers/duel/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
       # Shared with the other servers (see ./minqlx-plugins, ./workshop.txt).
       - ./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro
       - ./workshop.txt:/home/steam/ql/baseq3/workshop.txt:ro
@@ -144,10 +144,10 @@ services:
     volumes:
       - players:/run/ql-players
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
-      - ./tdm/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
-      - ./tdm/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
-      - ./tdm/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
-      - ./tdm/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
+      - ./servers/tdm/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
+      - ./servers/tdm/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
+      - ./servers/tdm/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
+      - ./servers/tdm/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
       # Shared with the other servers (see ./minqlx-plugins, ./workshop.txt).
       - ./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro
       - ./workshop.txt:/home/steam/ql/baseq3/workshop.txt:ro
@@ -174,10 +174,10 @@ services:
     volumes:
       - players:/run/ql-players
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
-      - ./ctf/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
-      - ./ctf/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
-      - ./ctf/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
-      - ./ctf/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
+      - ./servers/ctf/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
+      - ./servers/ctf/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
+      - ./servers/ctf/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
+      - ./servers/ctf/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
       # Shared with the other servers (see ./minqlx-plugins, ./workshop.txt).
       - ./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro
       - ./workshop.txt:/home/steam/ql/baseq3/workshop.txt:ro
@@ -204,10 +204,10 @@ services:
     volumes:
       - players:/run/ql-players
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
-      - ./ca/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
-      - ./ca/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
-      - ./ca/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
-      - ./ca/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
+      - ./servers/ca/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
+      - ./servers/ca/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
+      - ./servers/ca/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
+      - ./servers/ca/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
       # Shared with the other servers (see ./minqlx-plugins, ./workshop.txt).
       - ./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro
       - ./workshop.txt:/home/steam/ql/baseq3/workshop.txt:ro

@@ -35,6 +35,8 @@ SERVERS = {27960: "ffa", 27961: "instagib_ffa_pql", 27962: "duel", 27963: "tdm",
 MODES = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM", 27964: "CTF", 27965: "CA"}
 ACTIONS = ("start", "stop", "restart")
 PROJECT = Path(__file__).resolve().parents[1]
+# A folder with the settings of every server, inside the project.
+FOLDER = "servers"
 RUN = Path("/run/qlds-control")
 UNIT = "qlds-control.service"
 UNIT_FILE = Path("/etc/systemd/system") / UNIT
@@ -84,7 +86,7 @@ def containers():
 
 
 def settings(port):
-    return PROJECT / SERVERS[port] / "secret.cfg"
+    return PROJECT / FOLDER / SERVERS[port] / "secret.cfg"
 
 
 def rename(text, source, port):
@@ -108,7 +110,7 @@ def copy_settings(source, port):
     if target.is_file():
         return
     if not origin.is_file():
-        raise DockerError(f"{SERVERS[source]}/secret.cfg is missing, there is nothing to copy")
+        raise DockerError(f"{FOLDER}/{SERVERS[source]}/secret.cfg is missing, there is nothing to copy")
     owner = origin.stat()
     text = rename(origin.read_bytes().decode("utf-8", "surrogateescape"), source, port)
     # Closed to others until it gets the owner and the mode of the original.
@@ -127,7 +129,7 @@ def copy_settings(source, port):
 def compose_up(service):
     """Create a server that has no container yet. Existing containers are left alone."""
     # Docker would silently make a directory in place of a missing file.
-    for name in ("access.txt", f"{service}/secret.cfg"):
+    for name in ("access.txt", f"{FOLDER}/{service}/secret.cfg"):
         if not (PROJECT / name).is_file():
             raise DockerError(f"{name} is missing, copy it from {name}.example")
     try:
@@ -263,7 +265,7 @@ def run():
 
 def install():
     # The leading minus: a missing directory is no error.
-    writable = " ".join(f'"-{PROJECT / service}"' for service in SERVERS.values())
+    writable = " ".join(f'"-{PROJECT / FOLDER / service}"' for service in SERVERS.values())
     UNIT_FILE.write_text(f"""\
 [Unit]
 Description=Quake Live servers: start, stop and restart from the monitoring panel

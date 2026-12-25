@@ -11,12 +11,12 @@ volume:
 
 | Server | Ruleset | Config | Profile |
 |--------|---------|--------|---------|
-| `ffa` | Classic Free-For-All | [ffa/](ffa/) | `ffa` (or `ffa_all`, `all`) |
-| `instagib_ffa_pql` | PQL Instagib FFA (custom factory) | [instagib_ffa_pql/](instagib_ffa_pql/) | `instagib` (or `ffa_all`, `all`) |
-| `duel` | Duel (stock, no gameplay mods) | [duel/](duel/) | `duel` (or `all`) |
-| `tdm` | Team Deathmatch (stock, no gameplay mods) | [tdm/](tdm/) | `tdm` (or `all`) |
-| `ctf` | Capture the Flag (stock, no gameplay mods) | [ctf/](ctf/) | `ctf` (or `all`) |
-| `ca` | Clan Arena (stock, no gameplay mods) | [ca/](ca/) | `ca` (or `all`) |
+| `ffa` | Classic Free-For-All | [servers/ffa/](servers/ffa/) | `ffa` (or `ffa_all`, `all`) |
+| `instagib_ffa_pql` | PQL Instagib FFA (custom factory) | [servers/instagib_ffa_pql/](servers/instagib_ffa_pql/) | `instagib` (or `ffa_all`, `all`) |
+| `duel` | Duel (stock, no gameplay mods) | [servers/duel/](servers/duel/) | `duel` (or `all`) |
+| `tdm` | Team Deathmatch (stock, no gameplay mods) | [servers/tdm/](servers/tdm/) | `tdm` (or `all`) |
+| `ctf` | Capture the Flag (stock, no gameplay mods) | [servers/ctf/](servers/ctf/) | `ctf` (or `all`) |
+| `ca` | Clan Arena (stock, no gameplay mods) | [servers/ca/](servers/ca/) | `ca` (or `all`) |
 
 All servers are defined in [compose.yml](compose.yml) and gated by Compose
 profiles: `ffa`, `instagib`, `duel`, `tdm`, `ctf`, `ca` (one server each), `ffa_all` (both FFA
@@ -57,12 +57,12 @@ servers), or `all` (every server). Which ones start by default is set by
 
 ```bash
 # 1. Provide your secrets and access list (all are git-ignored)
-cp ffa/secret.cfg.example ffa/secret.cfg
-cp instagib_ffa_pql/secret.cfg.example instagib_ffa_pql/secret.cfg
-cp duel/secret.cfg.example duel/secret.cfg
-cp tdm/secret.cfg.example tdm/secret.cfg
-cp ctf/secret.cfg.example ctf/secret.cfg
-cp ca/secret.cfg.example ca/secret.cfg
+cp servers/ffa/secret.cfg.example servers/ffa/secret.cfg
+cp servers/instagib_ffa_pql/secret.cfg.example servers/instagib_ffa_pql/secret.cfg
+cp servers/duel/secret.cfg.example servers/duel/secret.cfg
+cp servers/tdm/secret.cfg.example servers/tdm/secret.cfg
+cp servers/ctf/secret.cfg.example servers/ctf/secret.cfg
+cp servers/ca/secret.cfg.example servers/ca/secret.cfg
 cp access.txt.example access.txt
 
 # 2. Edit the secret.cfg files -> set passwords, your SteamID64 (qlx_owner) and hostname
@@ -112,9 +112,9 @@ those explicitly, e.g. `docker compose --profile all down` or
 
 ## Configuration layout
 
-Each server keeps its config in its own directory ([ffa/](ffa/),
-[instagib_ffa_pql/](instagib_ffa_pql/), [duel/](duel/), [tdm/](tdm/),
-[ctf/](ctf/), [ca/](ca/)) with the same file
+Each server keeps its config in its own directory ([servers/ffa/](servers/ffa/),
+[servers/instagib_ffa_pql/](servers/instagib_ffa_pql/), [servers/duel/](servers/duel/), [servers/tdm/](servers/tdm/),
+[servers/ctf/](servers/ctf/), [servers/ca/](servers/ca/)) with the same file
 layout; the [minqlx-plugins/](minqlx-plugins/) directory,
 [workshop.txt](workshop.txt) and `access.txt` are shared. The table below shows
 the FFA server; the other servers mirror it.
@@ -123,11 +123,11 @@ the FFA server; the other servers mirror it.
 |------|---------|
 | [compose.yml](compose.yml) | All game-server services (each behind a Compose profile), shared `workshop`/`redis`, volumes |
 | [.env](.env) | Default Compose profiles — which servers a plain `docker compose up` starts |
-| [ffa/server.cfg](ffa/server.cfg) | QLDS standards base config (Redis, floodprotect, master) |
-| [ffa/autoexec.cfg](ffa/autoexec.cfg) | Gameplay: map cycle, voting, warmup, branding, minqlx |
-| `ffa/secret.cfg` | **Secrets & personal data** (git-ignored) — passwords, `qlx_owner`, hostname, branding |
-| [ffa/secret.cfg.example](ffa/secret.cfg.example) | Template for `secret.cfg` |
-| [ffa/mappool.txt](ffa/mappool.txt) | Map rotation pool |
+| [servers/ffa/server.cfg](servers/ffa/server.cfg) | QLDS standards base config (Redis, floodprotect, master) |
+| [servers/ffa/autoexec.cfg](servers/ffa/autoexec.cfg) | Gameplay: map cycle, voting, warmup, branding, minqlx |
+| `servers/ffa/secret.cfg` | **Secrets & personal data** (git-ignored) — passwords, `qlx_owner`, hostname, branding |
+| [servers/ffa/secret.cfg.example](servers/ffa/secret.cfg.example) | Template for `secret.cfg` |
+| [servers/ffa/mappool.txt](servers/ffa/mappool.txt) | Map rotation pool |
 | [workshop.txt](workshop.txt) | Steam Workshop item IDs to download, **shared by all servers** |
 | [minqlx-plugins/](minqlx-plugins/) | minqlx Python plugins, **shared by all servers** (duel, TDM, CTF and CA skip `weaponspawnfixer`, `uberstats`, `pummel`) |
 | `access.txt` | admin / mod / ban list (git-ignored; also modified by the server at runtime), shared by all servers |
@@ -137,14 +137,14 @@ the FFA server; the other servers mirror it.
 | `geoblock/allow.txt` | Addresses the firewall always lets through (git-ignored; template [geoblock/allow.txt.example](geoblock/allow.txt.example)) |
 
 The instagib server adds one file the FFA server does not need — a custom game
-factory, [instagib_ffa_pql/instagib_ffa_pql.factories](instagib_ffa_pql/instagib_ffa_pql.factories)
+factory, [servers/instagib_ffa_pql/instagib_ffa_pql.factories](servers/instagib_ffa_pql/instagib_ffa_pql.factories)
 (the PQL Instagib ruleset), mounted into `baseq3/scripts/` where Quake Live
 loads `*.factories`. The duel, TDM, CTF and CA servers need no such file — they run the
 **stock `duel`, `tdm`, `ctf` and `ca` factories** with no gameplay cvars, so they play
 vanilla. For the same reason they are the servers that pin their plugin list:
-`qlx_plugins` in [duel/autoexec.cfg](duel/autoexec.cfg),
-[tdm/autoexec.cfg](tdm/autoexec.cfg), [ctf/autoexec.cfg](ctf/autoexec.cfg) and
-[ca/autoexec.cfg](ca/autoexec.cfg) loads every shared plugin *except* three
+`qlx_plugins` in [servers/duel/autoexec.cfg](servers/duel/autoexec.cfg),
+[servers/tdm/autoexec.cfg](servers/tdm/autoexec.cfg), [servers/ctf/autoexec.cfg](servers/ctf/autoexec.cfg) and
+[servers/ca/autoexec.cfg](servers/ca/autoexec.cfg) loads every shared plugin *except* three
 that do not suit a stock gametype — `weaponspawnfixer` (forces the weapon respawn
 time to `g_weaponrespawn`, set to `1` on the FFA servers only, overriding what
 the stock factory defines), `uberstats` (spree banners in the middle of the
@@ -164,7 +164,7 @@ personal identifiers in a single untracked file per server.
 Nothing sensitive is committed. Everything private lives in git-ignored files
 created from their `*.example` templates:
 
-**`ffa/secret.cfg`**, **`instagib_ffa_pql/secret.cfg`**, **`duel/secret.cfg`**, **`tdm/secret.cfg`**, **`ctf/secret.cfg`** and **`ca/secret.cfg`** (one per server)
+**`servers/ffa/secret.cfg`**, **`servers/instagib_ffa_pql/secret.cfg`**, **`servers/duel/secret.cfg`**, **`servers/tdm/secret.cfg`**, **`servers/ctf/secret.cfg`** and **`servers/ca/secret.cfg`** (one per server)
 - `zmq_rcon_password` / `zmq_stats_password` — rcon & stats API passwords
 - `sv_privatePassword` — password for the reserved player slots
 - `qlx_owner` — your SteamID64 (minqlx refuses admin commands without it)
@@ -257,7 +257,7 @@ sudo bash geoblock/geoblock.sh uninstall # take it all away
 
 ## Maps & Steam Workshop
 
-- The rotation pool is [ffa/mappool.txt](ffa/mappool.txt) (one `map|factory` per line).
+- The rotation pool is [servers/ffa/mappool.txt](servers/ffa/mappool.txt) (one `map|factory` per line).
 - Custom maps come from the Steam Workshop; their IDs are listed in
   [workshop.txt](workshop.txt).
 
@@ -320,7 +320,7 @@ live stats.
 
 Prerequisites (already set in this repo):
 
-- `zmq_stats_enable "1"` and a `zmq_stats_password` (in `ffa/secret.cfg`).
+- `zmq_stats_enable "1"` and a `zmq_stats_password` (in `servers/ffa/secret.cfg`).
 - The ZMQ stats port reachable from the internet. Here stats run over **TCP
   27960** (the same number as the game port), which [compose.yml](compose.yml)
   already publishes — open it on the host firewall too.
@@ -329,7 +329,7 @@ Registration:
 
 1. On <https://qlstats.net>, click the **Add server** button (it opens the
    server registration panel; the panel's own URL may change over time).
-2. Enter `<your-server-ip>:27960` and the `zmq_stats_password` from `ffa/secret.cfg`.
+2. Enter `<your-server-ip>:27960` and the `zmq_stats_password` from `servers/ffa/secret.cfg`.
 3. Submit. The feeder connects to the stats socket; ELO appears after a few
    tracked games.
 
@@ -339,10 +339,10 @@ To re-check after changing settings, click the port on that page (it prefills
 closed, or the password / ip / port do not match.
 
 Register each server separately, each with its own `zmq_stats_password`: the
-instagib server uses **TCP 27961** (`instagib_ffa_pql/secret.cfg`), the duel
-server **TCP 27962** (`duel/secret.cfg`), the TDM server **TCP 27963**
-(`tdm/secret.cfg`), the CTF server **TCP 27964** (`ctf/secret.cfg`) and the CA
-server **TCP 27965** (`ca/secret.cfg`).
+instagib server uses **TCP 27961** (`servers/instagib_ffa_pql/secret.cfg`), the duel
+server **TCP 27962** (`servers/duel/secret.cfg`), the TDM server **TCP 27963**
+(`servers/tdm/secret.cfg`), the CTF server **TCP 27964** (`servers/ctf/secret.cfg`) and the CA
+server **TCP 27965** (`servers/ca/secret.cfg`).
 
 ## Data & persistence
 
@@ -385,7 +385,7 @@ and published on GitHub Container Registry. Its tag is set once, in
   1.5 GB for the `quakeliveserverstandards/ql-server` image it replaced.
 - **Layout:** the same as that image (user `steam`, server in `/home/steam/ql`),
   and the same environment variables (`NET_PORT`, `SV_HOSTNAME`,
-  `QLX_PLUGINS`, …; see [ffa/autoexec.cfg](ffa/autoexec.cfg)).
+  `QLX_PLUGINS`, …; see [servers/ffa/autoexec.cfg](servers/ffa/autoexec.cfg)).
 - **Stopping:** the server never exits on SIGTERM, so the image stops it with
   SIGKILL straight away; `docker compose stop` takes under a second.
 
@@ -436,6 +436,25 @@ docker compose pull
 docker compose up -d
 docker image prune -f        # drop the previous image (matters on small disks)
 ```
+
+**Once, if your checkout still has `ffa/`, `duel/` and the others in the root:**
+they are in `servers/` now, but Git does not move your `secret.cfg` files. Do it
+all at once while nobody is playing, because a game container that restarts
+before `docker compose up -d` does not find its files:
+
+```bash
+cd ~/qlds
+git pull
+for s in ffa instagib_ffa_pql duel tdm; do
+  [ -f "$s/secret.cfg" ] && mv "$s/secret.cfg" "servers/$s/"
+done
+rmdir ffa instagib_ffa_pql duel tdm      # only empty folders; those already gone are reported
+docker compose up -d                     # recreates the running servers
+docker compose --profile all rm -f       # drops stopped containers with the old paths
+```
+
+With [server control](monitor/README.md) installed, repeat
+`sudo python3 control/control.py install`.
 
 To roll back, put the previous tag back in `x-ql-image` and run the same
 commands: old versions stay in GHCR.

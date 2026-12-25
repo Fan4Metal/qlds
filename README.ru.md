@@ -11,12 +11,12 @@ Redis. Работают на собственном образе репозит�
 
 | Сервер | Режим | Конфиг | Профиль |
 |--------|-------|--------|---------|
-| `ffa` | Classic Free-For-All | [ffa/](ffa/) | `ffa` (или `ffa_all`, `all`) |
-| `instagib_ffa_pql` | PQL Instagib FFA (кастомная фабрика) | [instagib_ffa_pql/](instagib_ffa_pql/) | `instagib` (или `ffa_all`, `all`) |
-| `duel` | Duel (сток, без модификаций геймплея) | [duel/](duel/) | `duel` (или `all`) |
-| `tdm` | Team Deathmatch (сток, без модификаций геймплея) | [tdm/](tdm/) | `tdm` (или `all`) |
-| `ctf` | Capture the Flag (сток, без модификаций геймплея) | [ctf/](ctf/) | `ctf` (или `all`) |
-| `ca` | Clan Arena (сток, без модификаций геймплея) | [ca/](ca/) | `ca` (или `all`) |
+| `ffa` | Classic Free-For-All | [servers/ffa/](servers/ffa/) | `ffa` (или `ffa_all`, `all`) |
+| `instagib_ffa_pql` | PQL Instagib FFA (кастомная фабрика) | [servers/instagib_ffa_pql/](servers/instagib_ffa_pql/) | `instagib` (или `ffa_all`, `all`) |
+| `duel` | Duel (сток, без модификаций геймплея) | [servers/duel/](servers/duel/) | `duel` (или `all`) |
+| `tdm` | Team Deathmatch (сток, без модификаций геймплея) | [servers/tdm/](servers/tdm/) | `tdm` (или `all`) |
+| `ctf` | Capture the Flag (сток, без модификаций геймплея) | [servers/ctf/](servers/ctf/) | `ctf` (или `all`) |
+| `ca` | Clan Arena (сток, без модификаций геймплея) | [servers/ca/](servers/ca/) | `ca` (или `all`) |
 
 Все серверы описаны в [compose.yml](compose.yml) и закрыты профилями Compose:
 `ffa`, `instagib`, `duel`, `tdm`, `ctf`, `ca` (по одному серверу), `ffa_all` (оба FFA-сервера) либо
@@ -57,12 +57,12 @@ Redis. Работают на собственном образе репозит�
 
 ```bash
 # 1. Скопировать секреты и список доступа (все файлы в .gitignore)
-cp ffa/secret.cfg.example ffa/secret.cfg
-cp instagib_ffa_pql/secret.cfg.example instagib_ffa_pql/secret.cfg
-cp duel/secret.cfg.example duel/secret.cfg
-cp tdm/secret.cfg.example tdm/secret.cfg
-cp ctf/secret.cfg.example ctf/secret.cfg
-cp ca/secret.cfg.example ca/secret.cfg
+cp servers/ffa/secret.cfg.example servers/ffa/secret.cfg
+cp servers/instagib_ffa_pql/secret.cfg.example servers/instagib_ffa_pql/secret.cfg
+cp servers/duel/secret.cfg.example servers/duel/secret.cfg
+cp servers/tdm/secret.cfg.example servers/tdm/secret.cfg
+cp servers/ctf/secret.cfg.example servers/ctf/secret.cfg
+cp servers/ca/secret.cfg.example servers/ca/secret.cfg
 cp access.txt.example access.txt
 
 # 2. Отредактировать файлы secret.cfg -> пароли, SteamID64 (qlx_owner), имя сервера
@@ -112,9 +112,9 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 
 ## Структура конфигурации
 
-Конфиг каждого сервера лежит в своём каталоге ([ffa/](ffa/),
-[instagib_ffa_pql/](instagib_ffa_pql/), [duel/](duel/), [tdm/](tdm/),
-[ctf/](ctf/), [ca/](ca/)) с одинаковой структурой
+Конфиг каждого сервера лежит в своём каталоге ([servers/ffa/](servers/ffa/),
+[servers/instagib_ffa_pql/](servers/instagib_ffa_pql/), [servers/duel/](servers/duel/), [servers/tdm/](servers/tdm/),
+[servers/ctf/](servers/ctf/), [servers/ca/](servers/ca/)) с одинаковой структурой
 файлов; каталог [minqlx-plugins/](minqlx-plugins/), [workshop.txt](workshop.txt)
 и `access.txt` — общие. В таблице ниже — FFA-сервер; остальные устроены так же.
 
@@ -122,11 +122,11 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 |------|-----------|
 | [compose.yml](compose.yml) | Все сервисы-серверы (каждый под своим профилем Compose), общие `workshop`/`redis`, volume'ы |
 | [.env](.env) | Профили Compose по умолчанию — какие серверы поднимает обычный `docker compose up` |
-| [ffa/server.cfg](ffa/server.cfg) | Базовый конфиг QLDS (Redis, floodprotect, master) |
-| [ffa/autoexec.cfg](ffa/autoexec.cfg) | Геймплей: ротация карт, голосования, warmup, брендинг, minqlx |
-| `ffa/secret.cfg` | **Секреты и личные данные** (не в git) — пароли, `qlx_owner`, имя сервера, брендинг |
-| [ffa/secret.cfg.example](ffa/secret.cfg.example) | Шаблон для `secret.cfg` |
-| [ffa/mappool.txt](ffa/mappool.txt) | Пул карт ротации |
+| [servers/ffa/server.cfg](servers/ffa/server.cfg) | Базовый конфиг QLDS (Redis, floodprotect, master) |
+| [servers/ffa/autoexec.cfg](servers/ffa/autoexec.cfg) | Геймплей: ротация карт, голосования, warmup, брендинг, minqlx |
+| `servers/ffa/secret.cfg` | **Секреты и личные данные** (не в git) — пароли, `qlx_owner`, имя сервера, брендинг |
+| [servers/ffa/secret.cfg.example](servers/ffa/secret.cfg.example) | Шаблон для `secret.cfg` |
+| [servers/ffa/mappool.txt](servers/ffa/mappool.txt) | Пул карт ротации |
 | [workshop.txt](workshop.txt) | ID предметов Steam Workshop для загрузки, **общий для всех серверов** |
 | [minqlx-plugins/](minqlx-plugins/) | Python-плагины minqlx, **общие для всех серверов** (duel, TDM, CTF и CA пропускают `weaponspawnfixer`, `uberstats`, `pummel`) |
 | `access.txt` | Список admin / mod / ban (не в git; сервер правит его в рантайме), общий для всех серверов |
@@ -136,14 +136,14 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 | `geoblock/allow.txt` | Адреса, которые фаервол пропускает всегда (в git не попадает; шаблон [geoblock/allow.txt.example](geoblock/allow.txt.example)) |
 
 У инстагиб-сервера есть один файл, которого нет у FFA, — кастомная игровая
-фабрика [instagib_ffa_pql/instagib_ffa_pql.factories](instagib_ffa_pql/instagib_ffa_pql.factories)
+фабрика [servers/instagib_ffa_pql/instagib_ffa_pql.factories](servers/instagib_ffa_pql/instagib_ffa_pql.factories)
 (правила PQL Instagib). Она монтируется в `baseq3/scripts/`, откуда Quake Live
 грузит `*.factories`. Серверам duel, TDM, CTF и CA такой файл не нужен — они используют
 **стоковые фабрики `duel`, `tdm`, `ctf` и `ca`** без геймплейных cvar'ов, поэтому играются как
 ванильные. По той же причине у них фиксированный список плагинов:
-`qlx_plugins` в [duel/autoexec.cfg](duel/autoexec.cfg),
-[tdm/autoexec.cfg](tdm/autoexec.cfg), [ctf/autoexec.cfg](ctf/autoexec.cfg) и
-[ca/autoexec.cfg](ca/autoexec.cfg) загружает все общие плагины, *кроме* трёх,
+`qlx_plugins` в [servers/duel/autoexec.cfg](servers/duel/autoexec.cfg),
+[servers/tdm/autoexec.cfg](servers/tdm/autoexec.cfg), [servers/ctf/autoexec.cfg](servers/ctf/autoexec.cfg) и
+[servers/ca/autoexec.cfg](servers/ca/autoexec.cfg) загружает все общие плагины, *кроме* трёх,
 неуместных в стоковом режиме: `weaponspawnfixer` (принудительно выставляет время
 респавна оружия по `g_weaponrespawn`, заданному значением `1` только на
 FFA-серверах, и перекрыл бы то, что определяет стоковая фабрика), `uberstats`
@@ -164,7 +164,7 @@ FFA-серверах, и перекрыл бы то, что определяет
 В репозиторий не попадает ничего чувствительного. Всё приватное лежит в
 git-ignored файлах, создаваемых из шаблонов `*.example`:
 
-**`ffa/secret.cfg`**, **`instagib_ffa_pql/secret.cfg`**, **`duel/secret.cfg`**, **`tdm/secret.cfg`**, **`ctf/secret.cfg`** и **`ca/secret.cfg`** (по одному на сервер)
+**`servers/ffa/secret.cfg`**, **`servers/instagib_ffa_pql/secret.cfg`**, **`servers/duel/secret.cfg`**, **`servers/tdm/secret.cfg`**, **`servers/ctf/secret.cfg`** и **`servers/ca/secret.cfg`** (по одному на сервер)
 - `zmq_rcon_password` / `zmq_stats_password` — пароли API rcon и статистики
 - `sv_privatePassword` — пароль зарезервированных слотов
 - `qlx_owner` — SteamID64 владельца (без него minqlx не выполняет админ-команды)
@@ -258,7 +258,7 @@ sudo bash geoblock/geoblock.sh uninstall # убрать всё
 
 ## Карты и Steam Workshop
 
-- Пул ротации — [ffa/mappool.txt](ffa/mappool.txt) (по строке `карта|фабрика`).
+- Пул ротации — [servers/ffa/mappool.txt](servers/ffa/mappool.txt) (по строке `карта|фабрика`).
 - Кастомные карты берутся из Steam Workshop; их ID перечислены в
   [workshop.txt](workshop.txt).
 
@@ -321,7 +321,7 @@ sudo bash geoblock/geoblock.sh uninstall # убрать всё
 
 Предпосылки (в репозитории уже выставлены):
 
-- `zmq_stats_enable "1"` и `zmq_stats_password` (в `ffa/secret.cfg`).
+- `zmq_stats_enable "1"` и `zmq_stats_password` (в `servers/ffa/secret.cfg`).
 - Порт ZMQ-статистики доступен из интернета. Здесь статистика идёт по **TCP
   27960** (тот же номер, что и игровой порт), и [compose.yml](compose.yml) его
   уже публикует — на файрволе хоста порт тоже должен быть открыт.
@@ -330,7 +330,7 @@ sudo bash geoblock/geoblock.sh uninstall # убрать всё
 
 1. На <https://qlstats.net> нажать кнопку **Add server** (откроется панель
    регистрации сервера; собственный адрес панели со временем может меняться).
-2. Указать `<ip-сервера>:27960` и `zmq_stats_password` из `ffa/secret.cfg`.
+2. Указать `<ip-сервера>:27960` и `zmq_stats_password` из `servers/ffa/secret.cfg`.
 3. Отправить форму. Фидер подключится к сокету статистики; ELO появится через
    несколько сыгранных матчей.
 
@@ -340,9 +340,9 @@ sudo bash geoblock/geoblock.sh uninstall # убрать всё
 `1`, порт закрыт, либо пароль / ip / порт не совпадают.
 
 Каждый сервер регистрируется отдельно, со своим `zmq_stats_password`:
-инстагиб-сервер использует **TCP 27961** (`instagib_ffa_pql/secret.cfg`), duel —
-**TCP 27962** (`duel/secret.cfg`), TDM — **TCP 27963** (`tdm/secret.cfg`),
-CTF — **TCP 27964** (`ctf/secret.cfg`), CA — **TCP 27965** (`ca/secret.cfg`).
+инстагиб-сервер использует **TCP 27961** (`servers/instagib_ffa_pql/secret.cfg`), duel —
+**TCP 27962** (`servers/duel/secret.cfg`), TDM — **TCP 27963** (`servers/tdm/secret.cfg`),
+CTF — **TCP 27964** (`servers/ctf/secret.cfg`), CA — **TCP 27965** (`servers/ca/secret.cfg`).
 
 ## Данные и персистентность
 
@@ -385,7 +385,7 @@ bash scripts/restore-redis.sh <файл>    # останавливает сте�
   1,5 ГБ у заменённого образа `quakeliveserverstandards/ql-server`.
 - **Раскладка:** как у того образа (пользователь `steam`, сервер в
   `/home/steam/ql`), те же переменные окружения (`NET_PORT`, `SV_HOSTNAME`,
-  `QLX_PLUGINS`, …; см. [ffa/autoexec.cfg](ffa/autoexec.cfg)).
+  `QLX_PLUGINS`, …; см. [servers/ffa/autoexec.cfg](servers/ffa/autoexec.cfg)).
 - **Остановка:** по SIGTERM сервер не завершается, поэтому образ сразу
   останавливает его через SIGKILL; `docker compose stop` занимает меньше секунды.
 
@@ -436,6 +436,25 @@ docker compose pull
 docker compose up -d
 docker image prune -f        # удалить предыдущий образ (важно на маленьких дисках)
 ```
+
+**Один раз, если папки `ffa/`, `duel/` и другие ещё лежат в корне:** теперь они
+в `servers/`, но файлы `secret.cfg` Git не переносит. Выполните всё сразу, пока
+никто не играет: игровой контейнер, который перезапустится до
+`docker compose up -d`, не найдёт своих файлов.
+
+```bash
+cd ~/qlds
+git pull
+for s in ffa instagib_ffa_pql duel tdm; do
+  [ -f "$s/secret.cfg" ] && mv "$s/secret.cfg" "servers/$s/"
+done
+rmdir ffa instagib_ffa_pql duel tdm      # только пустые папки, об уже исчезнувших сообщит
+docker compose up -d                     # пересоздаёт работающие серверы
+docker compose --profile all rm -f       # убирает остановленные контейнеры со старыми путями
+```
+
+Если установлено [управление серверами](monitor/README.md#управление-серверами),
+повторите `sudo python3 control/control.py install`.
 
 Откат — вернуть прежний тег в `x-ql-image` и выполнить те же команды: старые
 версии остаются в GHCR.

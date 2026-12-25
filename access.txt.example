@@ -1,5 +1,5 @@
 # Quake Live server access list — the server's own admin / mod / ban list,
-# referenced by g_accessFile in ffa/server.cfg. This is separate from minqlx
+# referenced by g_accessFile in servers/ffa/server.cfg. This is separate from minqlx
 # permissions (those live in Redis and use qlx_owner / !admin / !mod).
 #
 # Copy this file to access.txt and add your own entries.

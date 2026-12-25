@@ -73,17 +73,17 @@ class ControlTests(unittest.TestCase):
         self.assertEqual((self.calls, self.commands), ([("/containers/duel-id/start", None)], []))
 
     def test_missing_settings(self):
-        for name in ("access.txt", "tdm/secret.cfg"):
+        for name in ("access.txt", "servers/tdm/secret.cfg"):
             (action, port, error), = self.ask(b"start 27963")
             self.assertIn(name + " is missing", error)
-            (self.project / name).parent.mkdir(exist_ok=True)
+            (self.project / name).parent.mkdir(parents=True, exist_ok=True)
             (self.project / name).touch()
         self.assertEqual(self.commands, [])
         self.assertEqual(self.ask(b"start 27963"), [("start", 27963, None)])
 
     def test_server_without_container(self):
-        (self.project / "tdm").mkdir()
-        for name in ("access.txt", "tdm/secret.cfg"):
+        (self.project / "servers/tdm").mkdir(parents=True)
+        for name in ("access.txt", "servers/tdm/secret.cfg"):
             (self.project / name).touch()
         self.assertEqual(self.ask(b"stop 27963"), [("stop", 27963, None)])
         self.assertEqual((self.calls, self.commands), ([], []))
@@ -96,11 +96,11 @@ class ControlTests(unittest.TestCase):
 
     def test_copy_of_settings(self):
         for name in ("ffa", "instagib_ffa_pql", "ctf", "ca"):
-            (self.project / name).mkdir()
+            (self.project / "servers" / name).mkdir(parents=True)
         (self.project / "access.txt").touch()
-        origin, target = self.project / "ffa/secret.cfg", self.project / "ctf/secret.cfg"
+        origin, target = self.project / "servers/ffa/secret.cfg", self.project / "servers/ctf/secret.cfg"
         (action, port, error), = self.ask(b"start 27964 27960")
-        self.assertIn("ffa/secret.cfg is missing", error)
+        self.assertIn("servers/ffa/secret.cfg is missing", error)
         self.assertFalse(target.exists())
         text = ('// Names\r\nset zmq_rcon_password "ffa"\nset sv_hostname "[Fan] RU Classic FFA 3"\n'
                 'set qlx_serverBrandTopField "^7Fan\'s Server \u2605"\nset qlx_serverBrandBottomField "^7FFA street"\n'
@@ -119,7 +119,7 @@ class ControlTests(unittest.TestCase):
         # Neither is a file left behind by a failed copy.
         with patch.object(control.os, "chown", side_effect=PermissionError("no"), create=True):
             (action, port, error), = self.ask(b"start 27965 27960")
-        self.assertEqual((error, (self.project / "ca/secret.cfg").exists()), ("no", False))
+        self.assertEqual((error, (self.project / "servers/ca/secret.cfg").exists()), ("no", False))
         self.assertEqual(control.rename('set sv_hostname "New Year Instagib!"', 27961, 27965), 'set sv_hostname "New Year CA!"')
 
     def test_unknown_requests_are_ignored(self):
@@ -143,8 +143,8 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(data["states"], {"27960": "running", "27961": "missing", "27962": "exited", "27963": "missing",
                                           "27964": "missing", "27965": "missing"})
         self.assertEqual(set(data["settings"].values()), {False})
-        (self.project / "ffa").mkdir()
-        (self.project / "ffa/secret.cfg").touch()
+        (self.project / "servers/ffa").mkdir(parents=True)
+        (self.project / "servers/ffa/secret.cfg").touch()
         self.assertEqual([port for port, known in self.snapshot()["settings"].items() if known], ["27960"])
         self.assertAlmostEqual(data["time"], time.time(), delta=5)
         self.failure = "Docker is unavailable"
@@ -176,8 +176,8 @@ class ControlTests(unittest.TestCase):
         self.assertIn(f"--dport {first}:{last} ", (ROOT / "geoblock/geoblock.sh").read_text(encoding="utf-8"))
         bases = set()
         for name in found.values():
-            bases.add(re.search(r'qlx_redisDatabase "(\d+)"', (ROOT / name / "server.cfg").read_text(encoding="utf-8"))[1])
-            self.assertIn(f"\n{name}/secret.cfg\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+            bases.add(re.search(r'qlx_redisDatabase "(\d+)"', (ROOT / "servers" / name / "server.cfg").read_text(encoding="utf-8"))[1])
+            self.assertIn(f"\nservers/{name}/secret.cfg\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))
         self.assertEqual(len(bases), len(found))
 
     def test_group_of_the_panel(self):
