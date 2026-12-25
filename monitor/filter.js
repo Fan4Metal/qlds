@@ -31,7 +31,7 @@ for (const [key, title] of FILTER_FIELDS) {
 
 const filterNumber = text => /^\d+([.,]\d+)?$/.test(text.trim()) ? +text.trim().replace(",", ".") : NaN;
 
-function duration(seconds) {
+function exactTime(seconds) {
   const parts = [[86400, " д"], [3600, " ч"], [60, " мин"], [1, " с"]].flatMap(([unit, name]) => {
     const n = Math.floor(seconds / unit);
     seconds -= n * unit;
@@ -57,7 +57,7 @@ function filterCheck() {
     valid &&= good;
     hint.textContent = !good ? (whole ? "Целое от " : "От ") + fmt(low, 2) + " до " + fmt(high) + (off ? " или 0" : "") :
       value === 0 ? (key === "ban_seconds" ? "Бессрочно" : "Не учитывается") :
-      key === "ban_seconds" && value >= 60 ? duration(value) : "";
+      key === "ban_seconds" && value >= 60 ? exactTime(value) : "";
     hint.className = good ? "" : "warn";
     input.setAttribute("aria-invalid", String(!good));
   }
@@ -162,7 +162,7 @@ $("filterForm").onsubmit = ev => {
 };
 for (const button of $("filterPause").children) button.onclick = () => {
   const seconds = +button.value;
-  if (seconds && !confirm("Приостановить защиту на " + duration(seconds) + "? Новые баны ставиться не будут.")) return;
+  if (seconds && !confirm("Приостановить защиту на " + exactTime(seconds) + "? Новые баны ставиться не будут.")) return;
   filterSend({pause:seconds}, {pause:seconds, before:latest.xdp?.paused_until});
 };
 
