@@ -4,6 +4,8 @@ ffa/secret.cfg
 instagib_ffa_pql/secret.cfg
 duel/secret.cfg
 tdm/secret.cfg
+ctf/secret.cfg
+ca/secret.cfg
 access.txt
 geoblock/allow.txt
 
@@ -15,6 +17,8 @@ ffa/steamapps/
 instagib_ffa_pql/steamapps/
 duel/steamapps/
 tdm/steamapps/
+ctf/steamapps/
+ca/steamapps/
 
 # --- Redis backups -----------------------------------------------------------
 # Database snapshots from scripts/backup-redis.sh — may contain player data.

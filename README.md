@@ -15,9 +15,11 @@ volume:
 | `instagib_ffa_pql` | PQL Instagib FFA (custom factory) | [instagib_ffa_pql/](instagib_ffa_pql/) | `instagib` (or `ffa_all`, `all`) |
 | `duel` | Duel (stock, no gameplay mods) | [duel/](duel/) | `duel` (or `all`) |
 | `tdm` | Team Deathmatch (stock, no gameplay mods) | [tdm/](tdm/) | `tdm` (or `all`) |
+| `ctf` | Capture the Flag (stock, no gameplay mods) | [ctf/](ctf/) | `ctf` (or `all`) |
+| `ca` | Clan Arena (stock, no gameplay mods) | [ca/](ca/) | `ca` (or `all`) |
 
 All servers are defined in [compose.yml](compose.yml) and gated by Compose
-profiles: `ffa`, `instagib`, `duel`, `tdm` (one server each), `ffa_all` (both FFA
+profiles: `ffa`, `instagib`, `duel`, `tdm`, `ctf`, `ca` (one server each), `ffa_all` (both FFA
 servers), or `all` (every server). Which ones start by default is set by
 `COMPOSE_PROFILES` in [.env](.env) — shipped as `ffa` (see
 [Running the servers](#running-the-servers)).
@@ -59,6 +61,8 @@ cp ffa/secret.cfg.example ffa/secret.cfg
 cp instagib_ffa_pql/secret.cfg.example instagib_ffa_pql/secret.cfg
 cp duel/secret.cfg.example duel/secret.cfg
 cp tdm/secret.cfg.example tdm/secret.cfg
+cp ctf/secret.cfg.example ctf/secret.cfg
+cp ca/secret.cfg.example ca/secret.cfg
 cp access.txt.example access.txt
 
 # 2. Edit the secret.cfg files -> set passwords, your SteamID64 (qlx_owner) and hostname
@@ -75,8 +79,8 @@ Stop with `docker compose down` (Redis data survives in the `redis` volume).
 
 ### Running the servers
 
-Each game server has its own Compose **profile** — `ffa`, `instagib`, `duel` and
-`tdm`.
+Each game server has its own Compose **profile** — `ffa`, `instagib`, `duel`,
+`tdm`, `ctf` and `ca`.
 The two FFA servers also share `ffa_all`, and every server belongs to `all`.
 (`redis` and the `workshop` init service have no profile, so they always run.)
 Choose what starts:
@@ -86,6 +90,8 @@ docker compose --profile ffa up -d          # FFA only
 docker compose --profile instagib up -d     # instagib only
 docker compose --profile duel up -d         # duel only
 docker compose --profile tdm up -d          # TDM only
+docker compose --profile ctf up -d          # CTF only
+docker compose --profile ca up -d           # CA only
 docker compose --profile ffa_all up -d      # both FFA servers (ffa + instagib)
 docker compose --profile all up -d          # every server
 ```
@@ -107,7 +113,8 @@ those explicitly, e.g. `docker compose --profile all down` or
 ## Configuration layout
 
 Each server keeps its config in its own directory ([ffa/](ffa/),
-[instagib_ffa_pql/](instagib_ffa_pql/), [duel/](duel/), [tdm/](tdm/)) with the same file
+[instagib_ffa_pql/](instagib_ffa_pql/), [duel/](duel/), [tdm/](tdm/),
+[ctf/](ctf/), [ca/](ca/)) with the same file
 layout; the [minqlx-plugins/](minqlx-plugins/) directory,
 [workshop.txt](workshop.txt) and `access.txt` are shared. The table below shows
 the FFA server; the other servers mirror it.
@@ -122,7 +129,7 @@ the FFA server; the other servers mirror it.
 | [ffa/secret.cfg.example](ffa/secret.cfg.example) | Template for `secret.cfg` |
 | [ffa/mappool.txt](ffa/mappool.txt) | Map rotation pool |
 | [workshop.txt](workshop.txt) | Steam Workshop item IDs to download, **shared by all servers** |
-| [minqlx-plugins/](minqlx-plugins/) | minqlx Python plugins, **shared by all servers** (duel and TDM skip `weaponspawnfixer`, `uberstats`, `pummel`) |
+| [minqlx-plugins/](minqlx-plugins/) | minqlx Python plugins, **shared by all servers** (duel, TDM, CTF and CA skip `weaponspawnfixer`, `uberstats`, `pummel`) |
 | `access.txt` | admin / mod / ban list (git-ignored; also modified by the server at runtime), shared by all servers |
 | [access.txt.example](access.txt.example) | Template for `access.txt` |
 | [Dockerfile](Dockerfile) | The server image all game servers run (see [Server image](#server-image)) |
@@ -132,20 +139,21 @@ the FFA server; the other servers mirror it.
 The instagib server adds one file the FFA server does not need — a custom game
 factory, [instagib_ffa_pql/instagib_ffa_pql.factories](instagib_ffa_pql/instagib_ffa_pql.factories)
 (the PQL Instagib ruleset), mounted into `baseq3/scripts/` where Quake Live
-loads `*.factories`. The duel and TDM servers need no such file — they run the
-**stock `duel` and `tdm` factories** with no gameplay cvars, so they play
+loads `*.factories`. The duel, TDM, CTF and CA servers need no such file — they run the
+**stock `duel`, `tdm`, `ctf` and `ca` factories** with no gameplay cvars, so they play
 vanilla. For the same reason they are the servers that pin their plugin list:
-`qlx_plugins` in [duel/autoexec.cfg](duel/autoexec.cfg) and
-[tdm/autoexec.cfg](tdm/autoexec.cfg) loads every shared plugin *except* three
+`qlx_plugins` in [duel/autoexec.cfg](duel/autoexec.cfg),
+[tdm/autoexec.cfg](tdm/autoexec.cfg), [ctf/autoexec.cfg](ctf/autoexec.cfg) and
+[ca/autoexec.cfg](ca/autoexec.cfg) loads every shared plugin *except* three
 that do not suit a stock gametype — `weaponspawnfixer` (forces the weapon respawn
 time to `g_weaponrespawn`, set to `1` on the FFA servers only, overriding what
 the stock factory defines), `uberstats` (spree banners in the middle of the
 screen and FFA-oriented end-of-match awards) and `pummel` (repeats the
 humiliation sound and a chat line the game announces anyway). A plugin added to
-[minqlx-plugins/](minqlx-plugins/) later has to be added to both lists as well,
+[minqlx-plugins/](minqlx-plugins/) later has to be added to these lists as well,
 otherwise those servers do not load it. Each server uses a
 separate Redis logical database (`qlx_redisDatabase` = `0` for FFA, `1` for
-instagib, `2` for duel, `3` for TDM) so bans and stats stay isolated.
+instagib, `2` for duel, `3` for TDM, `4` for CTF, `5` for CA) so bans and stats stay isolated.
 
 `autoexec.cfg` runs at startup and, as its **last** step, executes `secret.cfg`,
 so the values there override anything set earlier. This keeps all secrets and
@@ -156,7 +164,7 @@ personal identifiers in a single untracked file per server.
 Nothing sensitive is committed. Everything private lives in git-ignored files
 created from their `*.example` templates:
 
-**`ffa/secret.cfg`**, **`instagib_ffa_pql/secret.cfg`**, **`duel/secret.cfg`** and **`tdm/secret.cfg`** (one per server)
+**`ffa/secret.cfg`**, **`instagib_ffa_pql/secret.cfg`**, **`duel/secret.cfg`**, **`tdm/secret.cfg`**, **`ctf/secret.cfg`** and **`ca/secret.cfg`** (one per server)
 - `zmq_rcon_password` / `zmq_stats_password` — rcon & stats API passwords
 - `sv_privatePassword` — password for the reserved player slots
 - `qlx_owner` — your SteamID64 (minqlx refuses admin commands without it)
@@ -187,6 +195,12 @@ Find your SteamID64 at [steamid.io](https://steamid.io/).
 | `tdm` | 27963 | UDP | Game traffic |
 | `tdm` | 27963 | TCP | ZMQ stats |
 | `tdm` | 28963 | TCP | ZMQ rcon |
+| `ctf` | 27964 | UDP | Game traffic |
+| `ctf` | 27964 | TCP | ZMQ stats |
+| `ctf` | 28964 | TCP | ZMQ rcon |
+| `ca` | 27965 | UDP | Game traffic |
+| `ca` | 27965 | TCP | ZMQ stats |
+| `ca` | 28965 | TCP | ZMQ rcon |
 
 Adjust the mappings in [compose.yml](compose.yml) if you need different external
 ports.
@@ -194,7 +208,7 @@ ports.
 ## Geo-blocking (host firewall)
 
 [geoblock/geoblock.sh](geoblock/geoblock.sh) drops traffic to the servers' ports
-(game, stats and rcon: `27960-27963`, `28960-28963`, UDP and TCP) from every
+(game, stats and rcon: `27960-27965`, `28960-28965`, UDP and TCP) from every
 address outside the allowed countries — Europe, Russia included, by default. It
 runs on the Linux host (VPS), not in a container, and needs `ipset`, `iptables`
 and `curl` (`apt install ipset iptables curl`).
@@ -326,8 +340,9 @@ closed, or the password / ip / port do not match.
 
 Register each server separately, each with its own `zmq_stats_password`: the
 instagib server uses **TCP 27961** (`instagib_ffa_pql/secret.cfg`), the duel
-server **TCP 27962** (`duel/secret.cfg`) and the TDM server **TCP 27963**
-(`tdm/secret.cfg`).
+server **TCP 27962** (`duel/secret.cfg`), the TDM server **TCP 27963**
+(`tdm/secret.cfg`), the CTF server **TCP 27964** (`ctf/secret.cfg`) and the CA
+server **TCP 27965** (`ca/secret.cfg`).
 
 ## Data & persistence
 

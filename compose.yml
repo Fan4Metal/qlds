@@ -62,6 +62,8 @@ services:
   #   docker compose --profile instagib up -d   # instagib only
   #   docker compose --profile duel up -d       # duel only
   #   docker compose --profile tdm up -d        # TDM only
+  #   docker compose --profile ctf up -d        # CTF only
+  #   docker compose --profile ca up -d         # CA only
   #   docker compose --profile ffa_all up -d    # both FFA servers (ffa + instagib)
   #   docker compose --profile all up -d        # every server
   # The default when no --profile is given comes from COMPOSE_PROFILES in .env.
@@ -146,6 +148,66 @@ services:
       - ./tdm/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
       - ./tdm/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
       - ./tdm/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
+      # Shared with the other servers (see ./minqlx-plugins, ./workshop.txt).
+      - ./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro
+      - ./workshop.txt:/home/steam/ql/baseq3/workshop.txt:ro
+      - steamapps:/home/steam/ql/steamapps:ro
+    depends_on:
+      workshop:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+
+  # Fifth game server: vanilla Capture the Flag. Stock `ctf` factory, no custom
+  # .factories and no gameplay cvars — plays exactly like default Quake Live CTF.
+  ctf:
+    image: *ql-image
+    profiles: ["ctf", "all"]
+    restart: always
+    ports:
+      - 27964:27964/udp # game port
+      - 27964:27964/tcp # stats port
+      - 28964:28964 # rcon port
+    environment:
+      - MONITORING=${MONITORING:-0}
+      - NET_PORT=27964
+    volumes:
+      - players:/run/ql-players
+      - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
+      - ./ctf/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
+      - ./ctf/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
+      - ./ctf/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
+      - ./ctf/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
+      # Shared with the other servers (see ./minqlx-plugins, ./workshop.txt).
+      - ./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro
+      - ./workshop.txt:/home/steam/ql/baseq3/workshop.txt:ro
+      - steamapps:/home/steam/ql/steamapps:ro
+    depends_on:
+      workshop:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+
+  # Sixth game server: vanilla Clan Arena. Stock `ca` factory, no custom
+  # .factories and no gameplay cvars — plays exactly like default Quake Live CA.
+  ca:
+    image: *ql-image
+    profiles: ["ca", "all"]
+    restart: always
+    ports:
+      - 27965:27965/udp # game port
+      - 27965:27965/tcp # stats port
+      - 28965:28965 # rcon port
+    environment:
+      - MONITORING=${MONITORING:-0}
+      - NET_PORT=27965
+    volumes:
+      - players:/run/ql-players
+      - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
+      - ./ca/autoexec.cfg:/home/steam/ql/baseq3/autoexec.cfg:ro
+      - ./ca/secret.cfg:/home/steam/ql/baseq3/secret.cfg:ro
+      - ./ca/server.cfg:/home/steam/ql/baseq3/server.cfg:ro
+      - ./ca/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro
       # Shared with the other servers (see ./minqlx-plugins, ./workshop.txt).
       - ./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro
       - ./workshop.txt:/home/steam/ql/baseq3/workshop.txt:ro

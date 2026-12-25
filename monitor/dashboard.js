@@ -101,7 +101,7 @@ const drawTraffic = timeChart($("traffic"), move), drawOnline = timeChart($("onl
 const drawCpu = timeChart($("cpuChart"), move), drawRam = timeChart($("ramChart"), move);
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
 // A server keeps its color whoever else is playing.
-const SERVER_COLORS = ["--server1", "--server2", "--server3", "--server4"];
+const SERVER_COLORS = ["--server1", "--server2", "--server3", "--server4", "--server5", "--server6"];
 const chosen = saved("charts") || {};
 let period = Object.hasOwn(PERIODS, chosen.period) ? chosen.period : "5m";
 let metric = chosen.metric === "pps" ? "pps" : "mbps", calm = !!chosen.calm;

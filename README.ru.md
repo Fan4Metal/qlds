@@ -15,9 +15,11 @@ Redis. Работают на собственном образе репозит�
 | `instagib_ffa_pql` | PQL Instagib FFA (кастомная фабрика) | [instagib_ffa_pql/](instagib_ffa_pql/) | `instagib` (или `ffa_all`, `all`) |
 | `duel` | Duel (сток, без модификаций геймплея) | [duel/](duel/) | `duel` (или `all`) |
 | `tdm` | Team Deathmatch (сток, без модификаций геймплея) | [tdm/](tdm/) | `tdm` (или `all`) |
+| `ctf` | Capture the Flag (сток, без модификаций геймплея) | [ctf/](ctf/) | `ctf` (или `all`) |
+| `ca` | Clan Arena (сток, без модификаций геймплея) | [ca/](ca/) | `ca` (или `all`) |
 
 Все серверы описаны в [compose.yml](compose.yml) и закрыты профилями Compose:
-`ffa`, `instagib`, `duel`, `tdm` (по одному серверу), `ffa_all` (оба FFA-сервера) либо
+`ffa`, `instagib`, `duel`, `tdm`, `ctf`, `ca` (по одному серверу), `ffa_all` (оба FFA-сервера) либо
 `all` (все сразу). Какие из них стартуют по умолчанию, задаётся через
 `COMPOSE_PROFILES` в [.env](.env) — по умолчанию `ffa` (см.
 [Запуск серверов](#запуск-серверов)).
@@ -59,6 +61,8 @@ cp ffa/secret.cfg.example ffa/secret.cfg
 cp instagib_ffa_pql/secret.cfg.example instagib_ffa_pql/secret.cfg
 cp duel/secret.cfg.example duel/secret.cfg
 cp tdm/secret.cfg.example tdm/secret.cfg
+cp ctf/secret.cfg.example ctf/secret.cfg
+cp ca/secret.cfg.example ca/secret.cfg
 cp access.txt.example access.txt
 
 # 2. Отредактировать файлы secret.cfg -> пароли, SteamID64 (qlx_owner), имя сервера
@@ -75,8 +79,8 @@ docker compose logs -f ffa
 
 ### Запуск серверов
 
-У каждого игрового сервера свой **профиль** Compose — `ffa`, `instagib`, `duel` и
-`tdm`.
+У каждого игрового сервера свой **профиль** Compose — `ffa`, `instagib`, `duel`,
+`tdm`, `ctf` и `ca`.
 Два FFA-сервера дополнительно входят в `ffa_all`, а все — в `all`. (`redis` и
 init-сервис `workshop` профиля не имеют и поднимаются всегда.) Выбор того, что
 запускать:
@@ -86,6 +90,8 @@ docker compose --profile ffa up -d          # только FFA
 docker compose --profile instagib up -d     # только инстагиб
 docker compose --profile duel up -d         # только duel
 docker compose --profile tdm up -d          # только TDM
+docker compose --profile ctf up -d          # только CTF
+docker compose --profile ca up -d           # только CA
 docker compose --profile ffa_all up -d      # оба FFA-сервера (ffa + instagib)
 docker compose --profile all up -d          # все серверы
 ```
@@ -107,7 +113,8 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 ## Структура конфигурации
 
 Конфиг каждого сервера лежит в своём каталоге ([ffa/](ffa/),
-[instagib_ffa_pql/](instagib_ffa_pql/), [duel/](duel/), [tdm/](tdm/)) с одинаковой структурой
+[instagib_ffa_pql/](instagib_ffa_pql/), [duel/](duel/), [tdm/](tdm/),
+[ctf/](ctf/), [ca/](ca/)) с одинаковой структурой
 файлов; каталог [minqlx-plugins/](minqlx-plugins/), [workshop.txt](workshop.txt)
 и `access.txt` — общие. В таблице ниже — FFA-сервер; остальные устроены так же.
 
@@ -121,7 +128,7 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 | [ffa/secret.cfg.example](ffa/secret.cfg.example) | Шаблон для `secret.cfg` |
 | [ffa/mappool.txt](ffa/mappool.txt) | Пул карт ротации |
 | [workshop.txt](workshop.txt) | ID предметов Steam Workshop для загрузки, **общий для всех серверов** |
-| [minqlx-plugins/](minqlx-plugins/) | Python-плагины minqlx, **общие для всех серверов** (duel и TDM пропускают `weaponspawnfixer`, `uberstats`, `pummel`) |
+| [minqlx-plugins/](minqlx-plugins/) | Python-плагины minqlx, **общие для всех серверов** (duel, TDM, CTF и CA пропускают `weaponspawnfixer`, `uberstats`, `pummel`) |
 | `access.txt` | Список admin / mod / ban (не в git; сервер правит его в рантайме), общий для всех серверов |
 | [access.txt.example](access.txt.example) | Шаблон для `access.txt` |
 | [Dockerfile](Dockerfile) | Образ, на котором работают все игровые серверы (см. [Образ сервера](#образ-сервера)) |
@@ -131,20 +138,21 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 У инстагиб-сервера есть один файл, которого нет у FFA, — кастомная игровая
 фабрика [instagib_ffa_pql/instagib_ffa_pql.factories](instagib_ffa_pql/instagib_ffa_pql.factories)
 (правила PQL Instagib). Она монтируется в `baseq3/scripts/`, откуда Quake Live
-грузит `*.factories`. Серверам duel и TDM такой файл не нужен — они используют
-**стоковые фабрики `duel` и `tdm`** без геймплейных cvar'ов, поэтому играются как
+грузит `*.factories`. Серверам duel, TDM, CTF и CA такой файл не нужен — они используют
+**стоковые фабрики `duel`, `tdm`, `ctf` и `ca`** без геймплейных cvar'ов, поэтому играются как
 ванильные. По той же причине у них фиксированный список плагинов:
-`qlx_plugins` в [duel/autoexec.cfg](duel/autoexec.cfg) и
-[tdm/autoexec.cfg](tdm/autoexec.cfg) загружает все общие плагины, *кроме* трёх,
+`qlx_plugins` в [duel/autoexec.cfg](duel/autoexec.cfg),
+[tdm/autoexec.cfg](tdm/autoexec.cfg), [ctf/autoexec.cfg](ctf/autoexec.cfg) и
+[ca/autoexec.cfg](ca/autoexec.cfg) загружает все общие плагины, *кроме* трёх,
 неуместных в стоковом режиме: `weaponspawnfixer` (принудительно выставляет время
 респавна оружия по `g_weaponrespawn`, заданному значением `1` только на
 FFA-серверах, и перекрыл бы то, что определяет стоковая фабрика), `uberstats`
 (надписи о сериях по центру экрана и рассчитанные на FFA награды в конце матча)
 и `pummel` (дублирует звук humiliation и сообщение в чат, о которых игра сообщает
 сама). Плагин, добавленный позже в [minqlx-plugins/](minqlx-plugins/), требуется
-дописать и в оба этих списка, иначе эти серверы его не загрузят.
+дописать и в эти списки, иначе эти серверы его не загрузят.
 У каждого сервера своя логическая база Redis (`qlx_redisDatabase` = `0` для FFA,
-`1` для инстагиба, `2` для duel, `3` для TDM), поэтому баны и статистика
+`1` для инстагиба, `2` для duel, `3` для TDM, `4` для CTF, `5` для CA), поэтому баны и статистика
 изолированы.
 
 `autoexec.cfg` выполняется при старте и **последним шагом** запускает `secret.cfg`,
@@ -156,7 +164,7 @@ FFA-серверах, и перекрыл бы то, что определяет
 В репозиторий не попадает ничего чувствительного. Всё приватное лежит в
 git-ignored файлах, создаваемых из шаблонов `*.example`:
 
-**`ffa/secret.cfg`**, **`instagib_ffa_pql/secret.cfg`**, **`duel/secret.cfg`** и **`tdm/secret.cfg`** (по одному на сервер)
+**`ffa/secret.cfg`**, **`instagib_ffa_pql/secret.cfg`**, **`duel/secret.cfg`**, **`tdm/secret.cfg`**, **`ctf/secret.cfg`** и **`ca/secret.cfg`** (по одному на сервер)
 - `zmq_rcon_password` / `zmq_stats_password` — пароли API rcon и статистики
 - `sv_privatePassword` — пароль зарезервированных слотов
 - `qlx_owner` — SteamID64 владельца (без него minqlx не выполняет админ-команды)
@@ -187,6 +195,12 @@ SteamID64 можно узнать на [steamid.io](https://steamid.io/).
 | `tdm` | 27963 | UDP | Игровой трафик |
 | `tdm` | 27963 | TCP | Статистика ZMQ |
 | `tdm` | 28963 | TCP | Rcon ZMQ |
+| `ctf` | 27964 | UDP | Игровой трафик |
+| `ctf` | 27964 | TCP | Статистика ZMQ |
+| `ctf` | 28964 | TCP | Rcon ZMQ |
+| `ca` | 27965 | UDP | Игровой трафик |
+| `ca` | 27965 | TCP | Статистика ZMQ |
+| `ca` | 28965 | TCP | Rcon ZMQ |
 
 Маппинг портов настраивается в [compose.yml](compose.yml) — если нужны другие
 внешние порты.
@@ -194,7 +208,7 @@ SteamID64 можно узнать на [steamid.io](https://steamid.io/).
 ## Гео-блокировка (фаервол хоста)
 
 [geoblock/geoblock.sh](geoblock/geoblock.sh) отбрасывает трафик на порты серверов
-(игра, статистика и rcon: `27960-27963`, `28960-28963`, UDP и TCP) со всех
+(игра, статистика и rcon: `27960-27965`, `28960-28965`, UDP и TCP) со всех
 адресов вне разрешённых стран — по умолчанию Европа вместе с Россией. Работает
 на Linux-хосте (VPS), не в контейнере; нужны `ipset`, `iptables` и `curl`
 (`apt install ipset iptables curl`).
@@ -327,7 +341,8 @@ sudo bash geoblock/geoblock.sh uninstall # убрать всё
 
 Каждый сервер регистрируется отдельно, со своим `zmq_stats_password`:
 инстагиб-сервер использует **TCP 27961** (`instagib_ffa_pql/secret.cfg`), duel —
-**TCP 27962** (`duel/secret.cfg`), TDM — **TCP 27963** (`tdm/secret.cfg`).
+**TCP 27962** (`duel/secret.cfg`), TDM — **TCP 27963** (`tdm/secret.cfg`),
+CTF — **TCP 27964** (`ctf/secret.cfg`), CA — **TCP 27965** (`ca/secret.cfg`).
 
 ## Данные и персистентность
 

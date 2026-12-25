@@ -407,7 +407,7 @@ class MonitorTests(unittest.TestCase):
             for refused in (dict(HTTP_AUTHORIZATION=""), dict(REQUEST_METHOD="GET"), dict(HTTP_X_PANEL="filter"),
                             dict(HTTP_SEC_FETCH_SITE="cross-site")):
                 self.assertIn(post("stop 27960", **refused), ("401", "403"), refused)
-            for body in ("", "stop", "stop 6379", "stop 27964", "kill 27960", "stop 27960 27961", "stop 27960\n"):
+            for body in ("", "stop", "stop 6379", "stop 27966", "kill 27960", "stop 27960 27961", "stop 27960\n"):
                 self.assertEqual(post(body), "400", body)
             self.assertEqual(sent, [])
             self.assertEqual((post("stop 27960"), post("start 27961")), ("204", "204"))

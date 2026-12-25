@@ -28,7 +28,7 @@ import time
 from urllib.parse import quote
 
 # Game port: service in compose.yml. The panel knows the servers by port.
-SERVERS = {27960: "ffa", 27961: "instagib_ffa_pql", 27962: "duel", 27963: "tdm"}
+SERVERS = {27960: "ffa", 27961: "instagib_ffa_pql", 27962: "duel", 27963: "tdm", 27964: "ctf", 27965: "ca"}
 ACTIONS = ("start", "stop", "restart")
 PROJECT = Path(__file__).resolve().parents[1]
 RUN = Path("/run/qlds-control")

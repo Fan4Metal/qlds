@@ -24,7 +24,7 @@ from health import Health, departures, marks, memory, timeline
 import history
 from notify import Alerts, Telegram
 
-SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM"}
+SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM", 27964: "CTF", 27965: "CA"}
 ROOT = Path(__file__).parent
 PLAYERS = Path("/run/ql-players")
 XDP = Path("/run/xdp-rate-monitor")

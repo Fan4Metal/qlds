@@ -110,7 +110,8 @@ class ControlTests(unittest.TestCase):
 
     def test_snapshot(self):
         data = self.snapshot()
-        self.assertEqual(data["states"], {"27960": "running", "27961": "missing", "27962": "exited", "27963": "missing"})
+        self.assertEqual(data["states"], {"27960": "running", "27961": "missing", "27962": "exited", "27963": "missing",
+                                          "27964": "missing", "27965": "missing"})
         self.assertAlmostEqual(data["time"], time.time(), delta=5)
         self.failure = "Docker is unavailable"
         self.assertEqual(self.ask(b"stop 27960"), [("stop", 27960, "Docker is unavailable")])
@@ -133,6 +134,17 @@ class ControlTests(unittest.TestCase):
         self.addCleanup(sys.path.remove, str(ROOT / "monitor"))
         import monitor
         self.assertEqual(control.SERVERS.keys(), monitor.SERVERS.keys())
+        # Every published port is behind the country filter, in both places that name the range.
+        first, last = min(found), max(found)
+        self.assertEqual(sorted(found), list(range(first, last + 1)))
+        self.assertIn(f'GEOBLOCK_PORTS="{first}:{last} {first + 1000}:{last + 1000}"',
+                      (ROOT / "geoblock/geoblock.conf").read_text(encoding="utf-8"))
+        self.assertIn(f"--dport {first}:{last} ", (ROOT / "geoblock/geoblock.sh").read_text(encoding="utf-8"))
+        bases = set()
+        for name in found.values():
+            bases.add(re.search(r'qlx_redisDatabase "(\d+)"', (ROOT / name / "server.cfg").read_text(encoding="utf-8"))[1])
+            self.assertIn(f"\n{name}/secret.cfg\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+        self.assertEqual(len(bases), len(found))
 
     def test_group_of_the_panel(self):
         self.assertEqual(control.monitor_gid(), 1000)
