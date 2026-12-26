@@ -48,16 +48,16 @@
       <div class="heading">
         <h2>Трафик и онлайн</h2>
         <div class="switch" id="period">
-          <button value="5m" aria-pressed="true">5 мин</button><button value="1h">1 ч</button><button value="24h">24 ч</button><button value="7d">7 дн</button><button value="30d">30 дн</button>
+          <button value="5m" aria-pressed="true">5 мин</button><button value="30m">30 мин</button><button value="1h">1 ч</button><button value="24h">24 ч</button><button value="7d">7 дн</button><button value="30d">30 дн</button>
         </div>
         <div class="switch" id="window" role="group" aria-label="Масштаб и перемещение по времени">
           <button value="earlier" title="Раньше" aria-label="Раньше">←</button><button value="out" title="Отдалить" aria-label="Отдалить">−</button><button value="in" title="Приблизить" aria-label="Приблизить">+</button><button value="later" title="Позже" aria-label="Позже">→</button><button value="reset" title="Вернуться к выбранному периоду">Сброс</button>
         </div>
         <div class="switch" id="units"><button value="mbps" aria-pressed="true">Мбит/с</button><button value="pps">PPS</button></div>
       </div>
-      <div class="plot"><canvas id="traffic" aria-label="Трафик интерфейса. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
-      <div class="legend"><span>Пропущено</span><span>Отброшено</span><span>Возможная атака</span><span title="Наведите на метку, чтобы увидеть события, щелчок закрепляет список">Игроки потеряли связь или сервер замолчал</span><button id="calm" title="Подобрать шкалу по трафику вне атак, пики атак уйдут за верх графика">Шкала без атак</button></div>
-      <div class="plot low"><canvas id="onlineChart" aria-label="Число игроков по серверам. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
+      <div class="plot"><canvas id="traffic" aria-label="Трафик интерфейса. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
+      <div class="legend"><span>Пропущено</span><span>Отброшено</span><span>Возможная атака</span><span title="Наведите на метку, чтобы увидеть события, щелчок закрепляет список">Игроки потеряли связь или сервер замолчал</span><div class="switch" id="height" role="group" aria-label="Высота шкалы"><button value="2" title="Сжать по вертикали" aria-label="Сжать по вертикали">−</button><button value=".5" title="Растянуть по вертикали" aria-label="Растянуть по вертикали">+</button><button id="fit" title="Подобрать шкалу по всему трафику">Авто</button><button id="calm" title="Подобрать шкалу по трафику вне атак, пики атак уйдут за верх графика">Без атак</button></div></div>
+      <div class="plot low"><canvas id="onlineChart" aria-label="Число игроков по серверам. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
       <div class="keys" id="serverKeys" aria-label="Цвета серверов"></div>
     </section>
     <section class="protection">
@@ -106,10 +106,10 @@
     <div class="heading"><h2>Нагрузка хоста</h2><small>Период общий с графиком трафика</small></div>
     <div class="pair">
       <div>
-        <div class="plot low"><canvas id="cpuChart" aria-label="Загрузка CPU в процентах. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
+        <div class="plot low"><canvas id="cpuChart" aria-label="Загрузка CPU в процентах. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
         <div class="legend"><span>Весь сервер</span><span>Самое занятое ядро</span></div>
       </div>
-      <div class="plot low"><canvas id="ramChart" aria-label="Занятая память в процентах. Стрелки влево и вправо показывают значения. Плюс и минус меняют масштаб, Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
+      <div class="plot low"><canvas id="ramChart" aria-label="Занятая память в процентах. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
     </div>
   </section>
   <section>
@@ -374,7 +374,7 @@
     </div>
     <small id="attackSize"></small>
     <h3>Интенсивность</h3>
-    <div class="plot low"><canvas id="attackChart" aria-label="Ход атаки. Стрелки влево и вправо показывают значения."></canvas><div class="tip" role="status" hidden></div></div>
+    <div class="plot low"><canvas id="attackChart" aria-label="Ход атаки. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы."></canvas><div class="tip" role="status" hidden></div></div>
     <div class="legend"><span>Пропущено</span><span>Отброшено</span></div>
     <small id="attackCoarse"></small>
     <small id="attackImpact"></small>

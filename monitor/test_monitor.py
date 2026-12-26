@@ -730,7 +730,8 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.panel.status["memory"], host)
         load = json.loads(self.panel.response(300, 1))["load"]
         self.assertEqual([(round(p[0]-t), *p[1:]) for p in load], [(n, None, None, 25) for n in range(3)])
-        self.assertEqual(json.loads(self.panel.response(3600, 1))["load"], [])
+        for seconds in (1800, 3600):
+            self.assertEqual(json.loads(self.panel.response(seconds, 1))["load"], [])
 
     def test_attacks_in_timeline_and_marks(self):
         t = 10000000

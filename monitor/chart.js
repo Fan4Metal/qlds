@@ -2,16 +2,25 @@
 // Stacked areas (or plain lines from zero) over time with a crosshair. Draws on a canvas inside .plot and
 // shows exact values in the .tip element next to it. Dragging, the wheel, a pinch
 // and the keyboard ask for another time window with move(from, to), move() resets it.
+// Dragging the axis on the left or the wheel over it changes the height of the scale, and so
+// does draw.stretch(factor). Without a factor it fits the data again. stretched() is told.
 const TICKS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200,
   86400, 172800, 432000, 864000, 1296000];
 // All charts of the page: the cursor of one shows the same moment on the others.
 const timeCharts = [];
-function timeChart(canvas, move) {
+// The top of an axis with five round steps.
+function roundTop(peak) {
+  const unit = 10 ** Math.floor(Math.log10(peak / 5));
+  return 5 * Math.ceil(peak / (5 * unit) - 1e-9) * unit;
+}
+function timeChart(canvas, move, stretched = () => {}) {
   const ctx = canvas.getContext("2d");
   const tip = canvas.parentElement.querySelector(".tip");
   const css = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
   const ink = css("--muted"), grid = css("--line"), warn = css("--warn"), text = css("--text");
   let view, hover = null, guide = null, scale, seen = [];
+  // The top of the scale chosen by hand, null while it fits the data.
+  let height = null;
   // Yellow marks: events closer than their width share one. A click pins its list.
   let marks = [], pinned = null, listed = "";
 
@@ -32,7 +41,8 @@ function timeChart(canvas, move) {
   // from, to, gap (longest distance between connected points), title, format,
   // early [time, gap] (points before that time are further apart),
   // floor (smallest top of the axis), lines (do not stack the series), limit, notes(point),
-  // attacks [[start, end, ...]], calm (fit the axis to the time outside them, give or take reach),
+  // attacks [[start, end, ...]], calm (fit the axis to the time outside them, give or take reach,
+  // and to the traffic below limit: the record of an attack may be incomplete),
   // lost [{start, ...}] in the order of time and event(item) that describes one of them.
   const gapAt = p => view.early && p[0] < view.early[0] ? view.early[1] : view.gap;
   function draw(next) {
@@ -49,27 +59,28 @@ function timeChart(canvas, move) {
     seen = points.filter(p => p[0] >= from && p[0] <= to);
     const level = p => Math.max(...series.map((_, i) => sum(p, i + 1)));
     const hit = p => view.attacks?.some(([a, b]) => a - view.reach <= p[0] && p[0] <= b + view.reach);
-    const quiet = view.calm ? seen.filter(p => !hit(p)) : [];
+    const calm = p => !hit(p) && !(view.limit && level(p) > view.limit);
+    const quiet = view.calm ? seen.filter(calm) : [];
     let peak = (quiet.length ? quiet : seen).reduce((n, p) => Math.max(n, level(p)), view.floor);
     // Show the alert threshold once traffic comes close to it.
     if (view.limit && peak > view.limit / 2) peak = Math.max(peak, view.limit);
-    const unit = 10 ** Math.floor(Math.log10(peak / 5));
-    const top = 5 * Math.ceil(peak / (5 * unit) - 1e-9) * unit;
+    const top = roundTop(height ?? peak);
     const left = Math.max(46, ctx.measureText(fmt(top, 2)).width + 20);
-    const width = w - left - 36, base = h - 26, height = base - 28;
+    const width = w - left - 36, base = h - 26, tall = base - 28;
     const x = t => left + (t - from) * width / (to - from);
-    const y = n => base - n * height / top;
-    scale = {x, left, width};
+    const y = n => base - n * tall / top;
+    scale = {x, left, width, top, peak};
 
     ctx.fillStyle = ink;
     const highest = seen.reduce((best, p) => !best || level(p) > level(best) ? p : best, null);
-    const title = view.title + (quiet.length && level(highest) > top ? tr(" · пики атак выше шкалы") : "");
+    const title = view.title + (!highest || level(highest) <= top ? "" :
+      height != null ? tr(" · пики выше шкалы") : tr(" · пики атак выше шкалы"));
     ctx.fillText(title, 16, 13);
     caption(highest && level(highest), highest, left + width, left + width - 32 - ctx.measureText(title).width);
     ctx.strokeStyle = grid;
     ctx.beginPath();
     ctx.textAlign = "right";
-    for (let i = 0; i <= 5; i += height > 100 ? 1 : 5) {
+    for (let i = 0; i <= 5; i += tall > 100 ? 1 : 5) {
       ctx.fillText(fmt(i * top / 5, 2), left - 8, y(i * top / 5) + 4);
       ctx.moveTo(left, y(i * top / 5));
       ctx.lineTo(left + width, y(i * top / 5));
@@ -87,16 +98,16 @@ function timeChart(canvas, move) {
 
     if (!seen.length) {
       ctx.fillStyle = ink;
-      ctx.fillText(view.empty, left + width / 2, 28 + height / 2);
+      ctx.fillText(view.empty, left + width / 2, 28 + tall / 2);
     }
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(left, 26, width, height + 4);
+    ctx.rect(left, 26, width, tall + 4);
     ctx.clip();
     ctx.fillStyle = warn + "2e";
     for (const [start, end] of view.attacks || [])
-      ctx.fillRect(x(start), 28, Math.max(3, x(end) - x(start)), height);
+      ctx.fillRect(x(start), 28, Math.max(3, x(end) - x(start)), tall);
     const runs = [];
     for (const p of points) {
       const run = runs.at(-1);
@@ -138,7 +149,8 @@ function timeChart(canvas, move) {
       ctx.lineTo(a, 27);
       ctx.fill();
     }
-    if (view.limit && view.limit <= top) {
+    // On a high scale it would merge with the bottom.
+    if (view.limit && view.limit <= top && base - y(view.limit) >= 10) {
       ctx.strokeStyle = warn;
       ctx.lineWidth = 1;
       ctx.setLineDash([6, 4]);
@@ -268,11 +280,27 @@ function timeChart(canvas, move) {
     move(view.from + shift, view.to + shift);
   }
 
-  // One pointer drags the window, two of them stretch it.
+  // From the round top a button always makes a step, the wheel and dragging add up between them.
+  function stretch(factor, from = scale?.top) {
+    if (factor == null) height = null;
+    else if (from) height = Math.min(20 * Math.max(scale.peak, view.floor), Math.max(view.floor / 5, from * factor));
+    draw();
+    stretched();
+  }
+  draw.stretch = stretch;
+  draw.stretched = () => height != null;
+  const onAxis = ev => ev.offsetX < scale.left && ev.offsetY > 20;
+
+  // One pointer drags the window, two of them stretch it. The mouse also drags the axis.
   const pointers = new Map();
-  let dragged = false;
+  let dragged = false, axis = null;
   canvas.onpointerdown = ev => {
-    if (!scale || ev.button !== 0 || pointers.size >= 2) return;
+    if (!scale || ev.button !== 0 || pointers.size >= 2 || axis) return;
+    if (ev.pointerType !== "touch" && !pointers.size && onAxis(ev)) {
+      axis = {y:ev.offsetY, top:scale.top};
+      canvas.setPointerCapture(ev.pointerId);
+      return;
+    }
     if (!pointers.size) dragged = false;
     pointers.set(ev.pointerId, ev.offsetX);
     canvas.setPointerCapture(ev.pointerId);
@@ -280,9 +308,14 @@ function timeChart(canvas, move) {
   };
   canvas.onpointermove = ev => {
     if (!scale) return;
+    if (axis) {
+      if (Math.abs(ev.offsetY - axis.y) >= 3 || height != null) stretch(Math.exp((ev.offsetY - axis.y) / 100), axis.top);
+      return;
+    }
     if (!pointers.has(ev.pointerId)) {
-      canvas.style.cursor = ev.offsetY < 34 && markAt(ev.offsetX, 8) ? "pointer" : "";
-      if (!pointers.size) point(time(ev.offsetX));
+      const grip = onAxis(ev);
+      canvas.style.cursor = grip ? "ns-resize" : ev.offsetY < 34 && markAt(ev.offsetX, 8) ? "pointer" : "";
+      if (!pointers.size && (!grip || hover != null)) point(grip ? null : time(ev.offsetX));
       return;
     }
     // A click may tremble.
@@ -301,10 +334,14 @@ function timeChart(canvas, move) {
   canvas.onpointerup = ev => {
     // A finger needs more room than a mouse.
     const wide = ev.pointerType === "mouse" ? 0 : 8;
+    axis = null;
     if (pointers.delete(ev.pointerId) && !dragged && !pointers.size)
       pin(ev.offsetY < 34 + wide ? markAt(ev.offsetX, 8 + wide) : null);
   };
-  canvas.onpointercancel = canvas.onlostpointercapture = ev => pointers.delete(ev.pointerId);
+  canvas.onpointercancel = canvas.onlostpointercapture = ev => {
+    pointers.delete(ev.pointerId);
+    axis = null;
+  };
   canvas.onpointerleave = canvas.onblur = () => { if (!pointers.size) point(null); };
   // The page keeps scrolling over a chart until it is clicked.
   canvas.addEventListener("wheel", ev => {
@@ -313,9 +350,10 @@ function timeChart(canvas, move) {
     const sideways = Math.abs(ev.deltaX) > Math.abs(ev.deltaY);
     const delta = Math.max(-100, Math.min(100, (sideways ? ev.deltaX : ev.deltaY) * (ev.deltaMode ? 33 : 1)));
     if (sideways) pan(delta / 1000);
+    else if (onAxis(ev)) stretch(Math.exp(delta / 400), height ?? scale.top);
     else zoom(Math.exp(delta / 400), Math.min(view.to, Math.max(view.from, time(ev.offsetX))));
   }, {passive: false});
-  canvas.ondblclick = () => move();
+  canvas.ondblclick = ev => scale && onAxis(ev) ? stretch() : move();
   canvas.tabIndex = 0;
   canvas.onkeydown = ev => {
     if (!scale || ev.ctrlKey || ev.altKey || ev.metaKey) return;
@@ -325,7 +363,9 @@ function timeChart(canvas, move) {
       const last = seen.length - 1;
       const i = hover == null ? last + 1 : seen.indexOf(nearest(hover));
       point(seen[Math.min(last, Math.max(0, i + side))][0]);
-    } else if ("+=".includes(ev.key)) zoom(1 / 1.5, hover ?? view.to);
+    } else if (ev.key === "ArrowUp") stretch(.5);
+    else if (ev.key === "ArrowDown") stretch(2);
+    else if ("+=".includes(ev.key)) zoom(1 / 1.5, hover ?? view.to);
     else if (ev.key === "-") zoom(1.5, hover ?? view.to);
     else if (ev.key === "Home") move();
     else if (ev.key === "Enter" && hover != null) pin(markAt(scale.x(hover), 8));

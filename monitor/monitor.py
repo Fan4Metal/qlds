@@ -662,7 +662,7 @@ def application(monitor, password):
         path = env["PATH_INFO"]
         if path == "/api":
             query = env["QUERY_STRING"].split("&")
-            seconds = {"5m": 300, "1h": 3600}.get(query[0], 0)
+            seconds = {"5m": 300, "30m": 1800, "1h": 3600}.get(query[0], 0)
             body = monitor.response(seconds, 2 if "pps" in query else 1)
             if not body:
                 start("503 Service Unavailable", headers)
@@ -693,7 +693,7 @@ def application(monitor, password):
             start(status, headers)
             return [b""]
         elif path == "/history":
-            query = re.fullmatch(r"(5m|1h|24h|7d|30d|[0-9]{10}-[0-9]{10})&(mbps|pps)", env["QUERY_STRING"])
+            query = re.fullmatch(r"(5m|30m|1h|24h|7d|30d|[0-9]{10}-[0-9]{10})&(mbps|pps)", env["QUERY_STRING"])
             try:
                 body = monitor.chart(*query.groups()) if query else b""
             except ValueError:

@@ -96,8 +96,10 @@ window.addEventListener("hashchange", openTab);
 /* Charts. /api brings the live state and the points of short periods every two
    seconds, /history the stored minutes, player counts and marks. All charts show
    the same time: a period that ends now or a window chosen by hand. */
-const PERIODS = {"5m":300, "1h":3600, "24h":86400, "7d":604800, "30d":2592000};
-const drawTraffic = timeChart($("traffic"), move), drawOnline = timeChart($("onlineChart"), move);
+const PERIODS = {"5m":300, "30m":1800, "1h":3600, "24h":86400, "7d":604800, "30d":2592000};
+// Seconds between the live points of a period that are still connected.
+const GAPS = {"5m":4, "30m":11, "1h":21};
+const drawTraffic = timeChart($("traffic"), move, () => controls()), drawOnline = timeChart($("onlineChart"), move);
 const drawCpu = timeChart($("cpuChart"), move), drawRam = timeChart($("ramChart"), move);
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
 // A server keeps its color whoever else is playing.
@@ -145,7 +147,9 @@ function controls() {
   for (const button of $("window").children)
     button.disabled = button.value === "reset" ? !range : button.value === "later" && range?.to == null;
   for (const button of $("units").children) button.setAttribute("aria-pressed", String(button.value === metric));
-  $("calm").setAttribute("aria-pressed", String(calm));
+  const byHand = drawTraffic.stretched();
+  $("fit").setAttribute("aria-pressed", String(!byHand && !calm));
+  $("calm").setAttribute("aria-pressed", String(!byHand && calm));
   save("charts", {period, metric, calm});
 }
 
@@ -204,7 +208,7 @@ function plot() {
     const points = short ? fill(old, latest.points.map(p => [p[0], p[2], p[3]])) : old;
     drawTraffic({points, from, to, title:unit.trim() + days, empty:tr("Нет данных XDP"), floor:1,
       series:[{name:tr("пропущено"), color:color("--pass")}, {name:tr("отброшено"), color:color("--drop")}],
-      gap: short ? Math.max(period === "1h" ? 21 : 4, (latest.xdp?.interval || 1) * 3) : stored.step * 1.6,
+      gap: short ? Math.max(GAPS[period], (latest.xdp?.interval || 1) * 3) : stored.step * 1.6,
       early: short && early(latest.points), format: n => fmt(n, digits, unit), limit: latest.limits[metric === "pps" ? 1 : 0],
       attacks, reach, calm, lost, event: lostEvent,
       notes: p => [...(p[2] == null ? [] : [tr("Всего ") + fmt(p[1] + p[2], digits, unit)]), ...notes(p[0])]});
@@ -805,15 +809,19 @@ async function refresh() {
   }
 }
 refresh.id = 0;
-$("calm").onclick = () => {
-  calm = !calm;
-  controls();
+for (const button of $("height").children) button.onclick = () => {
+  if (button.value) return drawTraffic.stretch(+button.value);
+  calm = button.id === "calm" && (!calm || drawTraffic.stretched());
+  drawTraffic.stretch();
   plot();
 };
 for (const id of ["units", "period"]) {
   for (const button of $(id).children) button.onclick = () => {
-    if (id === "units") metric = button.value;
-    else {
+    if (id === "units") {
+      // A height in Mbps means nothing in packets.
+      if (metric !== button.value) drawTraffic.stretch();
+      metric = button.value;
+    } else {
       period = button.value;
       range = null;
     }

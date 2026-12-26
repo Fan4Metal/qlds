@@ -15,6 +15,7 @@ function openAttack(start) {
   show("attackTime", new Date(start * 1000).toLocaleString(LOCALE, {dateStyle:"long", timeStyle:"medium"}));
   show("attackNote", tr("Загрузка…"));
   $("attackBody").hidden = true;
+  drawAttack.stretch();
   if (!attackView.open) attackView.showModal();
   attackView.scrollTop = 0;
   loadAttack();

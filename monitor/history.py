@@ -4,7 +4,7 @@ import sqlite3
 
 RETENTION = 30 * 86400
 # Period: its length and the width of one chart bucket, in seconds.
-PERIODS = {"5m": (300, 60), "1h": (3600, 60), "24h": (86400, 300),
+PERIODS = {"5m": (300, 60), "30m": (1800, 60), "1h": (3600, 60), "24h": (86400, 300),
            "7d": (7 * 86400, 1800), "30d": (30 * 86400, 7200)}
 METRICS = ("mbps", "pps")
 
