@@ -107,9 +107,22 @@ class Detector:
             raise ValueError("Both alert thresholds must be positive")
         self.mbps, self.pps, self.archive = mbps, pps, archive
         self.events = deque(read(archive) or [], maxlen=100)
-        self.current = None
-        self.hot = 0
+        # An attack that goes on while the panel restarts is still the same one.
+        self.draft = archive.with_name("attack.json")
+        self.drafted = 0
+        event = read(self.draft)
+        self.current = event if isinstance(event, dict) and event.get("confirmed") else None
+        self.hot = 3 if self.current else 0
         self.quiet_since = None
+
+    @staticmethod
+    def store(path, data):
+        tmp = path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            logging.exception("Cannot save incidents")
 
     def finish(self, interrupted=False):
         event, self.current = self.current, None
@@ -118,16 +131,15 @@ class Detector:
         if event and event["confirmed"]:
             event["interrupted"] = interrupted
             self.events.appendleft(event)
-            tmp = self.archive.with_suffix(".tmp")
-            try:
-                tmp.write_text(json.dumps(list(self.events)), encoding="utf-8")
-                tmp.replace(self.archive)
-            except OSError:
-                logging.exception("Cannot save incidents")
+            self.store(self.archive, list(self.events))
+            self.draft.unlink(missing_ok=True)
 
     def add(self, sample):
         t = sample["time"]
         dt = sample["elapsed"]
+        # The panel was off for too long to know what happened meanwhile.
+        if self.current and t - self.current["end"] > 60:
+            self.finish(interrupted=True)
         mbps, pps = sample["pass"]
         drops = sample["drop"]
         if drops is not None:
@@ -168,6 +180,9 @@ class Detector:
         e["oversize"] = None if size is None or e["oversize"] is None else e["oversize"] + size[1] * dt
         e["bans"] += sample["new_bans"]
         e["dry_run"] |= sample["dry_run"]
+        if e["confirmed"] and not 0 <= t - self.drafted < 5:
+            self.drafted = t
+            self.store(self.draft, e)
 
 
 class Monitor:
@@ -381,7 +396,11 @@ class Monitor:
         event = self.detector.current
         if event and fresh_ones and self.origins is not None:
             if self.struck[0] is not event:
-                self.struck = event, Counter()
+                # After a restart of the panel the event has places already.
+                known_places = Counter({(country, city): n for country, city, n in event.get("cities", ())})
+                for country, n in event.get("countries", {}).items():
+                    known_places[country, ""] += n - sum(m for place, m in known_places.items() if place[0] == country)
+                self.struck = event, +known_places
             struck = self.struck[1]
             struck.update(fresh_ones)
             by_country = Counter()

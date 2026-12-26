@@ -826,6 +826,38 @@ class MonitorTests(unittest.TestCase):
         d.add(sample(5000, None))
         self.assertIsNone(d.current)
 
+    def test_attack_survives_a_restart_of_the_panel(self):
+        def flood(d, start, count):
+            for i in range(count):
+                d.add(dict(sample(start + i), drop=[600, 60000]))
+        d = monitor.Detector(20, 20000, self.archive)
+        flood(d, 1000, 2)
+        self.assertIsNone(monitor.Detector(20, 20000, self.archive).current)
+        flood(d, 1002, 100)
+        d.current.update(countries={"BR": 5}, cities=[("BR", "Belém", 3)])
+        d.drafted = 0
+        flood(d, 1102, 1)
+        # Another process goes on with the same attack.
+        d = monitor.Detector(20, 20000, self.archive)
+        flood(d, 1110, 20)
+        self.assertEqual((d.current["start"], d.current["end"], d.current["confirmed"]), (999, 1129, True))
+        self.assertEqual(len(d.events), 0)
+        self.panel.detector = d
+        self.panel.origins = {}
+        self.panel.ban_origins(dict(banned_ips=["192.0.2.1"]))
+        self.assertEqual(d.current["countries"]["BR"], 5)
+        self.assertEqual(sum(d.current["countries"].values()), 6)
+        for t in range(1130, 1145):
+            d.add(dict(sample(t), drop=[0, 0]))
+        self.assertEqual([(e["start"], e["interrupted"]) for e in d.events], [(999, False)])
+        self.assertIsNone(monitor.Detector(20, 20000, self.archive).current)
+        # A long absence ends it, a flood after that is another attack.
+        flood(d, 2000, 10)
+        d = monitor.Detector(20, 20000, self.archive)
+        flood(d, 2100, 5)
+        self.assertEqual([(e["start"], e["interrupted"]) for e in d.events], [(1999, True), (999, False)])
+        self.assertEqual(d.current["start"], 2099)
+
     def test_packets_dropped_by_size(self):
         d = monitor.Detector(20, 20000, self.archive)
         for i in range(3):
