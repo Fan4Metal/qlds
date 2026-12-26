@@ -749,6 +749,16 @@ class MonitorTests(unittest.TestCase):
         d.add(sample(5000, None))
         self.assertIsNone(d.current)
 
+    def test_packets_dropped_by_size(self):
+        d = monitor.Detector(20, 20000, self.archive)
+        for i in range(3):
+            d.add(dict(sample(1000 + i), drop_oversize=[29, 19000]))
+        self.assertEqual((d.current["dropped"], d.current["oversize"]), (60000, 57000))
+        # A filter without this counter leaves it unknown, not smaller than it was.
+        d.add(sample(1003))
+        d.add(dict(sample(1004), drop_oversize=[29, 19000]))
+        self.assertIsNone(monitor.brief(d.current)["oversize"])
+
     def test_attack_report(self):
         t = int(time.time()) // 60 * 60 - 3600
         self.panel.minutes = h = history.History(self.panel.minutes_path)

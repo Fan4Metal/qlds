@@ -151,7 +151,7 @@ class Detector:
         self.hot += 1
         if not self.current:
             self.current = dict(start=t-dt, peak_mbps=0, peak_pps=0, sources=0,
-                                packets=0, dropped=0, megabytes=0, partial=False,
+                                packets=0, dropped=0, oversize=0, megabytes=0, partial=False,
                                 bans=0, dry_run=False, series=dict(step=1, points=[]))
         e = self.current
         e.update(end=t, confirmed=self.hot >= 3, peak_mbps=max(e["peak_mbps"], mbps),
@@ -162,6 +162,10 @@ class Detector:
         e["megabytes"] += mbps * dt / 8
         e["dropped"] += drops[1] * dt if drops else 0
         e["partial"] |= drops is None
+        # The part dropped by the size of the packets, which needs no bans. None if the
+        # filter did not count it all the time.
+        size = sample.get("drop_oversize")
+        e["oversize"] = None if size is None or e["oversize"] is None else e["oversize"] + size[1] * dt
         e["bans"] += sample["new_bans"]
         e["dry_run"] |= sample["dry_run"]
 

@@ -57,9 +57,14 @@ function attackReport(e) {
   show("attackMean", tr("в среднем ") + least + fmt(e.megabytes * 8 / seconds, 1, tr(" Мбит/с")));
   show("attackDropped", e.partial ? "—" : percent(ratio(e.dropped, e.packets)));
   show("attackPackets", e.partial ? tr("фильтр не считал") : fmt(e.dropped) + tr(" из ") + fmt(e.packets) + tr(" пакетов"));
+  // Unknown for an attack recorded before the filter counted these packets apart.
+  const bySize = e.partial ? 0 : Math.min(e.oversize || 0, e.dropped);
+  show("attackSize", bySize ? tr("Правило размера пакетов остановило ") + fmt(bySize) + tr(" пакетов, ") +
+    percent(ratio(bySize, e.dropped)) + tr(" отброшенного. Баны для этого не нужны.") : "");
   const countries = Object.entries(e.countries || {}).sort((a, b) => b[1] - a[1]);
   show("attackBans", fmt(e.bans));
-  show("attackPlaces", countries.length ? tr("стран ") + fmt(countries.length) + tr(", городов ") + fmt(e.city_count) : "");
+  show("attackPlaces", countries.length ? tr("стран ") + fmt(countries.length) + tr(", городов ") + fmt(e.city_count) :
+    !e.bans && ratio(bySize, e.packets) >= 90 ? tr("не понадобились") : "");
   const lost = e.lost.reduce((sum, [, n]) => sum + n, 0);
   show("attackLost", fmt(lost));
   $("attackLost").className = lost ? "warn" : "";
@@ -79,7 +84,9 @@ function attackReport(e) {
 
   $("attackFrom").hidden = !countries.length;
   show("attackOrigin", countries.length ? tr("Доля от числа забаненных адресов. Место определено по базе IP и может быть неточным.") :
-    e.bans ? tr("Страны этой атаки не записаны: она была до обновления панели.") : tr("Баны не выдавались, поэтому страны неизвестны."));
+    e.bans ? tr("Страны этой атаки не записаны: она была до обновления панели.") :
+    bySize ? tr("Страны неизвестны: они определяются по забаненным адресам, а пакеты отброшены по размеру без банов.") :
+    tr("Баны не выдавались, поэтому страны неизвестны."));
   if (countries.length) {
     const total = countries.reduce((sum, [, n]) => sum + n, 0);
     originRows("attackCountries", countries.slice(0, 8).map(([cc, n]) => [regionName(cc), n]), total, countries.length, tr("Другие страны"));
