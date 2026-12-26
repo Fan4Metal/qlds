@@ -283,7 +283,7 @@ const ENGLISH = {
 
   " · пики атак выше шкалы": " · attack peaks above the scale",
   " · пики выше шкалы": " · peaks above the scale",
-  "порог": "limit",
+  "порог тревоги": "alert limit",
   "макс. ": "max. ",
   " · событий ": " · events: ",
   "и ещё ": "and ",

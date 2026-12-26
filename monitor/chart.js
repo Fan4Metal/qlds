@@ -160,7 +160,7 @@ function timeChart(canvas, move, stretched = () => {}) {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.textAlign = "left";
-      ctx.fillText(tr("порог"), left + 6, y(view.limit) - 5);
+      ctx.fillText(tr("порог тревоги"), left + 6, y(view.limit) - 5);
     }
     inspect();
   }
