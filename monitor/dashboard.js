@@ -704,7 +704,9 @@ function eventRow(id, e, full) {
     lost.title = tr("Тайм-ауты и потери соединения за время атаки и минуту после неё");
     const report = node("button", tr("Отчёт"), "nick");
     report.onclick = () => openAttack(e.start);
-    line.cells[4].append(" · ", lost, " · ", report);
+    const left = node("span", tr("вышли сами ") + fmt(e.left));
+    left.title = tr("За время атаки и минуту после неё. Часть этих игроков ушла бы и без атаки");
+    line.cells[4].append(" · ", lost, " · ", left, " · ", report);
   }
   // What somebody did on purpose is only marked if it failed.
   const done = ["unban", "filter", "server"].includes(e.kind);

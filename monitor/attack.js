@@ -66,10 +66,11 @@ function attackReport(e) {
   show("attackBans", fmt(e.bans));
   show("attackPlaces", countries.length ? tr("стран ") + fmt(countries.length) + tr(", городов ") + fmt(e.city_count) :
     !e.bans && ratio(bySize, e.packets) >= 90 ? tr("не понадобились") : "");
-  const lost = e.lost.reduce((sum, [, n]) => sum + n, 0);
+  const lost = e.lost.reduce((sum, [, n]) => sum + n, 0), left = e.lost.reduce((sum, [, , n]) => sum + n, 0);
   show("attackLost", fmt(lost));
   $("attackLost").className = lost ? "warn" : "";
-  show("attackServers", lost ? e.lost.map(([port, n]) => serverName(port) + " " + n).join(", ") : tr("никто"));
+  show("attackServers", lost ? e.lost.filter(([, n]) => n).map(([port, n]) => serverName(port) + " " + n).join(", ") : tr("никто"));
+  show("attackLeft", tr("вышли сами ") + fmt(left));
 
   const at = metric === "pps" ? 3 : 1, unit = metric === "pps" ? " PPS" : tr(" Мбит/с"), digits = metric === "pps" ? 0 : 1;
   const points = e.points.map(p => [p[0], p[at], p[at + 1]]);
@@ -81,6 +82,8 @@ function attackReport(e) {
   show("attackCoarse", e.coarse ? tr("Точки — пики минут: посекундный ход этой атаки не записан.") : "");
   const i = e.impact, change = i?.before != null && i.least != null;
   show("attackImpact", [change ? tr("Игроков перед атакой ") + i.before + tr(", наименьшее во время неё ") + i.least : "",
+    // Tells how many would have gone anyway.
+    e.left_before != null ? tr("За такое же время перед атакой вышли сами ") + fmt(e.left_before) : "",
     i?.cpu != null ? tr("CPU хоста до ") + percent(i.cpu) + tr(", самое занятое ядро до ") + percent(i.core) : ""].filter(Boolean).join(" · "));
 
   $("attackFrom").hidden = !countries.length;

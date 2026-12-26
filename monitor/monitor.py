@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 
 from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
-from health import Health, departures, losses, marks, memory, timeline
+from health import Health, departures, losses, marks, memory, timeline, usual_quits
 import history
 from notify import Alerts, Connection, GameNotice
 
@@ -628,7 +628,9 @@ class Monitor:
             step, points = 60, minutes
         return json.dumps(dict(brief(event), cities=event.get("cities", []), city_count=event.get("city_count", 0),
                                step=step, points=points, coarse=not series, impact=impact,
-                               lost=losses(self.health_path, event["start"], event["end"])),
+                               lost=losses(self.health_path, event["start"], event["end"]),
+                               left_before=usual_quits(self.health_path, event["start"], event["end"], time.time(),
+                                                       self.incidents)),
                           separators=(",", ":"), ensure_ascii=False).encode()
 
     def response(self, seconds, metric):

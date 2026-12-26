@@ -243,15 +243,24 @@ def marks(path, since, until, incidents):
 
 
 def losses(path, start, end):
-    """[port, lost connections] of every server during an attack and right after it."""
+    """[port, lost connections, players who quit] of every server during an attack and right after it."""
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     try:
         return db.execute(f"""
-            SELECT port, count(*) FROM events WHERE kind='disconnect' AND {LOST} AND end BETWEEN ? AND ?
-            GROUP BY 1 ORDER BY 2 DESC, 1
+            SELECT port, count(CASE WHEN {LOST} THEN 1 END), count(CASE WHEN reason='quit' THEN 1 END)
+            FROM events WHERE kind='disconnect' AND (reason='quit' OR {LOST}) AND end BETWEEN ? AND ?
+            GROUP BY 1 ORDER BY 2 DESC, 3 DESC, 1
         """, (start, end + AFTERMATH)).fetchall()
     finally:
         db.close()
+
+
+def usual_quits(path, start, end, now, incidents):
+    """How many players quit in the same time right before an attack, None if another attack was then."""
+    since = 2 * start - min(end + AFTERMATH, now)
+    if any(i["start"] < start and i["end"] + AFTERMATH > since for i in incidents):
+        return None
+    return sum(left for _, _, left in losses(path, since, start - AFTERMATH))
 
 
 def departures(path, steam):
@@ -304,7 +313,8 @@ def timeline(path, now, hours, kind, page, incidents=()):
     rows = rows[page*50:page*50 + 51]
     for row in rows:
         if row["kind"] == "attack":
-            row["lost"] = sum(n for _, n in losses(path, row["start"], row["end"]))
+            gone = losses(path, row["start"], row["end"])
+            row["lost"], row["left"] = sum(g[1] for g in gone), sum(g[2] for g in gone)
     counts = dict(counts, attacks=len(attacks), total=counts["total"] + len(attacks),
                   problems=counts["problems"] + len(attacks))
     return dict(counts=counts, more=len(rows) > 50, rows=rows[:50])

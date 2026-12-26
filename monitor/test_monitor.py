@@ -751,8 +751,8 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual((result["counts"]["attacks"], result["counts"]["total"]), (1, 4))
         self.assertEqual([result["counts"][k] for k in ("problems", "cpu", "unbans")], [3, 0, 0])
         self.assertEqual([r.get("reason") for r in rows("problems")["rows"]], ["timeout", "timeout", None])
-        # The one who quit and the one lost long after it do not count.
-        self.assertEqual([(r["kind"], r["lost"]) for r in rows("attack")["rows"]], [("attack", 1)])
+        # The one lost long after it does not count.
+        self.assertEqual([(r["kind"], r["lost"], r["left"]) for r in rows("attack")["rows"]], [("attack", 1, 1)])
         self.assertEqual(len(rows("disconnect")["rows"]), 3)
         self.assertEqual(rows("all", 1)["rows"], [])
         with h.db:
@@ -895,7 +895,17 @@ class MonitorTests(unittest.TestCase):
         status, data = ask(str(t + 2))
         self.assertEqual((status, data["step"], data["points"], data["coarse"]), ("200", 2, [[t + 3.5, 1, 900, 100, 80000]], False))
         self.assertEqual(data["impact"], dict(before=9, least=4, cpu=70, core=75))
-        self.assertEqual(data["lost"], [[27960, 2], [27961, 1]])
+        self.assertEqual(data["lost"], [[27960, 2, 1], [27961, 1, 0]])
+        # The other attack a minute earlier makes the time before this one unusual.
+        self.assertIsNone(data["left_before"])
+        def before(now, incidents=()):
+            return health.usual_quits(self.panel.health_path, t + 100, t + 130, now, incidents)
+        self.assertEqual((before(t + 9999), before(t + 110), before(t + 9999, [attack])), (0, 0, None))
+        with self.panel.health.db as db:
+            for i, stamp in enumerate((9, 11, 99, 101)):
+                db.execute("INSERT INTO events(id,kind,start,end,port,reason) VALUES(?,'disconnect',?,?,27960,'quit')",
+                           (f"q{i}", t + stamp, t + stamp))
+        self.assertEqual((before(t + 9999), before(t + 110)), (2, 1))
         self.assertEqual((data["cities"], data["city_count"]), ([["BR", "Belém", 2]], 1))
         self.assertNotIn("Nick", str(data))
         # Recorded before the course was kept: minutes stand in for it.
