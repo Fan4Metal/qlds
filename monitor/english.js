@@ -427,6 +427,7 @@ const ENGLISH = {
   "пропускались до ": "passed up to ",
   " IP одновременно": " IPs at once",
   "выдано банов ": "bans given: ",
+  "потеряли связь ": "lost connection: ",
   " (симуляция)": " (simulation)",
   "наблюдение прервано": "interrupted",
   "Вручную из панели": "By hand from the panel",

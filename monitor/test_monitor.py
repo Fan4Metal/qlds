@@ -751,7 +751,8 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual((result["counts"]["attacks"], result["counts"]["total"]), (1, 4))
         self.assertEqual([result["counts"][k] for k in ("problems", "cpu", "unbans")], [3, 0, 0])
         self.assertEqual([r.get("reason") for r in rows("problems")["rows"]], ["timeout", "timeout", None])
-        self.assertEqual([r["kind"] for r in rows("attack")["rows"]], ["attack"])
+        # The one who quit and the one lost long after it do not count.
+        self.assertEqual([(r["kind"], r["lost"]) for r in rows("attack")["rows"]], [("attack", 1)])
         self.assertEqual(len(rows("disconnect")["rows"]), 3)
         self.assertEqual(rows("all", 1)["rows"], [])
         with h.db:

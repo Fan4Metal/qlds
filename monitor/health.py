@@ -247,7 +247,7 @@ def losses(path, start, end):
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     try:
         return db.execute(f"""
-            SELECT port, count(*) FROM events WHERE kind='disconnect' AND {LOST} AND start BETWEEN ? AND ?
+            SELECT port, count(*) FROM events WHERE kind='disconnect' AND {LOST} AND end BETWEEN ? AND ?
             GROUP BY 1 ORDER BY 2 DESC, 1
         """, (start, end + AFTERMATH)).fetchall()
     finally:
@@ -302,6 +302,9 @@ def timeline(path, now, hours, kind, page, incidents=()):
     if kind in ("all", "problems", "attack"):
         rows = sorted(rows + attacks, key=lambda row: -row["end"])
     rows = rows[page*50:page*50 + 51]
+    for row in rows:
+        if row["kind"] == "attack":
+            row["lost"] = sum(n for _, n in losses(path, row["start"], row["end"]))
     counts = dict(counts, attacks=len(attacks), total=counts["total"] + len(attacks),
                   problems=counts["problems"] + len(attacks))
     return dict(counts=counts, more=len(rows) > 50, rows=rows[:50])

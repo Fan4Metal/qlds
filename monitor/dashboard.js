@@ -700,9 +700,11 @@ function eventRow(id, e, full) {
   line.classList.toggle("nobody", !e.name);
   if (e.kind === "attack") {
     line.cells[1].classList.add("warn");
+    const lost = node("span", tr("потеряли связь ") + fmt(e.lost), e.lost ? "warn" : "");
+    lost.title = tr("Тайм-ауты и потери соединения за время атаки и минуту после неё");
     const report = node("button", tr("Отчёт"), "nick");
     report.onclick = () => openAttack(e.start);
-    line.cells[4].append(" · ", report);
+    line.cells[4].append(" · ", lost, " · ", report);
   }
   // What somebody did on purpose is only marked if it failed.
   const done = ["unban", "filter", "server"].includes(e.kind);
