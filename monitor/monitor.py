@@ -22,7 +22,7 @@ from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
 from health import Health, departures, losses, marks, memory, timeline
 import history
-from notify import Alerts, Connection
+from notify import Alerts, Connection, GameNotice
 
 SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM", 27964: "CTF", 27965: "CA"}
 ROOT = Path(__file__).parent
@@ -201,6 +201,7 @@ class Monitor:
         self.incidents = []
         self.lost = lost
         self.connection = None
+        self.notice = GameNotice(PLAYERS / "attack.state")
         self.notify_through(telegram)
         self.retention = int(os.getenv("HISTORY_DAYS", "730"))
         self.available = False
@@ -545,6 +546,7 @@ class Monitor:
                 self.alerts.check(now, d.current if d.current and d.current["confirmed"] else None, servers)
             except Exception:
                 logging.exception("Cannot prepare notifications")
+        self.notice.check(now, d)
         for server in servers:
             server.pop("disconnects", None)
         # A copy for HTTP threads, the detector keeps changing its own objects.

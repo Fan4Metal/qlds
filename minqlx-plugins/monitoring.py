@@ -1,4 +1,5 @@
-"""Local read-only telemetry for the local monitoring dashboard."""
+"""Local telemetry for the local monitoring dashboard. In return the dashboard tells about
+an attack on the host, and the players see it in the chat."""
 from collections import deque
 import json
 import os
@@ -9,6 +10,8 @@ import minqlx
 
 
 DIRECTORY = Path("/run/ql-players")
+ATTACK_STARTED = "^3Сервер под DDoS-атакой. ^7Защита работает, возможны кратковременные лаги."
+ATTACK_ENDED = "^2Атака закончилась. ^7Спасибо, что остались!"
 
 
 def network():
@@ -30,6 +33,8 @@ class monitoring(minqlx.Plugin):
             self.port = int(os.environ["NET_PORT"])
             self.next_sample = self.next_error = 0
             self.departures = deque(maxlen=64)
+            # Steam IDs of those who know about the attack, None without one.
+            self.told = None
             self.add_hook("player_disconnect", self.disconnect)
             self.add_hook("frame", self.sample)
 
@@ -52,6 +57,28 @@ class monitoring(minqlx.Plugin):
         self.departures.append(dict(id=time.time_ns(), time=time.time(),
                                     name=player.clean_name[:64], reason=category))
 
+    def attack_notice(self, players):
+        """Tell everyone once about an attack, those who join later too, and about its end."""
+        try:
+            state = json.loads((DIRECTORY / "attack.state").read_text(encoding="utf-8"))
+            attack, flood = state["attack"], state["flood"]
+            # The dashboard repeats this during an attack. If it stopped, the end is unknown.
+            if attack and time.time() - state["time"] > 30:
+                attack = None
+        except (OSError, ValueError, KeyError, TypeError):
+            attack = None
+        if attack:
+            if self.told is None:
+                self.told = set()
+            for player in players if flood else ():
+                if player.steam_id not in self.told and player.connection_state == "active":
+                    self.told.add(player.steam_id)
+                    player.tell(ATTACK_STARTED)
+        elif self.told is not None:
+            told, self.told = self.told, None
+            if attack is False and any(player.steam_id in told for player in players):
+                self.msg(ATTACK_ENDED)
+
     def sample(self):
         # Only read Player objects on the game thread. No network calls, DNS,
         # Redis or disk writes here. The shared mount is a small tmpfs.
@@ -62,7 +89,9 @@ class monitoring(minqlx.Plugin):
         try:
             players = []
             bots = 0
-            for player in self.players():
+            present = self.players()
+            self.attack_notice([p for p in present if str(p.steam_id) != "0" and not str(p.steam_id).startswith("9")])
+            for player in present:
                 steam = str(player.steam_id)
                 if steam == "0" or steam.startswith("9"):
                     bots += 1

@@ -149,6 +149,82 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(data["players"][0]["name"], "<test>")
         self.assertEqual(data["rx"], 100)
 
+    def test_attack_in_the_game_chat(self):
+        class Plugin:
+            def add_hook(self, event, callback):
+                pass
+        path = Path(__file__).resolve().parents[1] / "minqlx-plugins" / "monitoring.py"
+        spec = importlib.util.spec_from_file_location("monitoring", path)
+        mod = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, minqlx=SimpleNamespace(Plugin=Plugin)):
+            spec.loader.exec_module(mod)
+        mod.DIRECTORY = self.root
+        with patch.dict(os.environ, NET_PORT="27960", MONITORING="1"):
+            plugin = mod.monitoring()
+        chat = []
+        def person(name, steam, state="active"):
+            return SimpleNamespace(steam_id=steam, connection_state=state, tell=lambda text: chat.append((name, text)))
+        first, second = person("first", 76561198000000001), person("second", 76561198000000002, "primed")
+        plugin.msg = lambda text: chat.append(("all", text))
+        clock = [0]
+        def step(t, players, tick=None):
+            """What the chat gets in this second."""
+            clock[0] = t
+            if tick:
+                self.detector.add(dict(sample(t), **tick))
+            self.panel.notice.check(t, self.detector)
+            with patch.object(mod.time, "time", lambda: t):
+                plugin.attack_notice(players)
+            said = chat[:]
+            chat.clear()
+            return said
+        flood = dict(drop=[600, 60000])
+        quiet = dict(drop=[0, 0])
+        started, ended = mod.ATTACK_STARTED, mod.ATTACK_ENDED
+        # A download is large too, but it is not dropped.
+        for t in range(1000, 1010):
+            self.assertEqual(step(t, [first], {"pass": [90, 9000], "drop": [1, 100]}), [])
+        for t in range(1010, 1030):
+            step(t, [first], quiet)
+        self.assertFalse((self.root / "attack.state").exists())
+        self.assertEqual([step(t, [first], flood) for t in (1100, 1101)], [[], []])
+        self.assertEqual(step(1102, [first, second], flood), [("first", started)])
+        self.assertEqual(step(1103, [first, second], flood), [])
+        # Told as soon as the game is loaded, and once.
+        second.connection_state = "active"
+        self.assertEqual(step(1104, [first, second], flood), [("second", started)])
+        for t in range(1105, 1165):
+            self.assertEqual(step(t, [first, second], quiet), [])
+        # The next wave is the same attack.
+        for t in range(1165, 1170):
+            self.assertEqual(step(t, [first, second], flood), [])
+        for t in range(1170, 1289):
+            self.assertEqual(step(t, [first, second], quiet), [])
+        self.assertEqual(step(1289, [first, second], quiet), [("all", ended)])
+        self.assertEqual(step(1290, [first, second], quiet), [])
+        # Nobody there who was told, nobody to thank.
+        for t in range(1400, 1405):
+            step(t, [], flood)
+        # Those who come in the quiet minutes after it are not told about an attack.
+        for t in range(1405, 1530):
+            self.assertEqual(step(t, [first] if t > 1450 else [], quiet), [])
+        # The data of the filter are lost: the end was not seen.
+        self.detector.finish()
+        self.panel.notice.attack = None
+        for t in range(2000, 2005):
+            step(t, [first], flood)
+        self.detector.finish(interrupted=True)
+        for t in range(2005, 2200):
+            self.assertEqual(step(t, [first]), [])
+        self.assertIsNone(plugin.told)
+        # The panel stops during an attack.
+        for t in range(3000, 3005):
+            step(t, [first], flood)
+        self.assertIsNotNone(plugin.told)
+        self.panel.notice.check = lambda now, detector: None
+        self.assertEqual(step(3040, [first]), [])
+        self.assertIsNone(plugin.told)
+
     def test_password_survives_restart_and_honors_existing_config(self):
         config = self.root / "manual"
         config.mkdir()

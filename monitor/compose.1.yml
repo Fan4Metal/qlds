@@ -18,7 +18,8 @@ services:
       ALERT_PPS: ${ALERT_PPS:-20000}
       ALERT_LOST: ${ALERT_LOST:-3}
     volumes:
-      - players:/run/ql-players:ro
+      # Writable for one file: the word about an attack for the chat of the games.
+      - players:/run/ql-players
       - /run/xdp-rate-monitor:/run/xdp-rate-monitor:ro
       - /run/qlds-geoblock:/run/qlds-geoblock:ro
       - /run/qlds-control:/run/qlds-control:ro

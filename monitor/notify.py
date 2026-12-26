@@ -52,6 +52,44 @@ def shares(counts, total, limit):
                      + ([f"другие {number(100 * rest / total)}%"] if rest else []))
 
 
+class GameNotice:
+    """Tells the game servers about an attack through the folder of their snapshots. The
+    plugin there writes to the chat. `attack` in the file is true until QUIET seconds after
+    the last wave, then false, or null if the end was not seen. `flood` is true in a wave."""
+    def __init__(self, path):
+        self.path = path
+        self.attack = None
+        self.flood = False
+        self.written = 0
+        self.failed = False
+
+    def check(self, now, detector):
+        event, attack = detector.current, self.attack
+        flood = bool(event and event["confirmed"])
+        if attack:
+            # Waves with short breaks are one attack for the players too.
+            if not flood and now - detector.events[0]["end"] >= QUIET:
+                attack = None if detector.events[0]["interrupted"] else False
+        # The players are told that the protection works. A download by the administrator
+        # is as large as an attack, but the filter does not drop most of it.
+        elif flood and event["dropped"] > event["packets"] / 2:
+            attack = True
+        # Repeated during an attack: the plugin does not trust the word of a panel that stopped.
+        flood = bool(attack and flood)
+        if (attack, flood) == (self.attack, self.flood) and not (attack and now - self.written >= 5):
+            return
+        self.attack, self.flood, self.written = attack, flood, now
+        tmp = self.path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(dict(time=now, attack=attack, flood=flood)), encoding="utf-8")
+            tmp.replace(self.path)
+            self.failed = False
+        except OSError:
+            if not self.failed:
+                logging.exception("Cannot tell the game servers about an attack")
+            self.failed = True
+
+
 class Alerts:
     """Turn collected state into messages. One call of `send` per check at most."""
     def __init__(self, send, lost=3):
