@@ -76,10 +76,10 @@ class MapCooldownTests(unittest.TestCase):
         self.assertFalse(self.rejected("bloodrun"))
         self.play("bloodrun")
         self.assertTrue(self.rejected("bloodrun"))
-        self.assertIn("3 more matches", self.told[-1])
+        self.assertIn("осталось матчей: ^33^7", self.told[-1])
         self.play("aerowalk", "asylum")
         self.assertTrue(self.rejected("bloodrun"))
-        self.assertIn("1 more match^7", self.told[-1])
+        self.assertIn("осталось матчей: ^31^7", self.told[-1])
         self.play("campgrounds")
         self.assertFalse(self.rejected("bloodrun"))
 
@@ -117,11 +117,11 @@ class MapCooldownTests(unittest.TestCase):
         self.assertEqual(set(self.plugin.suggest(self.plugin.resting_maps())), {"aerowalk", "asylum"})
         self.plugin.plugins = {}
         self.assertTrue(self.rejected("bloodrun"))
-        self.assertNotIn("Try", self.told[-1])
+        self.assertNotIn("Можно", self.told[-1])
 
     def test_recent_lists_the_resting_maps(self):
         self.plugin.cmd_recent(self.player, ["!recent"], None)
-        self.assertIn("any map", self.told[-1])
+        self.assertIn("любую карту", self.told[-1])
         self.play("bloodrun", "asylum", "bloodrun")
         self.plugin.cmd_recent(self.player, ["!recent"], None)
         self.assertIn("^3bloodrun^7 (3), ^3asylum^7 (2)", self.told[-1])

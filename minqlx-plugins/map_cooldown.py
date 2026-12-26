@@ -61,11 +61,10 @@ class map_cooldown(minqlx.Plugin):
         if words[0] not in resting:
             return
 
-        message = "^3{}^7 was played recently, you can vote for it again after ^3{}^7.".format(
-            words[0], self.matches(resting[words[0]]))
+        message = "^3{}^7 отдыхает, осталось матчей: ^3{}^7.".format(words[0], resting[words[0]])
         suggestions = self.suggest(resting)
         if suggestions:
-            message += " Try ^2{}^7.".format("^7, ^2".join(suggestions))
+            message += " Можно: ^2{}^7.".format("^7, ^2".join(suggestions))
         caller.tell(message)
         return minqlx.RET_STOP_ALL
 
@@ -73,10 +72,10 @@ class map_cooldown(minqlx.Plugin):
         """Lists the maps that cannot be voted for yet."""
         resting = self.resting_maps()
         if not resting:
-            player.tell("You can vote for any map now.")
+            player.tell("Голосовать можно за любую карту.")
             return
 
-        player.tell("Played recently (matches left to wait): {}".format(
+        player.tell("Отдыхают (осталось матчей): {}".format(
             ", ".join("^3{}^7 ({})".format(name, left) for name, left in resting.items())))
 
     def resting_maps(self):
@@ -104,7 +103,3 @@ class map_cooldown(minqlx.Plugin):
         available = [name for name, factories in pool.items()
                      if factory in factories and name not in resting and name != current]
         return random.sample(available, min(SUGGESTIONS, len(available)))
-
-    @staticmethod
-    def matches(count):
-        return "{} more match{}".format(count, "" if count == 1 else "es")
