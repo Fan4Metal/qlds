@@ -611,6 +611,6 @@ const ENGLISH = {
   "Откройте бота и нажмите «Старт», тогда сообщения будут приходить вам. Или добавьте его в группу.": "Open the bot and press Start to get the messages yourself. Or add it to a group.",
   "Писать мне": "Write to me",
   "Добавить в группу": "Add to a group",
-  "Если ссылки не подходят, отправьте боту эту команду. Для канала сначала сделайте бота администратором и отправьте её в канал.": "If the links do not suit you, send the bot this command. For a channel, make the bot an administrator first and send it to the channel.",
+  "Если ссылки не подходят, отправьте боту эту команду. Чтобы он писал в тему группы, добавьте его в группу и отправьте команду в этой теме. Для канала сначала сделайте бота администратором и отправьте её в канал.": "If the links do not suit you, send the bot this command. To have it write to a topic of a group, add it to the group and send the command in that topic. For a channel, make the bot an administrator first and send it to the channel.",
   "Отмена": "Cancel"
 };

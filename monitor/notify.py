@@ -201,13 +201,16 @@ def explain(error):
 
 
 class Telegram:
-    def __init__(self, token, chat=None, name="", username="", title=""):
+    def __init__(self, token, chat=None, name="", username="", title="", topic=None):
         # Also keeps a malformed token out of the URL and of error messages.
         if not isinstance(token, str) or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
             raise ValueError("telegram.json: wrong token format")
         if chat is not None and not re.fullmatch(r"-?[0-9]+|@[A-Za-z0-9_]+", str(chat)):
             raise ValueError("telegram.json: wrong chat_id format")
-        self.token, self.chat, self.name = token, chat, str(name)
+        if topic is not None and (type(topic) is not int or topic < 1):
+            raise ValueError("telegram.json: wrong message_thread_id format")
+        # The topic of a group with topics, None writes to the general one.
+        self.token, self.chat, self.topic, self.name = token, chat, topic, str(name)
         # Of the bot and of the chat, known when it was connected from the panel.
         self.username, self.title = str(username), str(title)
         self.queue = Queue(maxsize=100)
@@ -227,12 +230,13 @@ class Telegram:
         if not isinstance(config, dict):
             raise ValueError("telegram.json: expected an object")
         return cls(config.get("token"), config.get("chat_id"), config.get("name", ""),
-                   config.get("bot", ""), config.get("chat", ""))
+                   config.get("bot", ""), config.get("chat", ""), config.get("message_thread_id"))
 
     def save(self, path):
         tmp = path.with_suffix(".tmp")
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as file:
-            json.dump(dict(token=self.token, chat_id=self.chat, name=self.name, bot=self.username, chat=self.title), file)
+            json.dump(dict(token=self.token, chat_id=self.chat, message_thread_id=self.topic, name=self.name,
+                           bot=self.username, chat=self.title), file)
         tmp.replace(path)
 
     def call(self, method, **params):
@@ -256,8 +260,9 @@ class Telegram:
             raise Rejected(text) from None
 
     def deliver(self, text):
+        topic = {} if self.topic is None else dict(message_thread_id=self.topic)
         self.call("sendMessage", chat_id=self.chat, text=text[:4000],
-                  link_preview_options={"is_disabled": True})
+                  link_preview_options={"is_disabled": True}, **topic)
 
     def send(self, text):
         try:
@@ -304,6 +309,19 @@ class Telegram:
                     return
                 sleep(max(delay, getattr(error, "delay", 0)))
                 delay = min(delay * 2, 300)
+
+
+def place(message):
+    """Chat, topic and title of the place a message was sent to."""
+    chat = message["chat"]
+    title = str(chat.get("title") or chat.get("username") or chat.get("first_name") or chat["id"])
+    # Replies in groups without topics have a thread too, but cannot be written to by it.
+    if not message.get("is_topic_message"):
+        return chat["id"], None, title
+    topic = message["message_thread_id"]
+    # A message in a topic refers to the one that created it, the only source of the name.
+    created = (message.get("reply_to_message") or {}).get("forum_topic_created") or {}
+    return chat["id"], topic, f"{title} / {created.get('name') or topic}"
 
 
 class Connection:
@@ -407,12 +425,11 @@ class Connection:
                 params["offset"] = update["update_id"] + 1
                 message = update.get("message") or update.get("channel_post") or {}
                 if re.fullmatch(rf"/start(@\w+)?\s+{new['code']}", str(message.get("text", "")).strip()):
-                    return self.connect(new, message["chat"])
+                    return self.connect(new, message)
 
-    def connect(self, new, chat):
+    def connect(self, new, message):
         bot = new["bot"]
-        bot.chat = chat["id"]
-        bot.title = str(chat.get("title") or chat.get("username") or chat.get("first_name") or chat["id"])
+        bot.chat, bot.topic, bot.title = place(message)
         with self.lock:
             if self.pending is not new:
                 return
@@ -436,11 +453,12 @@ def main(path):
         if bot.chat is None:
             chats = {}
             for update in bot.call("getUpdates"):
-                chat = (update.get("message") or update.get("my_chat_member") or {}).get("chat")
-                if chat:
-                    chats[chat["id"]] = chat.get("title") or chat.get("username") or chat.get("first_name", "")
-            for chat, title in chats.items():
-                print(f"chat_id {chat}  {title}")
+                message = update.get("message") or update.get("my_chat_member") or {}
+                if message.get("chat"):
+                    chat, topic, title = place(message)
+                    chats[chat, topic] = title
+            for (chat, topic), title in chats.items():
+                print(f"chat_id {chat}  " + (f"message_thread_id {topic}  " if topic else "") + title)
             return None if chats else "Чатов нет. Напишите боту /start и повторите команду"
         bot.deliver((f"{bot.name}: " if bot.name else "") + "Проверка уведомлений мониторинга")
     except (ValueError, Rejected, OSError) as error:

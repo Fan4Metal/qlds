@@ -957,7 +957,8 @@ class MonitorTests(unittest.TestCase):
             return HTTPError("https://secret", code, "", {}, io.BytesIO(json.dumps(body).encode()))
         path = self.root / "telegram.json"
         self.assertIsNone(notify.Telegram.load(path))
-        for bad in ("{", "[]", "{}", '{"token": "1:a b"}', '{"token": "1:a", "chat_id": "x y"}'):
+        for bad in ("{", "[]", "{}", '{"token": "1:a b"}', '{"token": "1:a", "chat_id": "x y"}',
+                    '{"token": "1:a", "chat_id": 5, "message_thread_id": "7"}'):
             path.write_text(bad)
             with self.assertRaises(ValueError):
                 notify.Telegram.load(path)
@@ -977,6 +978,7 @@ class MonitorTests(unittest.TestCase):
         self.assertNotIn("SECRET", str(logs.output))
         message = json.loads(post.call_args_list[2].args[0].data)
         self.assertEqual((message["chat_id"], message["text"]), (-100, "ql4: text"))
+        self.assertNotIn("message_thread_id", message)
         with patch.object(notify, "urlopen", side_effect=URLError("down")), self.assertLogs(level="WARNING"):
             bot.process(time.time() - notify.EXPIRE - 1, "old", delays.append)
         self.assertEqual(len(delays), 2)
@@ -1072,6 +1074,32 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(old.closed.is_set())
         self.assertFalse(own.exists())
         self.assertEqual((connection.state()["connected"], self.panel.telegram, self.panel.alerts), (False, None, None))
+
+    def test_bot_writes_to_the_topic_of_the_command(self):
+        group = dict(id=-100, title="Админы", is_forum=True)
+        created = dict(forum_topic_created=dict(name="Сервер"))
+        for message, expected in (
+                (dict(chat=group), (-100, None, "Админы")),
+                (dict(chat=group, message_thread_id=9), (-100, None, "Админы")),
+                (dict(chat=group, message_thread_id=7, is_topic_message=True), (-100, 7, "Админы / 7")),
+                (dict(chat=group, message_thread_id=7, is_topic_message=True, reply_to_message=created),
+                 (-100, 7, "Админы / Сервер"))):
+            self.assertEqual(notify.place(message), expected)
+
+        own, bot = self.root / "telegram.json", notify.Telegram("1:a")
+        connection = notify.Connection(self.root / "host.json", own, lambda bot, error: None)
+        self.addCleanup(lambda: connection.use(None))
+        connection.pending = dict(bot=bot)
+        with patch.object(notify, "urlopen", side_effect=lambda *a, **k: io.BytesIO(b'{"result": {}}')) as post:
+            connection.connect(connection.pending, message)
+            until = time.time() + 5
+            while not bot.attempts and time.time() < until:
+                time.sleep(.01)
+            # Kept across a restart.
+            notify.Telegram.load(own).deliver("text")
+        sent = [json.loads(call.args[0].data) for call in post.call_args_list]
+        self.assertEqual([(m["chat_id"], m["message_thread_id"]) for m in sent], [(-100, 7)] * 2)
+        self.assertEqual(connection.state()["chat"], "Админы / Сервер")
 
     def test_collect_sends_notifications(self):
         bot = notify.Telegram("1:a", 5)
