@@ -368,28 +368,32 @@ class Monitor:
                 player["kbps"] = sources[ip][0] * 1000 if ip in sources else None
         return result
 
-    def bans(self, now, servers, banned):
-        """Name the players behind banned addresses. A ban usually follows a lost
-        connection, so addresses are remembered for an hour, in memory only."""
+    def bans(self, now, servers, sample):
+        """Leave only the bans of players in the sample, with their names. A ban usually follows
+        a lost connection, so addresses are remembered for an hour, in memory only."""
         for server in servers:
             for player in server.get("players", ()) if server["online"] else ():
                 if player["ip"] and player.get("name"):
                     names = self.addresses.get(player["ip"], (0, {}))[1]
                     names[player["steam"]] = player["name"]
                     self.addresses[player["ip"]] = now, names
-        active = {ban["ip"] for ban in banned}
+        sample = sample or {}
+        details = {ban["ip"]: ban for ban in sample.get("banned", ())}
+        # The filter describes only the latest bans, a player may be behind them in a large attack.
+        active = details.keys() | set(sample.pop("banned_ips", None) or ())
         self.addresses = {ip: seen for ip, seen in self.addresses.items()
                           if now - seen[0] < 3600 or ip in active}
-        for ban in banned:
-            ban["players"] = list(self.addresses.get(ban["ip"], (0, {}))[1].values())[-5:]
-            ban["location"] = self.location(ban["ip"])
+        known = [ip for ip in details if ip in self.addresses]
+        known += [ip for ip in self.addresses if ip in active and ip not in details]
+        sample["banned"] = [dict(details.get(ip, {}), ip=ip, players=list(self.addresses[ip][1].values())[-5:],
+                                 location=self.location(ip)) for ip in known]
         return active
 
     def ban_origins(self, sample):
         """Count the banned addresses by country and city. Those banned during an attack
         are counted in its record too, which outlives the bans."""
         # An older filter tells only the latest bans.
-        ips = sample.pop("banned_ips", None) or [ban["ip"] for ban in sample.get("banned", ())]
+        ips = sample.get("banned_ips") or [ban["ip"] for ban in sample.get("banned", ())]
         known = self.origins or {}
         places = {ip: known.get(ip) or locate(self.geo, ip)[:2] for ip in ips}
         fresh_ones = Counter(place for ip, place in places.items() if ip not in known)
@@ -522,9 +526,10 @@ class Monitor:
                 dropped = sample["drop"] or (None, None)
                 self.history.append([t, *sample["pass"], *dropped])
         servers = self.servers(now, sources)
-        active = self.bans(now, servers, sample.get("banned", []) if sample else [])
         if sample:
             sample["origins"] = self.ban_origins(sample)
+        # After the origins: they need all the bans, not only those of players.
+        active = self.bans(now, servers, sample)
         cpu, ram = None, memory()
         if now >= self.health_retry:
             try:

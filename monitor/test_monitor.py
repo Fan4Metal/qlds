@@ -404,16 +404,21 @@ class MonitorTests(unittest.TestCase):
     def test_bans_are_named_and_removed(self):
         t = time.time()
         ban = dict(since=t, reason="smart-global", mbps=2, pps=3258, until=t+3000)
-        def publish(offset, *banned, unban=True, players=()):
+        def publish(offset, *banned, unban=True, players=(), **extra):
             (self.root / "eth0.json").write_text(json.dumps(dict(
-                sample(t+offset), bans=len(banned), unban=unban, banned=[dict(ban, ip=ip) for ip in banned])))
+                sample(t+offset), bans=len(banned), unban=unban, banned=[dict(ban, ip=ip) for ip in banned], **extra)))
             (self.root / "27960.json").write_text(json.dumps(dict(
                 time=t+offset, rx=0, tx=0, players=[dict(steam="7656119800000000"+ip[-1], name="Nick"+ip[-1], ip=ip,
                                                          team="free", ping=9) for ip in players])))
             self.panel.status = self.panel.collect(t+offset)
             return {b["ip"]: b["players"] for b in self.panel.status["xdp"]["banned"]}
         publish(0, players=["192.0.2.1", "192.0.2.2"])
-        self.assertEqual(publish(5, "192.0.2.1", "192.0.2.9"), {"192.0.2.1": ["Nick1"], "192.0.2.9": []})
+        # Addresses nobody played from are only counted.
+        self.assertEqual(publish(5, "192.0.2.1", "192.0.2.9"), {"192.0.2.1": ["Nick1"]})
+        self.assertEqual(self.panel.status["xdp"]["origins"]["total"], 2)
+        # A player whose ban is too old for the details of the filter.
+        self.assertEqual(publish(6, "192.0.2.9", banned_ips=["192.0.2.9", "192.0.2.2"]), {"192.0.2.2": ["Nick2"]})
+        self.assertNotIn("until", self.panel.status["xdp"]["banned"][0])
         # Kept while the ban lasts, forgotten an hour after the last visit otherwise.
         self.assertEqual(publish(4000, "192.0.2.1"), {"192.0.2.1": ["Nick1"]})
         self.assertEqual(list(self.panel.addresses), ["192.0.2.1"])

@@ -568,8 +568,7 @@ function originRows(id, list, total, count, others) {
 let originsShown = "";
 function origins(data) {
   const from = data.xdp?.origins, total = data.xdp?.bans ?? 0;
-  // A few bans are easier to read in the list itself.
-  $("origins").hidden = !from || from.total < 5;
+  $("origins").hidden = !from?.total;
   const key = JSON.stringify([from, total]);
   if ($("origins").hidden || key === originsShown) return;
   originsShown = key;
@@ -579,14 +578,16 @@ function origins(data) {
     tr("Доля от числа адресов. Место определено по базе IP и может быть неточным."));
 }
 
+// Only the bans of players are listed, nobody lifts the others.
 function banned(data) {
   origins(data);
   const list = data.xdp?.banned || [], total = data.xdp?.bans ?? 0;
-  $("banned").hidden = !list.length;
+  $("banned").hidden = !total;
+  $("bannedPlayers").hidden = !list.length;
   show("bannedCount", total);
   const failed = [...unbanning].filter(([ip, asked]) => asked === 0 && list.some(b => b.ip === ip));
   show("bannedNote", failed.length ? tr("Не удалось снять бан: ") + failed.map(([ip]) => ip).join(", ") :
-    list.length < total ? tr("В списке последние ") + list.length : "");
+    list.length ? tr("Среди них есть игроки: ") + list.length : tr("Игроков среди них нет"));
   $("bannedNote").className = failed.length ? "warn" : "";
   for (const [ip, line] of banRows) if (!list.some(b => b.ip === ip)) {
     line.remove();
@@ -605,11 +606,11 @@ function banned(data) {
       banRows.set(ban.ip, line);
     }
     if ($("bannedRows").rows[i] !== line) $("bannedRows").insertBefore(line, $("bannedRows").rows[i] || null);
-    const cells = [ban.ip, ban.players.join(", ") || "—", ban.location || "—", banReasons[ban.reason] || "—",
+    // The filter tells no details of the older bans.
+    const cells = [ban.ip, ban.players.join(", "), ban.location || "—", banReasons[ban.reason] || "—",
       ban.mbps == null ? "—" : fmt(ban.mbps, 2, tr(" Мбит/с")) + " · " + fmt(ban.pps, 0, " PPS"),
-      ban.until == null ? tr("Бессрочно") : timeLeft(Math.max(0, ban.until - data.time))];
+      ban.until === undefined ? "—" : ban.until === null ? tr("Бессрочно") : timeLeft(Math.max(0, ban.until - data.time))];
     cells.forEach((text, n) => { if (line.cells[n].textContent !== text) line.cells[n].textContent = text; });
-    line.cells[1].classList.toggle("warn", ban.players.length > 0);
     const button = line.cells[6].firstChild, asked = unbanning.get(ban.ip);
     if (asked && Date.now() - asked > 8000) unbanning.set(ban.ip, 0);
     button.hidden = !data.xdp.unban;
@@ -623,7 +624,7 @@ const command = (path, body) => fetch("/" + path, {method:"POST", headers:{"X-Pa
   signal: AbortSignal.timeout(5000)});
 
 async function unban(ip, names) {
-  if (!confirm(tr("Снять бан с ") + ip + (names === "—" ? "" : " (" + names + ")") + "?")) return;
+  if (!confirm(tr("Снять бан с ") + ip + " (" + names + ")?")) return;
   unbanning.set(ip, Date.now());
   banned(latest);
   try {

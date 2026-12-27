@@ -95,12 +95,14 @@
       </div>
       <small id="originsNote"></small>
     </div>
+    <div id="bannedPlayers">
     <div class="scroll"><table>
       <thead><tr><th class="mono">IP-адрес</th><th>Игроки с этого адреса</th><th class="wide">Город, страна</th><th class="wide">Причина</th><th class="wide">Трафик при бане</th><th class="num">Осталось</th><th class="num"></th></tr></thead>
       <tbody id="bannedRows"></tbody>
     </table></div>
     <details><summary>Когда снимать бан</summary>
-      Ник показан, если с этого адреса играли за последний час. Такой бан часто ошибочный: после обрыва связи клиент отправляет накопленные пакеты разом. Если адрес продолжит превышать пороги, фильтр забанит его снова.</details>
+      Здесь только адреса, с которых играли за последний час. Такой бан часто ошибочный: после обрыва связи клиент отправляет накопленные пакеты разом. Если адрес продолжит превышать пороги, фильтр забанит его снова.</details>
+    </div>
   </section>
   <section class="chart" id="load">
     <div class="heading"><h2>Нагрузка хоста</h2><small>Период общий с графиком трафика</small></div>
