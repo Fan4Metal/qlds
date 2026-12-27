@@ -809,7 +809,7 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     auto = os.getenv("GEOIP_AUTO", "1") == "1"
     geo, current = cached_city(ARCHIVE.parent, CONFIG, auto)
-    detector = Detector(float(os.getenv("ALERT_MBPS", "20")),
+    detector = Detector(float(os.getenv("ALERT_MBPS", "10")),
                         float(os.getenv("ALERT_PPS", "20000")), ARCHIVE)
     monitor = Monitor(os.getenv("XDP_IFACE", "auto"), detector, geo, lost=int(os.getenv("ALERT_LOST", "3")))
     monitor.connection = Connection(CONFIG / "telegram.json", ARCHIVE.with_name("telegram.json"), monitor.notify_through)

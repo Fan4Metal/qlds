@@ -14,7 +14,7 @@ services:
       XDP_IFACE: ${XDP_IFACE:-auto}
       GEOIP_AUTO: ${GEOIP_AUTO:-1}
       HISTORY_DAYS: ${HISTORY_DAYS:-730}
-      ALERT_MBPS: ${ALERT_MBPS:-20}
+      ALERT_MBPS: ${ALERT_MBPS:-10}
       ALERT_PPS: ${ALERT_PPS:-20000}
       ALERT_LOST: ${ALERT_LOST:-3}
     volumes:
