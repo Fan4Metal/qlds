@@ -482,6 +482,8 @@ function playerTable(list, empty) {
   if (!list.length) row("players", [empty], true);
 }
 
+// An empty server has seconds without a single packet: the last size stays then.
+let packetSize = null;
 function render(data) {
   const first = !latest;
   latest = data;
@@ -495,7 +497,9 @@ function render(data) {
     show(id, fmt(rate?.[0], 2, tr(" Мбит/с")));
     show(id + "Pps", fmt(rate?.[1], 0, " PPS"));
   }
-  const share = total && ratio(s.drop[1], total[1]);
+  // Nothing arrived, so nothing was dropped. A dash means that there is no data.
+  const share = total && (ratio(s.drop[1], total[1]) ?? 0);
+  if (total?.[1]) packetSize = total[0] * 125000 / total[1];
   show("iface", data.iface + (s?.dry_run ? " · DRY RUN" : ""));
   const attack = data.alert?.confirmed;
   show("alarm", !s ? tr("Нет свежих данных XDP") : attack ? tr("⚠ Возможная DDoS-атака") :
@@ -512,7 +516,7 @@ function render(data) {
   bar.className = share == null ? "empty" : "";
   show("banLabel", s?.dry_run ? tr("Баны в симуляции") : tr("Активные баны"));
   show("bans", fmt(s?.bans));
-  show("size", fmt(total?.[1] ? total[0] * 125000 / total[1] : null, 0, tr(" Б")));
+  show("size", fmt(total && packetSize, 0, tr(" Б")));
   show("sources", fmt(s?.active_sources) + (s?.scan_limited ? tr(" (лимит)") : ""));
   show("tick", fmt(s?.tick_ms, 2, tr(" мс")));
   show("limits", tr("Атака отмечается от ") + fmt(data.limits[0], 2, tr(" Мбит/с")) + tr(" или ") + fmt(data.limits[1], 0, " PPS"));
