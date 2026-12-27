@@ -264,11 +264,11 @@ sudo bash geoblock/geoblock.sh uninstall # убрать всё
 ## Карты и Steam Workshop
 
 - Пул ротации — [servers/ffa/mappool.txt](servers/ffa/mappool.txt) (по строке `карта|фабрика`).
-- На FFA-сервере за доигранную карту нельзя голосовать (`callvote map`) следующие
-  10 матчей, но не дольше 8 часов: `qlx_mapCooldownMatches` и `qlx_mapCooldownHours`
-  в [servers/ffa/autoexec.cfg](servers/ffa/autoexec.cfg), плагин
-  [map_cooldown](minqlx-plugins/map_cooldown.py). Список таких карт показывает
-  `!recent`. На остальных серверах ограничение выключено.
+- Плагин [map_cooldown](minqlx-plugins/map_cooldown.py) может запрещать
+  голосование (`callvote map`) за доигранную карту на несколько следующих матчей,
+  но не дольше 8 часов. По умолчанию он выключен (`0`): число матчей задаёт
+  `qlx_mapCooldownMatches` в [servers/ffa/autoexec.cfg](servers/ffa/autoexec.cfg).
+  Список таких карт показывает `!recent`.
 - Кастомные карты берутся из Steam Workshop; их ID перечислены в
   [workshop.txt](workshop.txt).
 

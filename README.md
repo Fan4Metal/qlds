@@ -263,11 +263,11 @@ sudo bash geoblock/geoblock.sh uninstall # take it all away
 ## Maps & Steam Workshop
 
 - The rotation pool is [servers/ffa/mappool.txt](servers/ffa/mappool.txt) (one `map|factory` per line).
-- On the FFA server a map played to the end cannot be voted for (`callvote map`)
-  during the next 10 matches, but for 8 hours at most: `qlx_mapCooldownMatches`
-  and `qlx_mapCooldownHours` in [servers/ffa/autoexec.cfg](servers/ffa/autoexec.cfg),
-  plugin [map_cooldown](minqlx-plugins/map_cooldown.py). `!recent` lists such maps.
-  On the other servers the limit is off.
+- The plugin [map_cooldown](minqlx-plugins/map_cooldown.py) can reject votes
+  (`callvote map`) for a map played to the end during the next few matches, but
+  for 8 hours at most. It is off (`0`) by default: set the number of matches in
+  `qlx_mapCooldownMatches` in [servers/ffa/autoexec.cfg](servers/ffa/autoexec.cfg).
+  `!recent` lists such maps.
 - Custom maps come from the Steam Workshop; their IDs are listed in
   [workshop.txt](workshop.txt).
 
