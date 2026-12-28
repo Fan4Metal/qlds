@@ -31,7 +31,6 @@ hellsgatekaboom|ffa
 deck16|ffa
 verticalvengeance|ffa
 
-#darkgrounds|ffa
 #bitterembrace|ffa
 #brimstoneabbey|ffa
 #coldwar|ffa
@@ -53,3 +52,4 @@ verticalvengeance|ffa
 #tornado|ffa
 #warehouse|ffa
 #windsongkeep|ffa
+#darkgrounds|ffa
