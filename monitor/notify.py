@@ -1,6 +1,8 @@
 """Optional Telegram notifications. Messages carry no nicknames, IPs or Steam IDs."""
 from collections import Counter, deque
 from contextlib import suppress
+from datetime import datetime, timezone
+from functools import partial
 import json
 import logging
 import os
@@ -13,6 +15,7 @@ import threading
 import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 API = "https://api.telegram.org"
 # Waves of one attack closer than this make a single pair of messages.
@@ -37,6 +40,24 @@ def duration(seconds):
     if seconds < 60:
         return f"{max(1, round(seconds))} с"
     return f"{minutes} мин" if minutes < 60 else f"{minutes // 60} ч {minutes % 60} мин"
+
+
+def find_zone(name):
+    """The time zone with this IANA name, such as Europe/Moscow."""
+    try:
+        return timezone.utc if name == "UTC" else ZoneInfo(name)
+    # Names are looked up as files, a folder or a wrong path gives other errors.
+    except (KeyError, ValueError, TypeError, OSError):
+        raise ValueError("telegram.json: unknown timezone") from None
+
+
+def clock(zone, form, *moments):
+    """The time in a zone with its offset from UTC, two moments make a range: 15:14–15:24 UTC+3."""
+    times = [datetime.fromtimestamp(moment, zone) for moment in moments]
+    offset = round(times[-1].utcoffset().total_seconds() / 60)
+    hours, minutes = divmod(abs(offset), 60)
+    shift = f"{'-' if offset < 0 else '+'}{hours}" + (f":{minutes:02}" if minutes else "") if offset else ""
+    return "–".join(t.strftime(form) for t in times) + " UTC" + shift
 
 
 def flag(country):
@@ -92,10 +113,11 @@ class GameNotice:
 
 class Alerts:
     """Turn collected state into messages. One call of `send` per check at most."""
-    def __init__(self, send, lost=3):
+    def __init__(self, send, lost=3, show=partial(clock, timezone.utc)):
+        """`show` formats moments like clock(), in the time zone of the messages."""
         if lost < 1:
             raise ValueError("ALERT_LOST must be positive")
-        self.send, self.lost_limit = send, lost
+        self.send, self.lost_limit, self.show = send, lost, show
         self.waves = []
         self.seen = {}
         self.down = {}
@@ -131,7 +153,7 @@ class Alerts:
             lines = ["Данные фильтра пропали во время атаки" if waves[-1].get("interrupted")
                      else "✅ Атака прекратилась",
                      f"Длительность {duration(ended - began)}" + (f", волн {len(waves)}" if len(waves) > 1 else "")
-                     + "".join(time.strftime(f, time.gmtime(t)) for f, t in ((" (%H:%M", began), ("–%H:%M UTC)", ended))),
+                     + f" ({self.show('%H:%M', began, ended)})",
                      f"Пик {least}{number(max(w['peak_mbps'] for w in waves), 1)} Мбит/с и "
                      f"{number(max(w['peak_pps'] for w in waves))} PPS, "
                      f"в среднем {least}{number(total['megabytes'] * 8 / max(1, sum(w['end'] - w['start'] for w in waves)), 1)} Мбит/с, "
@@ -201,7 +223,7 @@ def explain(error):
 
 
 class Telegram:
-    def __init__(self, token, chat=None, name="", username="", title="", topic=None):
+    def __init__(self, token, chat=None, name="", username="", title="", topic=None, zone="UTC"):
         # Also keeps a malformed token out of the URL and of error messages.
         if not isinstance(token, str) or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
             raise ValueError("telegram.json: wrong token format")
@@ -213,6 +235,7 @@ class Telegram:
         self.token, self.chat, self.topic, self.name = token, chat, topic, str(name)
         # Of the bot and of the chat, known when it was connected from the panel.
         self.username, self.title = str(username), str(title)
+        self.zone = find_zone(zone)
         self.queue = Queue(maxsize=100)
         self.error = None
         self.attempts = 0
@@ -230,13 +253,14 @@ class Telegram:
         if not isinstance(config, dict):
             raise ValueError("telegram.json: expected an object")
         return cls(config.get("token"), config.get("chat_id"), config.get("name", ""),
-                   config.get("bot", ""), config.get("chat", ""), config.get("message_thread_id"))
+                   config.get("bot", ""), config.get("chat", ""), config.get("message_thread_id"),
+                   config.get("timezone", "UTC"))
 
     def save(self, path):
         tmp = path.with_suffix(".tmp")
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as file:
             json.dump(dict(token=self.token, chat_id=self.chat, message_thread_id=self.topic, name=self.name,
-                           bot=self.username, chat=self.title), file)
+                           bot=self.username, chat=self.title, timezone=str(self.zone)), file)
         tmp.replace(path)
 
     def call(self, method, **params):
@@ -258,6 +282,9 @@ class Telegram:
                 failure.delay = min(delay, 3600)
                 raise failure from None
             raise Rejected(text) from None
+
+    def show(self, form, *moments):
+        return clock(self.zone, form, *moments)
 
     def deliver(self, text):
         topic = {} if self.topic is None else dict(message_thread_id=self.topic)
@@ -287,7 +314,7 @@ class Telegram:
         delay = 5
         while not self.closed.is_set():
             age = time.time() - created
-            late = "" if age < 60 else f"\n(сообщение от {time.strftime('%d.%m %H:%M', time.gmtime(created))} UTC)"
+            late = "" if age < 60 else f"\n(сообщение от {self.show('%d.%m %H:%M', created)})"
             try:
                 self.deliver(text + late)
                 self.error = None
@@ -357,13 +384,13 @@ class Connection:
         with self.lock:
             bot, new = self.bot, self.pending
             return dict(fixed=self.fixed, connected=bool(bot), bot=bot and bot.username, chat=bot and bot.title,
-                        name=bot.name if bot else "", error=bot.error if bot else self.error,
-                        attempts=bot.attempts if bot else 0, failure=self.failure,
+                        name=bot.name if bot else "", timezone=str(bot.zone) if bot else "UTC",
+                        error=bot.error if bot else self.error, attempts=bot.attempts if bot else 0, failure=self.failure,
                         pending=new and dict(bot=new["bot"].username, code=new["code"], error=new["error"],
                                              left=max(0, new["until"] - time.time())))
 
     def ask(self, body):
-        """A request of the panel: a new bot, its name, a test message, giving up or turning off."""
+        """A request of the panel: a new bot, its name and time zone, a test message, giving up or turning off."""
         try:
             request = json.loads(body)
         except RecursionError:
@@ -377,19 +404,20 @@ class Connection:
                 self.bot.send("Проверка уведомлений мониторинга")
             elif self.fixed:
                 return False
-            elif action == {"token", "name"}:
+            elif action == {"token", "name", "timezone"}:
                 self.failure = None
-                self.pending = dict(bot=Telegram(request["token"], name=name), code=secrets.token_hex(4),
-                                    until=time.time() + LINK, error=None)
+                self.pending = dict(bot=Telegram(request["token"], name=name, zone=request["timezone"]),
+                                    code=secrets.token_hex(4), until=time.time() + LINK, error=None)
                 threading.Thread(target=self.link, args=(self.pending,), daemon=True).start()
             elif action == {"cancel"}:
                 self.pending = self.failure = None
-            elif action == {"name"} and self.bot:
-                before, self.bot.name = self.bot.name, name
+            elif action == {"name", "timezone"} and self.bot:
+                before = self.bot.name, self.bot.zone
+                self.bot.name, self.bot.zone = name, find_zone(request["timezone"])
                 try:
                     self.bot.save(self.own)
                 except OSError:
-                    self.bot.name = before
+                    self.bot.name, self.bot.zone = before
                     raise
             elif action == {"remove"}:
                 self.own.unlink(missing_ok=True)

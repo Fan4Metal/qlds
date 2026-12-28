@@ -473,8 +473,9 @@
       <li>Скопируйте токен из его ответа и вставьте сюда. Один бот подходит для нескольких хостов с такой панелью.</li>
     </ol>
     <div class="fields">
-      <label id="botTokenField"><span>Токен бота</span><input id="botToken" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100"><small id="botHint" class="warn"></small></label>
+      <label id="botTokenField" class="whole"><span>Токен бота</span><input id="botToken" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100"><small id="botHint" class="warn"></small></label>
       <label id="botNameField"><span>Имя хоста в сообщениях</span><input id="botName" autocomplete="off" maxlength="40"><small>Необязательно, помогает различать хосты</small></label>
+      <label id="botZoneField"><span>Часовой пояс</span><select id="botZone" translate="no"></select><small>Для времени в сообщениях</small></label>
     </div>
     <div class="actions">
       <button id="botSave">Подключить</button><button type="button" id="botTest">Проверить</button><button type="button" id="botRemove">Отключить</button>

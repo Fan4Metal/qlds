@@ -16,9 +16,10 @@ from urllib.error import HTTPError, URLError
 import geography
 import bootstrap
 import gzip
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 import re
+import zoneinfo
 import health
 import history
 import monitor
@@ -816,6 +817,38 @@ class MonitorTests(unittest.TestCase):
             "Отброшено 90,0% пакетов, банов 16", "Откуда: 🇧🇷 BR 75%, неизвестно 12%, 🇮🇳 IN 12%",
             "Больше всего: Belém 4"])
 
+    def test_time_zone_of_the_messages(self):
+        def zone(hours):
+            return timezone(timedelta(hours=hours))
+        for hours, text in ((0, "10:00–10:30 UTC"), (3, "13:00–13:30 UTC+3"), (5.75, "15:45–16:15 UTC+5:45"),
+                            (-3.5, "06:30–07:00 UTC-3:30")):
+            self.assertEqual(notify.clock(zone(hours), "%H:%M", 36000, 37800), text)
+        self.assertEqual(notify.clock(zone(15), "%d.%m %H:%M", 36000), "02.01 01:00 UTC+15")
+
+        bot, sent = notify.Telegram("1:a", 5), []
+        alerts = notify.Alerts(sent.append, 3, bot.show)
+        wave = dict(start=36000, end=36060, peak_mbps=1200, peak_pps=90000, packets=1000, dropped=900, bans=8,
+                    megabytes=500, partial=False, dry_run=False)
+        alerts.check(36003, wave, [])
+        # Changed in the panel while the attack goes on.
+        bot.zone = zone(3)
+        alerts.check(36210, None, [])
+        self.assertIn("(13:00–13:01 UTC+3)", sent[1])
+        with patch.object(bot, "deliver") as deliver, patch.object(notify.time, "time", return_value=36100):
+            bot.process(36000, "text", None)
+        deliver.assert_called_once_with("text\n(сообщение от 01.01 13:00 UTC+3)")
+
+    @unittest.skipUnless(zoneinfo.available_timezones(), "needs the tzdata package")
+    def test_time_zone_by_name(self):
+        path = self.root / "telegram.json"
+        # The last one is an old name that a browser may still use.
+        for name in ("UTC", "Europe/Moscow", "Asia/Calcutta"):
+            notify.Telegram("1:a", 5, zone=name).save(path)
+            self.assertEqual(str(notify.Telegram.load(path).zone), name)
+        # Daylight saving time.
+        berlin = notify.Telegram("1:a", zone="Europe/Berlin")
+        self.assertEqual([berlin.show("%H:%M", t) for t in (1767225600, 1782864000)], ["01:00 UTC+1", "02:00 UTC+2"])
+
     def test_course_of_an_attack(self):
         d = monitor.Detector(20, 20000, self.archive)
         for i in range(1000):
@@ -963,7 +996,9 @@ class MonitorTests(unittest.TestCase):
         path = self.root / "telegram.json"
         self.assertIsNone(notify.Telegram.load(path))
         for bad in ("{", "[]", "{}", '{"token": "1:a b"}', '{"token": "1:a", "chat_id": "x y"}',
-                    '{"token": "1:a", "chat_id": 5, "message_thread_id": "7"}'):
+                    '{"token": "1:a", "chat_id": 5, "message_thread_id": "7"}',
+                    '{"token": "1:a", "timezone": "Mars/Base"}', '{"token": "1:a", "timezone": "../x"}',
+                    '{"token": "1:a", "timezone": 3}'):
             path.write_text(bad)
             with self.assertRaises(ValueError):
                 notify.Telegram.load(path)
@@ -1028,16 +1063,17 @@ class MonitorTests(unittest.TestCase):
             env["wsgi.input"] = io.BytesIO(body)
             answer = app({**env, **extra}, lambda status, headers: statuses.append(status[:3]))
             return statuses[0] if method == "POST" else json.loads(answer[0])
-        good = '{"token": "1:SECRET", "name": " Мой  хост "}'
+        good = '{"token": "1:SECRET", "name": " Мой  хост ", "timezone": "UTC"}'
         for refused in (dict(HTTP_AUTHORIZATION=""), dict(HTTP_X_PANEL=""), dict(HTTP_SEC_FETCH_SITE="cross-site")):
             self.assertIn(post(good, **refused), ("401", "403"))
-        for body in ("", "[]", "{}x", '{"token": "a/b", "name": ""}', '{"token": 5, "name": ""}', '{"token": true, "name": ""}'):
+        for body in ("", "[]", "{}x", *('{"token": %s, "name": "", "timezone": "%s"}' % pair for pair in (
+                ('"a/b"', "UTC"), ("5", "UTC"), ("true", "UTC"), ('"1:a"', "Mars/Base")))):
             self.assertEqual(post(body), "400", body)
-        for body in ("{}", '{"test": true}', '{"name": "x"}', '{"other": true}'):
+        for body in ("{}", '{"test": true}', '{"name": "x", "timezone": "UTC"}', '{"name": "x"}', '{"other": true}'):
             self.assertEqual(post(body), "404", body)
         self.assertFalse(connection.state()["pending"])
 
-        self.assertEqual(post('{"token": "1:BAD", "name": ""}'), "204")
+        self.assertEqual(post('{"token": "1:BAD", "name": "", "timezone": "UTC"}'), "204")
         wait(lambda: connection.state()["failure"] == "Unauthorized")
         self.assertEqual(post(good), "204")
         wait(lambda: connection.state()["pending"]["bot"])
@@ -1058,7 +1094,13 @@ class MonitorTests(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(own.stat().st_mode & 0o777, 0o600)
 
-        self.assertEqual((post('{"name": "ql4"}'), post('{"test": true}')), ("204", "204"))
+        self.assertEqual(post('{"name": "x", "timezone": "Mars/Base"}'), "400")
+        with patch.object(notify, "ZoneInfo", lambda name: timezone(timedelta(hours=3), name)):
+            self.assertEqual(post('{"name": "ql4", "timezone": "Europe/Moscow"}'), "204")
+            self.assertEqual(json.loads(own.read_text(encoding="utf-8"))["timezone"], "Europe/Moscow")
+            self.assertEqual((connect().state()["timezone"], connection.state()["timezone"]), ("Europe/Moscow",) * 2)
+        self.assertEqual(post('{"name": "ql4", "timezone": "UTC"}'), "204")
+        self.assertEqual(post('{"test": true}'), "204")
         wait(lambda: len(sent) == 2)
         self.assertEqual(sent[1], (-100, "ql4: Проверка уведомлений мониторинга"))
         # Survives a restart, and a file made on the host comes before it.
@@ -1066,7 +1108,7 @@ class MonitorTests(unittest.TestCase):
         host.write_text('{"token": "2:HOST", "chat_id": 7}')
         fixed = connect()
         self.assertTrue(fixed.state()["fixed"])
-        self.assertEqual([fixed.ask(body) for body in (good, '{"name": "x"}', '{"remove": true}', '{"test": true}')],
+        self.assertEqual([fixed.ask(body) for body in (good, '{"name": "x", "timezone": "UTC"}', '{"remove": true}', '{"test": true}')],
                          [False, False, False, True])
         self.assertTrue(own.exists())
 

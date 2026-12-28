@@ -22,12 +22,28 @@ function botNote(text, warn = false) {
 const botToken = () => $("botToken").value.trim();
 const botName = () => $("botName").value.trim().replace(/\s+/g, " ");
 
+// Every time zone known to the browser, its own and the one in use come first.
+function botZones(current) {
+  const own = Intl.DateTimeFormat().resolvedOptions().timeZone, chosen = current ?? own;
+  const offset = zone => {
+    try {
+      return new Intl.DateTimeFormat("en", {timeZone:zone, timeZoneName:"shortOffset"}).formatToParts()
+        .find(part => part.type === "timeZoneName").value.replace("GMT", "UTC");
+    } catch { return ""; }
+  };
+  const zones = new Set([chosen, own, "UTC", ...Intl.supportedValuesOf("timeZone")]);
+  $("botZone").replaceChildren(...[...zones].map(zone =>
+    new Option(zone === "UTC" ? zone : `${zone.replaceAll("_", " ")} (${offset(zone)})`, zone)));
+  $("botZone").value = chosen;
+}
+
 function botCheck() {
   if (!botState) return;
   const token = botToken(), good = /^\d+:[\w-]{30,}$/.test(token);
   show("botHint", token && !good ? tr("Токен выглядит как 123456789:AAE…, скопируйте его целиком") : "");
   $("botToken").setAttribute("aria-invalid", String(!!token && !good));
-  $("botSave").disabled = botState.connected ? botName() === botState.name : !good;
+  $("botSave").disabled = botState.connected ?
+    botName() === botState.name && $("botZone").value === botState.timezone : !good;
 }
 
 function botShow() {
@@ -35,10 +51,10 @@ function botShow() {
   $("botFixed").hidden = !fixed;
   $("botForm").hidden = !!pending || (fixed && !connected);
   $("botSteps").hidden = $("botTokenField").hidden = fixed || connected;
-  $("botNameField").hidden = $("botSave").hidden = fixed;
+  $("botNameField").hidden = $("botZoneField").hidden = $("botSave").hidden = fixed;
   $("botTest").hidden = !connected;
   $("botRemove").hidden = !connected || fixed;
-  show("botSave", connected ? tr("Сохранить имя") : tr("Подключить"));
+  show("botSave", connected ? tr("Сохранить") : tr("Подключить"));
   show("botNow", !connected || pending ? "" : bot ? tr`Подключён @${bot}, сообщения идут в чат «${chat}».` : tr("Бот подключён."));
   show("botError", pending ? "" : failure === "expired" ? tr("Время вышло, бот не дождался команды. Подключите его ещё раз.") :
     failure ? tr("Бот не подключён: ") + failure : error ? tr("Последняя ошибка: ") + error : "");
@@ -69,8 +85,10 @@ async function botLoad() {
     const before = botState;
     botState = await res.json();
     // Keep what is being typed.
-    if (!before || before.name !== botState.name || before.connected !== botState.connected) {
-      if (!before || botState.connected) $("botName").value = botState.name;
+    if (!before || botState.connected && ["name", "timezone", "connected"].some(key => before[key] !== botState[key])) {
+      $("botName").value = botState.name;
+      // For a new bot suggest the time zone of the browser.
+      botZones(botState.connected ? botState.timezone : null);
     }
     if (before?.pending && botState.connected && !botState.pending && !botState.failure) botNote(tr("Готово, бот подключён"));
     botShow();
@@ -88,7 +106,7 @@ async function botSend(request) {
     const res = await command("telegram", JSON.stringify(request));
     if (!res.ok) throw Error(res.status);
     if (request.token) $("botToken").value = "";
-    if ("name" in request && !request.token) botNote(tr("Имя сохранено"));
+    if ("name" in request && !request.token) botNote(tr("Настройки сохранены"));
   } catch {
     botTested = null;
     botNote(tr("Не удалось выполнить запрос"), true);
@@ -107,11 +125,12 @@ $("botOpen").onclick = () => {
   botLoad();
 };
 $("botClose").onclick = () => botView.close();
-$("botToken").oninput = $("botName").oninput = botCheck;
+$("botToken").oninput = $("botName").oninput = $("botZone").oninput = botCheck;
 $("botForm").onsubmit = ev => {
   ev.preventDefault();
   if ($("botSave").disabled || $("botSave").hidden) return;
-  botSend(botState.connected ? {name:botName()} : {token:botToken(), name:botName()});
+  const settings = {name:botName(), timezone:$("botZone").value};
+  botSend(botState.connected ? settings : {token:botToken(), ...settings});
 };
 $("botTest").onclick = () => {
   const before = botState.attempts;

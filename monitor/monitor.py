@@ -422,7 +422,7 @@ class Monitor:
         """Send the messages with this bot from now on, None turns them off."""
         with self.lock:
             self.telegram, self.telegram_error = bot, error
-            self.alerts = Alerts(bot.send, self.lost) if bot else None
+            self.alerts = Alerts(bot.send, self.lost, bot.show) if bot else None
 
     def unban(self, ip):
         """Ask the filter to lift a ban. It checks the request itself."""
