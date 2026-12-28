@@ -794,11 +794,11 @@ class MonitorTests(unittest.TestCase):
         alerts.check(1065, second, [])
         alerts.check(1189, None, [])
         self.assertEqual(len(sent), 1)
-        self.assertIn("1 234,5 Мбит/с", sent[0])
+        self.assertIn("до <b>1 234 Мбит/с</b>, 90 000 PPS", sent[0])
         alerts.check(1190, None, [])
         alerts.check(1300, None, [])
         self.assertEqual(len(sent), 2)
-        for part in ("1 мин, волн 2", "2 000,0 Мбит/с", "90,0%", "банов 8"):
+        for part in ("1 мин, волн 2", "2 000 Мбит/с", "90,0%", "Банов: 8"):
             self.assertIn(part, sent[1])
         alerts.check(2000, dict(wave(2000), interrupted=True), [])
         alerts.check(2200, None, [])
@@ -816,9 +816,9 @@ class MonitorTests(unittest.TestCase):
         alerts.check(36065, second, [])
         alerts.check(36210, None, [])
         self.assertEqual(sent[1].split("\n"), [
-            "✅ Атака прекратилась", "Длительность 2 мин, волн 2 (10:00–10:01 UTC)",
-            "Пик 1 200,0 Мбит/с и 90 000 PPS, в среднем 200,0 Мбит/с, всего 1 000 МБ",
-            "Отброшено 90,0% пакетов, банов 16", "Откуда: 🇧🇷 BR 75%, неизвестно 12%, 🇮🇳 IN 12%",
+            "✅ <b>Атака прекратилась</b>", "10:00–10:01 UTC, 2 мин, волн 2", "",
+            "Пик: <b>1 200 Мбит/с</b>, 90 000 PPS", "В среднем: 200 Мбит/с", "Объём: 1,0 ГБ",
+            "Отброшено: <b>90,0%</b> пакетов", "Банов: 16", "", "Откуда: 🇧🇷 BR 75%, неизвестно 12%, 🇮🇳 IN 12%",
             "Больше всего: Belém 4"])
 
     def test_time_zone_of_the_messages(self):
@@ -837,10 +837,10 @@ class MonitorTests(unittest.TestCase):
         # Changed in the panel while the attack goes on.
         bot.zone = zone(3)
         alerts.check(36210, None, [])
-        self.assertIn("(13:00–13:01 UTC+3)", sent[1])
+        self.assertIn("\n13:00–13:01 UTC+3, 1 мин\n", sent[1])
         with patch.object(bot, "deliver") as deliver, patch.object(notify.time, "time", return_value=36100):
             bot.process(36000, "text", None)
-        deliver.assert_called_once_with("text\n(сообщение от 01.01 13:00 UTC+3)")
+        deliver.assert_called_once_with("text\n\n<i>Сообщение от 01.01 13:00 UTC+3</i>")
 
     @unittest.skipUnless(zoneinfo.available_timezones(), "needs the tzdata package")
     def test_time_zone_by_name(self):
@@ -970,12 +970,12 @@ class MonitorTests(unittest.TestCase):
         alerts.check(1000, None, [on(1, 1000, 4), on(2, 1000)])
         alerts.check(1011, None, [off(1), off(2)])
         alerts.check(1012, None, [off(1), off(2)])
-        self.assertEqual(sent, ["🔴 S1 не отвечает. На сервере было людей: 4"])
+        self.assertEqual(sent, ["🔴 <b>S1</b> не отвечает. На сервере было людей: 4"])
         alerts.check(1060, None, [on(1, 1060), on(2, 1060)])
-        self.assertEqual(sent[1:], ["✅ S1 снова на связи, перерыв 1 мин"])
+        self.assertEqual(sent[1:], ["✅ <b>S1</b> снова на связи, перерыв 1 мин"])
         alerts.check(1361, None, [on(1, 1361), off(2)])
         alerts.check(1400, None, [on(1, 1400), off(2)])
-        self.assertEqual(sent[2:], ["🔴 S2 не отвечает уже 5 мин. Сервер был пуст"])
+        self.assertEqual(sent[2:], ["🔴 <b>S2</b> не отвечает уже 5 мин. Сервер был пуст"])
 
     def test_lost_players_message(self):
         sent = []
@@ -989,7 +989,7 @@ class MonitorTests(unittest.TestCase):
         alerts.check(1005, None, [three, game("Duel", (2, 1002, "timeout"), (5, 1004, "timeout"))])
         self.assertEqual(sent, [])
         alerts.check(1012, None, [])
-        self.assertEqual(sent, ["⚠️ Игроки теряют связь: 4 за минуту\nFFA 2, Duel 2"])
+        self.assertEqual(sent, ["⚠️ <b>Игроки теряют связь</b>: 4 за минуту\nFFA 2, Duel 2"])
         alerts.check(1100, None, [game("FFA", *((i, 1100, "timeout") for i in range(10, 20)))])
         alerts.check(1111, None, [])
         self.assertEqual(len(sent), 1)
@@ -1022,11 +1022,35 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(bot.error, "Unauthorized")
         self.assertNotIn("SECRET", str(logs.output))
         message = json.loads(post.call_args_list[2].args[0].data)
-        self.assertEqual((message["chat_id"], message["text"]), (-100, "ql4: text"))
+        self.assertEqual((message["chat_id"], message["text"]), (-100, "<b>ql4</b> · text"))
+        self.assertEqual(message["parse_mode"], "HTML")
         self.assertNotIn("message_thread_id", message)
         with patch.object(notify, "urlopen", side_effect=URLError("down")), self.assertLogs(level="WARNING"):
             bot.process(time.time() - notify.EXPIRE - 1, "old", delays.append)
         self.assertEqual(len(delays), 2)
+
+    def test_formatted_messages(self):
+        bot, sent = notify.Telegram("1:a", 5, name="A & <B>"), []
+        def call(method, **params):
+            sent.append(params)
+            if refusal and "parse_mode" in params:
+                raise notify.Rejected(refusal)
+        refusal = None
+        with patch.object(bot, "call", call):
+            bot.deliver(bot.signed("<b>Text</b>"))
+            self.assertEqual((sent[-1]["text"], sent[-1]["parse_mode"]), ("<b>A &amp; &lt;B&gt;</b> · <b>Text</b>", "HTML"))
+            # Too long to keep the tags whole.
+            bot.deliver("<b>" + "&amp;" * 5000 + "</b>")
+            self.assertEqual((sent[-1]["text"], "parse_mode" in sent[-1]), ("&" * 4000, False))
+            # A mistake in the tags must not lose the news.
+            refusal = "Bad Request: can't parse entities: Unsupported start tag"
+            with self.assertLogs(level="WARNING"):
+                bot.deliver(bot.signed("<b>Text</b>"))
+            self.assertEqual((sent[-1]["text"], "parse_mode" in sent[-1]), ("A & <B> · Text", False))
+            refusal = "Forbidden: bot was blocked by the user"
+            self.assertRaises(notify.Rejected, bot.deliver, "text")
+        wave = dict(self.wave(1), countries={"BR": 1}, cities=[("BR", "A<b>&", 1)])
+        self.assertIn("Больше всего: A&lt;b&gt;&amp; 1", self.ask("last", [wave]))
 
     def test_bot_connected_from_the_panel(self):
         def wait(ready):
@@ -1090,7 +1114,7 @@ class MonitorTests(unittest.TestCase):
         message(2, "/start 00000000 " + code, dict(id=1, first_name="Stranger"))
         message(3, "/start@ql_bot " + code, dict(id=-100, title="Админы"), "channel_post")
         wait(lambda: sent)
-        self.assertEqual(sent, [(-100, "Мой хост: ✅ Уведомления мониторинга подключены")])
+        self.assertEqual(sent, [(-100, "<b>Мой хост</b> · ✅ Уведомления мониторинга подключены")])
         state = connection.state()
         self.assertEqual((state["connected"], state["bot"], state["chat"], state["name"], state["pending"]),
                          (True, "ql_bot", "Админы", "Мой хост", None))
@@ -1111,7 +1135,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(post('{"name": "ql4", "timezone": "UTC", "commands": true, "digest": ""}'), "204")
         self.assertEqual(post('{"test": true}'), "204")
         wait(lambda: len(sent) == 2)
-        self.assertEqual(sent[1], (-100, "ql4: Проверка уведомлений мониторинга"))
+        self.assertEqual(sent[1], (-100, "<b>ql4</b> · Проверка уведомлений мониторинга"))
         # Survives a restart, and a file made on the host comes before it.
         self.assertEqual(connect().state()["chat"], "Админы")
         host.write_text('{"token": "2:HOST", "chat_id": 7}')
@@ -1171,27 +1195,30 @@ class MonitorTests(unittest.TestCase):
         return commands.answer(name, self.NOON, self.ZONE, list(incidents), status).split("\n")
 
     def test_commands_about_attacks(self):
-        self.assertEqual(self.ask("today"), ["Сегодня атак не было, 20.07 UTC+3"])
-        self.assertEqual(self.ask("week"), ["За 7 дней атак не было, 14.07–20.07 UTC+3"])
+        self.assertEqual(self.ask("today"), ["<b>Атаки за сегодня</b>", "20.07 UTC+3", "", "✅ Атак не было"])
+        self.assertEqual(self.ask("week"), ["<b>Атаки за 7 дней</b>", "14.07–20.07 UTC+3", "", "✅ Атак не было"])
         self.assertEqual(self.ask("last"), ["Записанных атак нет"])
         # Newest first, as the monitor keeps them. The day begins at midnight in UTC+3.
         incidents = [self.wave(.05, 3, 100, active=True), self.wave(1, 5, 700), self.wave(1.1, 5), self.wave(15.1, 20),
                      self.wave(15.5, 10), self.wave(24 * 6 + 15.1, 20, 900), self.wave(24 * 7 + 15, 20, 9000)]
         self.assertEqual(self.ask("today", incidents), [
-            "Атаки за сегодня, 20.07 UTC+3", "Всего 3, общая длительность 34 мин", "Пик 700,0 Мбит/с и 80 000 PPS",
-            "Отброшено 90,0% пакетов, банов 8", "",
-            "19.07 23:54–00:14, 20 мин, до 500,0 Мбит/с",
+            "<b>Атаки за сегодня</b>", "20.07 UTC+3", "", "Атак: <b>3</b>, всего 34 мин", "Пик: <b>700 Мбит/с</b>, 80 000 PPS",
+            "Отброшено: <b>90,0%</b> пакетов", "Банов: 8", "",
+            "<pre>Время              Мин  Мбит/с",
+            "19.07 23:54–00:14   20     500",
             # Two waves with a break of a minute are one attack.
-            "13:54–14:05, 11 мин, до 700,0 Мбит/с",
-            "14:57–сейчас, 3 мин, до 100,0 Мбит/с"])
+            "13:54–14:05         11     700",
+            "14:57–сейчас         3     100</pre>"])
         self.assertEqual(self.ask("week", incidents), [
-            "Атаки за 7 дней, 14.07–20.07 UTC+3", "Всего 5, общая длительность 1 ч 4 мин", "Пик 900,0 Мбит/с и 80 000 PPS",
-            "Отброшено 90,0% пакетов, банов 12", "", "вт 14.07: атак 1, 20 мин, до 900,0 Мбит/с", "ср 15.07: нет", "чт 16.07: нет",
-            "пт 17.07: нет", "сб 18.07: нет", "вс 19.07: атак 2, 30 мин, до 500,0 Мбит/с", "пн 20.07: атак 2, 14 мин, до 700,0 Мбит/с"])
+            "<b>Атаки за 7 дней</b>", "14.07–20.07 UTC+3", "", "Атак: <b>5</b>, всего 1 ч 4 мин", "Пик: <b>900 Мбит/с</b>, 80 000 PPS",
+            "Отброшено: <b>90,0%</b> пакетов", "Банов: 12", "",
+            "<pre>День      Атак  Мин  Мбит/с",
+            "вт 14.07     1   20     900", "ср 15.07     —", "чт 16.07     —", "пт 17.07     —", "сб 18.07     —",
+            "вс 19.07     2   30     500", "пн 20.07     2   14     700</pre>"])
         self.assertEqual(self.ask("last", incidents[1:]), [
-            "Последняя атака, 20.07", "Длительность 11 мин, волн 2 (13:54–14:05 UTC+3)",
-            "Пик 700,0 Мбит/с и 80 000 PPS, в среднем 80,0 Мбит/с, всего 6 000 МБ", "Отброшено 90,0% пакетов, банов 4"])
-        self.assertEqual(self.ask("last", incidents)[0], "⚠️ Атака продолжается, 20.07")
+            "<b>Последняя атака</b>", "20.07, 13:54–14:05 UTC+3, 11 мин, волн 2", "", "Пик: <b>700 Мбит/с</b>, 80 000 PPS",
+            "В среднем: 80,0 Мбит/с", "Объём: 6,0 ГБ", "Отброшено: <b>90,0%</b> пакетов", "Банов: 4"])
+        self.assertEqual(self.ask("last", incidents)[0], "⚠️ <b>Атака продолжается</b>")
         partial = self.ask("today", [self.wave(1, partial=True)])
         self.assertNotIn("Отброшено", str(partial))
 
@@ -1215,22 +1242,23 @@ class MonitorTests(unittest.TestCase):
         xdp = {"pass": [2, 300], "drop": [30, 2700], "dry_run": False, "paused_until": self.NOON + 600}
         rows = self.ask("status", [self.wave(1)], xdp=xdp, servers=servers)
         self.assertEqual(rows, [
-            "Атаки нет", "Входящий трафик 32,0 Мбит/с и 3 000 PPS, отброшено 90,0% пакетов",
-            "Фильтр на паузе до 15:10 UTC+3, новые баны не ставятся", "", "🟢 FFA: людей 2, из них зрителей 1", "🟢 CA: пусто",
-            "🔴 Duel: не отвечает уже 2 мин", "⚪ TDM: остановлен", "🟡 New: перезапускается"])
+            "<b>Состояние</b>", "✅ Атаки нет", "", "Трафик: <b>32,0 Мбит/с</b>, 3 000 PPS", "Отброшено: 90,0% пакетов",
+            "Фильтр на паузе до 15:10 UTC+3, новые баны не ставятся", "",
+            "🟢 <b>FFA</b>: людей 2, из них зрителей 1", "🟢 <b>CA</b>: пусто", "🔴 <b>Duel</b>: не отвечает уже 2 мин",
+            "⚪ <b>TDM</b>: остановлен", "🟡 <b>New</b>: перезапускается"])
         self.assertEqual(self.ask("status", [self.wave(.1, 6, active=True)]), [
-            "⚠️ Возможная атака с 14:54 UTC+3, пик 500,0 Мбит/с и 80 000 PPS", "Нет данных фильтра"])
-        self.assertIn("Входящий трафик 2,0 Мбит/с и 300 PPS", self.ask("status", xdp=dict(xdp, drop=None)))
+            "<b>Состояние</b>", "⚠️ Возможная атака с 14:54 UTC+3", "Пик: <b>500 Мбит/с</b>, 80 000 PPS", "", "Нет данных фильтра"])
+        self.assertIn("Трафик: <b>2,0 Мбит/с</b>, 300 PPS", self.ask("status", xdp=dict(xdp, drop=None)))
         self.assertIn("не получает данные", self.ask("status", time=self.NOON - 60)[0])
         self.assertIn("только что запустилась", commands.answer("status", self.NOON, self.ZONE, [], {}))
-        self.assertEqual(len(self.ask("help")), 1 + len(commands.COMMANDS))
+        self.assertEqual(len(self.ask("help")), 2 + len(commands.COMMANDS))
         # With what the monitor really collects.
         t = time.time()
         (self.root / "eth0.json").write_text(json.dumps(sample(t)))
         self.panel.status = self.panel.collect(t)
         for name in commands.COMMANDS:
             self.assertTrue(self.panel.answer(name, self.ZONE), name)
-        self.assertIn("Входящий трафик 32,0 Мбит/с", self.panel.answer("status", self.ZONE))
+        self.assertIn("Трафик: <b>32,0 Мбит/с</b>", self.panel.answer("status", self.ZONE))
 
     def test_time_of_the_daily_summary(self):
         path, bot = self.root / "digest.json", notify.Telegram("1:a", 5, digest="09:00")
@@ -1270,9 +1298,9 @@ class MonitorTests(unittest.TestCase):
         with self.assertLogs(level="ERROR"):
             panel.daily(self.NOON)
         self.assertEqual(bot.queue.get_nowait()[1].split("\n"), [
-            "📊 Сводка за сутки, 19.07 15:00–20.07 15:00 UTC+3", "", "Атаки", "Всего 2, общая длительность 25 мин",
-            "Пик 500,0 Мбит/с и 80 000 PPS", "Отброшено 90,0% пакетов, банов 4", "",
-            "19.07 14:54–15:14, 20 мин, до 500,0 Мбит/с", "14:00–14:05, 5 мин, до 500,0 Мбит/с"])
+            "📊 <b>Сводка за сутки</b>", "19.07 15:00–20.07 15:00 UTC+3", "", "Атак: <b>2</b>, всего 25 мин",
+            "Пик: <b>500 Мбит/с</b>, 80 000 PPS", "Отброшено: <b>90,0%</b> пакетов", "Банов: 4", "",
+            "<pre>Время              Мин  Мбит/с", "19.07 14:54–15:14   20     500", "14:00–14:05          5     500</pre>"])
 
         minutes, journal = history.History(panel.minutes_path), health.Health(panel.health_path)
         self.addCleanup(minutes.db.close)
@@ -1291,11 +1319,11 @@ class MonitorTests(unittest.TestCase):
         panel.daily(self.NOON)
         panel.daily(self.NOON + 1)
         self.assertEqual(bot.queue.get_nowait()[1].split("\n"), [
-            "📊 Сводка за сутки, 19.07 15:00–20.07 15:00 UTC+3", "", "Атак не было", "Больше всего игроков: 18 в 22:00",
+            "📊 <b>Сводка за сутки</b>", "19.07 15:00–20.07 15:00 UTC+3", "", "✅ Атак не было", "", "Больше всего игроков: <b>18</b> в 22:00",
             "Потерь связи: 2", "Серверы замолкали при игроках: 1"])
         self.assertTrue(bot.queue.empty())
         quiet = commands.digest(self.NOON, self.ZONE, [], (0, self.NOON), (0, 0)).split("\n")
-        self.assertEqual(quiet[2:], ["Атак не было", "Игроков не было", "Потерь связи не было"])
+        self.assertEqual(quiet[3:], ["✅ Атак не было", "", "Игроков не было", "Потерь связи не было"])
 
     def test_commands_are_taken_from_the_chat_only(self):
         t = time.time()

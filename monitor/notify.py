@@ -1,8 +1,11 @@
-"""Optional Telegram notifications. Messages carry no nicknames, IPs or Steam IDs."""
+"""Optional Telegram notifications. Messages carry no nicknames, IPs or Steam IDs.
+
+The texts are HTML of Telegram: what comes from outside goes through escape()."""
 from collections import Counter, deque
 from contextlib import suppress
 from datetime import datetime, timezone
 from functools import partial
+from html import escape, unescape
 from http.client import HTTPSConnection
 import json
 import logging
@@ -39,6 +42,19 @@ SETTINGS = {"name", "timezone", "commands", "digest"}
 
 def number(value, digits=0):
     return f"{value:,.{digits}f}".replace(",", " ").replace(".", ",")
+
+
+def rate(mbps):
+    """Without digits that tell nothing."""
+    return number(mbps, 0 if mbps >= 100 else 1 if mbps >= 1 else 2)
+
+
+def volume(megabytes):
+    return f"{number(megabytes / 1000, 1)} ГБ" if megabytes >= 1000 else f"{number(megabytes)} МБ"
+
+
+def plain(text):
+    return unescape(re.sub(r"</?[a-z]+>", "", text))
 
 
 def duration(seconds):
@@ -80,35 +96,36 @@ def shares(counts, total, limit):
 
 
 def peak(waves):
-    return f"{number(max(w['peak_mbps'] for w in waves), 1)} Мбит/с и {number(max(w['peak_pps'] for w in waves))} PPS"
+    return (f"<b>{rate(max(w['peak_mbps'] for w in waves))} Мбит/с</b>, "
+            f"{number(max(w['peak_pps'] for w in waves))} PPS")
 
 
 def dropped(waves):
-    """The line about the work of the filter, none if it did not count the packets all the time."""
+    """The lines about the work of the filter, none if it did not count the packets all the time."""
     packets = sum(w["packets"] for w in waves)
     if any(w["partial"] for w in waves) or not packets:
         return []
-    return [f"Отброшено {number(100 * sum(w['dropped'] for w in waves) / packets, 1)}% пакетов, "
-            f"банов {sum(w['bans'] for w in waves)}"]
+    return [f"Отброшено: <b>{number(100 * sum(w['dropped'] for w in waves) / packets, 1)}%</b> пакетов",
+            f"Банов: {number(sum(w['bans'] for w in waves))}"]
 
 
-def summary(waves, show):
+def summary(waves, show, date=""):
     """Lines about one attack. `show` formats moments like clock()."""
     least = "не менее " if any(w["partial"] for w in waves) else ""
     began, ended, megabytes = waves[0]["start"], waves[-1]["end"], sum(w["megabytes"] for w in waves)
-    lines = [f"Длительность {duration(ended - began)}" + (f", волн {len(waves)}" if len(waves) > 1 else "")
-             + f" ({show('%H:%M', began, ended)})",
-             f"Пик {least}{peak(waves)}, "
-             f"в среднем {least}{number(megabytes * 8 / max(1, sum(w['end'] - w['start'] for w in waves)), 1)} Мбит/с, "
-             f"всего {least}{number(megabytes)} МБ", *dropped(waves)]
+    lines = [f"{date}{show('%H:%M', began, ended)}, {duration(ended - began)}"
+             + (f", волн {len(waves)}" if len(waves) > 1 else ""), "",
+             f"Пик: {least}{peak(waves)}",
+             f"В среднем: {least}{rate(megabytes * 8 / max(1, sum(w['end'] - w['start'] for w in waves)))} Мбит/с",
+             f"Объём: {least}{volume(megabytes)}", *dropped(waves)]
     countries, cities = Counter(), Counter()
     for wave in waves:
         countries.update({flag(country): n for country, n in wave.get("countries", {}).items()})
         cities.update({city: n for _, city, n in wave.get("cities", ()) if city})
     if countries:
-        lines.append(f"Откуда: {shares(countries, sum(countries.values()), 5)}")
+        lines += ["", f"Откуда: {escape(shares(countries, sum(countries.values()), 5), quote=False)}"]
         if cities:
-            lines.append("Больше всего: " + ", ".join(f"{city} {n}" for city, n in cities.most_common(4)))
+            lines.append("Больше всего: " + ", ".join(f"{escape(city, quote=False)} {n}" for city, n in cities.most_common(4)))
     return lines
 
 
@@ -180,12 +197,11 @@ class Alerts:
             if first or self.waves[-1] is not attack:
                 self.waves.append(attack)
             if first:
-                yield (f"⚠️ Возможная DDoS-атака\nСейчас до {number(attack['peak_mbps'], 1)} Мбит/с и "
-                       f"{number(attack['peak_pps'])} PPS"
+                yield (f"⚠️ <b>Возможная DDoS-атака</b>\nСейчас до {peak([attack])}"
                        + ("\nФильтр в режиме симуляции, трафик не блокируется" if attack["dry_run"] else ""))
         elif self.waves and now - self.waves[-1]["end"] >= QUIET:
             waves, self.waves = self.waves, []
-            title = "Данные фильтра пропали во время атаки" if waves[-1].get("interrupted") else "✅ Атака прекратилась"
+            title = "Данные фильтра пропали во время атаки" if waves[-1].get("interrupted") else "✅ <b>Атака прекратилась</b>"
             yield "\n".join([title, *summary(waves, self.show)])
 
     def _servers(self, now, servers):
@@ -195,7 +211,7 @@ class Alerts:
             if server["online"]:
                 self.seen[port] = server["time"], len(server["players"])
                 if port in self.down:
-                    yield f"✅ {name} снова на связи, перерыв {duration(server['time'] - self.down.pop(port))}"
+                    yield f"✅ <b>{name}</b> снова на связи, перерыв {duration(server['time'] - self.down.pop(port))}"
             elif control.get("stopped"):
                 self.seen.pop(port, None)
             elif control.get("expected"):
@@ -205,10 +221,10 @@ class Alerts:
                 stamp, players = self.seen[port]
                 if players:
                     self.down[port] = stamp
-                    yield f"🔴 {name} не отвечает. На сервере было людей: {players}"
+                    yield f"🔴 <b>{name}</b> не отвечает. На сервере было людей: {players}"
                 elif now - stamp >= EMPTY_SILENCE:
                     self.down[port] = stamp
-                    yield f"🔴 {name} не отвечает уже {duration(now - stamp)}. Сервер был пуст"
+                    yield f"🔴 <b>{name}</b> не отвечает уже {duration(now - stamp)}. Сервер был пуст"
 
     def _lost(self, now, servers):
         for server in servers:
@@ -225,7 +241,7 @@ class Alerts:
         elif now >= self.lost_due:
             self.lost_due, self.lost_retry = None, now + LOST_PAUSE
             counts = Counter(name for _, name in self.lost.values())
-            yield (f"⚠️ Игроки теряют связь: {sum(counts.values())} за минуту\n"
+            yield (f"⚠️ <b>Игроки теряют связь</b>: {sum(counts.values())} за минуту\n"
                    + ", ".join(f"{name} {n}" for name, n in counts.most_common())
                    + ("\nСовпало с возможной атакой" if self.waves else ""))
 
@@ -352,14 +368,27 @@ class Telegram:
     def show(self, form, *moments):
         return clock(self.zone, form, *moments)
 
+    def signed(self, text):
+        return f"<b>{escape(self.name, quote=False)}</b> · {text}" if self.name else text
+
     def deliver(self, text):
-        topic = {} if self.topic is None else dict(message_thread_id=self.topic)
-        self.call("sendMessage", chat_id=self.chat, text=text[:4000],
-                  link_preview_options={"is_disabled": True}, **topic)
+        params = dict(chat_id=self.chat, link_preview_options={"is_disabled": True})
+        if self.topic is not None:
+            params["message_thread_id"] = self.topic
+        # Cutting a long text could break its tags.
+        if len(text) <= 4000:
+            try:
+                return self.call("sendMessage", text=text, parse_mode="HTML", **params)
+            except Rejected as error:
+                # The news matters more than its look.
+                if "parse entities" not in str(error):
+                    raise
+                logging.warning("Telegram cannot read a text: %s", error)
+        return self.call("sendMessage", text=plain(text)[:4000], **params)
 
     def send(self, text):
         try:
-            self.queue.put_nowait((time.time(), f"{self.name}: {text}" if self.name else text))
+            self.queue.put_nowait((time.time(), self.signed(text)))
         except Full:
             logging.warning("Telegram queue is full, message dropped")
 
@@ -380,7 +409,7 @@ class Telegram:
         delay = 5
         while not self.closed.is_set():
             age = time.time() - created
-            late = "" if age < 60 else f"\n(сообщение от {self.show('%d.%m %H:%M', created)})"
+            late = "" if age < 60 else f"\n\n<i>Сообщение от {self.show('%d.%m %H:%M', created)}</i>"
             try:
                 self.deliver(text + late)
                 self.error = None
@@ -562,7 +591,7 @@ def main(path):
             for (chat, topic), title in chats.items():
                 print(f"chat_id {chat}  " + (f"message_thread_id {topic}  " if topic else "") + title)
             return None if chats else "Чатов нет. Напишите боту /start и повторите команду"
-        bot.deliver((f"{bot.name}: " if bot.name else "") + "Проверка уведомлений мониторинга")
+        bot.deliver(bot.signed("Проверка уведомлений мониторинга"))
     except (ValueError, Rejected, OSError) as error:
         return f"Ошибка: {getattr(error, 'reason', error)}"
     print("Сообщение отправлено")

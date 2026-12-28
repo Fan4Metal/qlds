@@ -1,12 +1,13 @@
 """Commands of the Telegram bot and its daily summary. The texts carry no nicknames, IPs or Steam IDs."""
 from contextlib import suppress
 from datetime import datetime, timedelta
+from functools import partial
 import json
 import logging
 import re
 import time
 
-from notify import QUIET, Rejected, clock, dropped, duration, explain, number, peak, place, summary
+from notify import QUIET, Rejected, clock, dropped, duration, explain, number, peak, place, rate, summary
 
 COMMANDS = {
     "today": "Атаки за сегодня",
@@ -54,60 +55,67 @@ def during(incidents, since, until=float("inf")):
 
 def totals(attacks):
     waves = [wave for attack in attacks for wave in attack]
-    return [f"Всего {len(attacks)}, общая длительность {duration(sum(map(length, attacks)))}",
-            f"Пик {peak(waves)}", *dropped(waves)]
+    return [f"Атак: <b>{len(attacks)}</b>, всего {duration(sum(map(length, attacks)))}",
+            f"Пик: {peak(waves)}", *dropped(waves)]
+
+
+def table(*rows):
+    """Aligned columns, the numbers to the right. Narrow enough for a phone."""
+    widths = [max(map(len, column)) for column in zip(*rows)]
+    return "<pre>" + "\n".join("  ".join([row[0].ljust(widths[0]), *(cell.rjust(width) for cell, width in zip(row[1:], widths[1:]))])
+                               .rstrip() for row in rows) + "</pre>"
+
+
+def figures(attacks):
+    """Cells of a table: how long the attacks lasted in minutes and the highest rate."""
+    return (number(max(1, sum(map(length, attacks)) / 60)), number(max(w["peak_mbps"] for waves in attacks for w in waves)))
 
 
 def listed(attacks, since, zone):
-    """A line about every attack, with the date if it began before `since`."""
+    """A table of attacks, with the date of one that began before `since`."""
     rows = []
     for waves in attacks[-ROWS:]:
         began = datetime.fromtimestamp(waves[0]["start"], zone)
         ended = datetime.fromtimestamp(waves[-1]["end"], zone)
-        rows.append(began.strftime("%H:%M" if began >= since else "%d.%m %H:%M")
-                    + ("–сейчас" if waves[-1].get("active") else f"–{ended:%H:%M}")
-                    + f", {duration(length(waves))}, до {number(max(w['peak_mbps'] for w in waves), 1)} Мбит/с")
-    if len(attacks) > ROWS:
-        rows.insert(0, f"Раньше ещё {len(attacks) - ROWS}")
-    return rows
+        rows.append((began.strftime("%H:%M" if began >= since else "%d.%m %H:%M")
+                     + ("–сейчас" if waves[-1].get("active") else f"–{ended:%H:%M}"), *figures([waves])))
+    earlier = [f"Раньше ещё {len(attacks) - ROWS}"] if len(attacks) > ROWS else []
+    return [*earlier, table(("Время", "Мин", "Мбит/с"), *rows)]
 
 
 def today(now, zone, incidents, status):
     since = midnight(now, zone)
     attacks, warning = during(incidents, since.timestamp())
-    date = clock(zone, "%d.%m", now)
+    title = ["<b>Атаки за сегодня</b>", clock(zone, "%d.%m", now), ""]
     if not attacks:
-        return f"Сегодня атак не было, {date}"
-    return "\n".join([f"Атаки за сегодня, {date}", *totals(attacks), "", *listed(attacks, since, zone), *warning])
+        return "\n".join([*title, "✅ Атак не было"])
+    return "\n".join([*title, *totals(attacks), "", *listed(attacks, since, zone), *warning])
 
 
 def week(now, zone, incidents, status):
     days = [midnight(now, zone, ago) for ago in range(6, -1, -1)]
     attacks, warning = during(incidents, days[0].timestamp())
-    dates = f"{days[0]:%d.%m}–{clock(zone, '%d.%m', now)}"
+    title = ["<b>Атаки за 7 дней</b>", f"{days[0]:%d.%m}–{clock(zone, '%d.%m', now)}", ""]
     if not attacks:
-        return f"За 7 дней атак не было, {dates}"
+        return "\n".join([*title, "✅ Атак не было"])
     rows = []
     for day, following in zip(days, [*days[1:], None]):
         # One that began before the first day belongs to it.
         found = [waves for waves in attacks
                  if (day is days[0] or waves[0]["start"] >= day.timestamp())
                  and (following is None or waves[0]["start"] < following.timestamp())]
-        rows.append(f"{WEEKDAYS[day.weekday()]} {day:%d.%m}: " + (
-            f"атак {len(found)}, {duration(sum(map(length, found)))}, "
-            f"до {number(max(w['peak_mbps'] for waves in found for w in waves), 1)} Мбит/с" if found else "нет"))
-    return "\n".join([f"Атаки за 7 дней, {dates}", *totals(attacks), "", *rows, *warning])
+        rows.append((f"{WEEKDAYS[day.weekday()]} {day:%d.%m}", *((str(len(found)), *figures(found)) if found else ("—", "", ""))))
+    return "\n".join([*title, *totals(attacks), "", table(("День", "Атак", "Мин", "Мбит/с"), *rows), *warning])
 
 
 def last(now, zone, incidents, status):
     if not incidents:
         return "Записанных атак нет"
     waves = group(incidents)[-1]
-    title = "⚠️ Атака продолжается" if waves[-1].get("active") else "Последняя атака"
-    lines = [f"{title}, {datetime.fromtimestamp(waves[0]['start'], zone):%d.%m}",
-             *summary(waves, lambda form, *moments: clock(zone, form, *moments))]
+    lines = ["⚠️ <b>Атака продолжается</b>" if waves[-1].get("active") else "<b>Последняя атака</b>",
+             *summary(waves, partial(clock, zone), f"{datetime.fromtimestamp(waves[0]['start'], zone):%d.%m}, ")]
     if waves[-1].get("interrupted"):
-        lines.append("Данные фильтра пропали во время атаки")
+        lines += ["", "Данные фильтра пропали во время атаки"]
     return "\n".join(lines)
 
 
@@ -116,31 +124,32 @@ def game(server, now):
     name, control, seen = server["name"], server.get("control") or {}, server.get("seen")
     if control.get("busy"):
         words = {"start": "запускается", "stop": "останавливается", "restart": "перезапускается"}
-        return f"🟡 {name}: {words[control['busy']]}"
+        return f"🟡 <b>{name}</b>: {words[control['busy']]}"
     if server["online"]:
         people = len(server["players"])
         watching = sum(player["team"] == "spectator" for player in server["players"])
-        return f"🟢 {name}: " + (f"людей {people}" if people else "пусто") + (f", из них зрителей {watching}" if watching else "")
+        return f"🟢 <b>{name}</b>: " + (f"людей {people}" if people else "пусто") + (f", из них зрителей {watching}" if watching else "")
     if control.get("state") == "missing" or not control.get("state") and (seen is None or now - seen > 86400):
         return None
     if control.get("stopped"):
-        return f"⚪ {name}: остановлен"
+        return f"⚪ <b>{name}</b>: остановлен"
     if control.get("expected"):
-        return f"🟡 {name}: запускается"
-    return f"🔴 {name}: не отвечает" + (f" уже {duration(now - seen)}" if seen is not None else "")
+        return f"🟡 <b>{name}</b>: запускается"
+    return f"🔴 <b>{name}</b>: не отвечает" + (f" уже {duration(now - seen)}" if seen is not None else "")
 
 
 def current(now, zone, incidents, status):
     if now - status["time"] > 10:
         return "⚠️ Панель не получает данные, причина есть в её журнале"
     waves = group(incidents)[-1] if incidents else None
-    lines = [f"⚠️ Возможная атака с {clock(zone, '%H:%M', waves[0]['start'])}, пик {peak(waves)}"
-             if waves and waves[-1].get("active") else "Атаки нет"]
+    lines = ["<b>Состояние</b>", *([f"⚠️ Возможная атака с {clock(zone, '%H:%M', waves[0]['start'])}", f"Пик: {peak(waves)}"]
+                                    if waves and waves[-1].get("active") else ["✅ Атаки нет"]), ""]
     xdp = status["xdp"]
     if xdp:
         mbps, pps = (passed + (drop or 0) for passed, drop in zip(xdp["pass"], xdp["drop"] or (0, 0)))
-        lines.append(f"Входящий трафик {number(mbps, 1)} Мбит/с и {number(pps)} PPS"
-                     + (f", отброшено {number(100 * xdp['drop'][1] / pps, 1)}% пакетов" if xdp["drop"] and pps else ""))
+        lines.append(f"Трафик: <b>{rate(mbps)} Мбит/с</b>, {number(pps)} PPS")
+        if xdp["drop"] and pps:
+            lines.append(f"Отброшено: {number(100 * xdp['drop'][1] / pps, 1)}% пакетов")
         if xdp["dry_run"]:
             lines.append("Фильтр в режиме симуляции, трафик не блокируется")
         if (xdp.get("paused_until") or 0) > now:
@@ -155,10 +164,10 @@ def digest(until, zone, incidents, online, troubles):
     with its time, `troubles` are lost connections and servers that fell silent, None if unknown."""
     since = day_before(until, zone)
     attacks, warning = during(incidents, since.timestamp(), until)
-    lines = [f"📊 Сводка за сутки, {clock(zone, '%d.%m %H:%M', since.timestamp(), until)}", ""]
-    lines += ["Атаки", *totals(attacks), "", *listed(attacks, since, zone), *warning, ""] if attacks else ["Атак не было"]
+    lines = ["📊 <b>Сводка за сутки</b>", clock(zone, "%d.%m %H:%M", since.timestamp(), until), ""]
+    lines += [*totals(attacks), "", *listed(attacks, since, zone), *warning, ""] if attacks else ["✅ Атак не было", ""]
     if online:
-        lines.append(f"Больше всего игроков: {online[0]} в {datetime.fromtimestamp(online[1], zone):%H:%M}"
+        lines.append(f"Больше всего игроков: <b>{online[0]}</b> в {datetime.fromtimestamp(online[1], zone):%H:%M}"
                      if online[0] else "Игроков не было")
     if troubles:
         lost, silent = troubles
@@ -214,7 +223,7 @@ class Schedule:
 def answer(name, now, zone, incidents, status):
     """The text for a command. `incidents` and `status` are those of the monitor."""
     if name not in COMMANDS:
-        return "\n".join(["Команды", *(f"/{command} — {text}" for command, text in COMMANDS.items())])
+        return "\n".join(["<b>Команды</b>", "", *(f"/{command} — {text}" for command, text in COMMANDS.items())])
     if not status:
         return "Панель только что запустилась, повторите через несколько секунд"
     return dict(today=today, week=week, last=last, status=current)[name](now, zone, incidents, status)
