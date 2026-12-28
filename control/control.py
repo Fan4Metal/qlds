@@ -8,6 +8,9 @@ publishes their state next to the socket. "create 27962 {...}" first writes secr
 for a server that has none, from the form of the panel and, if asked, the settings of
 another server. The panel gets the names in these files, but never the passwords.
 
+When a server crashes, the end of its log is saved to crashes/ in the project: the log
+that Docker keeps is lost as soon as the container is created again.
+
     sudo python3 control/control.py install     # start now and at every boot
     sudo python3 control/control.py status
     sudo python3 control/control.py uninstall   # the panel loses the buttons
@@ -52,6 +55,16 @@ TEXT_LENGTH = 64
 FORBIDDEN = set('"\\;')
 # The first start of a server may download the image and the maps.
 COMPOSE_TIMEOUT = 3600
+# The logs of crashes, inside the project.
+CRASHES = "crashes"
+CRASH_LINES = 5000
+CRASH_FILES = 50
+# A server that cannot start crashes over and over, Docker waits up to a minute between
+# the attempts. Only the first crash of such a row is saved.
+CRASH_ROW = 120
+RETRY = 5
+# The game writes the rcon and stats passwords to its log.
+SECRET_LINE = re.compile(r"zauth|password", re.I)
 
 
 class DockerError(Exception):
@@ -65,7 +78,7 @@ class DockerConnection(HTTPConnection):
         self.sock.connect("/var/run/docker.sock")
 
 
-def docker(method, path, body=None, timeout=60):
+def docker(method, path, body=None, timeout=60, raw=False):
     """One request to the Docker API, much cheaper than starting the docker command."""
     connection = DockerConnection("docker", timeout=timeout)
     try:
@@ -79,6 +92,8 @@ def docker(method, path, body=None, timeout=60):
             except (ValueError, KeyError, TypeError):
                 text = f"HTTP {response.status}"
             raise DockerError(text)
+        if raw:
+            return text
         return json.loads(text) if text else None
     except (OSError, HTTPException, ValueError) as error:
         raise DockerError(f"Docker is unavailable: {error}") from None
@@ -256,6 +271,125 @@ def perform(action, port, form=None):
     docker("POST", f"{path}/{action}")
 
 
+def docker_time(nanoseconds):
+    return f"{nanoseconds // 10**9}.{nanoseconds % 10**9:09d}"
+
+
+def docker_events(since):
+    """Ends of the game servers as they happen, beginning with those after `since`."""
+    filters = {"type": ["container"], "event": ["kill", "die"],
+               "label": [f"com.docker.compose.project.working_dir={PROJECT}", "com.docker.compose.oneoff=False"]}
+    # Hours may pass between two events.
+    connection = DockerConnection("docker", timeout=None)
+    try:
+        connection.request("GET", f"/events?since={docker_time(since)}&filters=" + quote(json.dumps(filters)))
+        response = connection.getresponse()
+        if response.status >= 400:
+            raise DockerError(f"HTTP {response.status}")
+        while True:
+            event = response.readline()
+            if not event:
+                return
+            yield json.loads(event)
+    except (OSError, HTTPException, ValueError) as error:
+        raise DockerError(f"Docker is unavailable: {error}") from None
+    finally:
+        connection.close()
+
+
+def log_text(data):
+    """The text of a log from the Docker API: each piece has a header of 8 bytes with its size."""
+    pieces, start = [], 0
+    while start + 8 <= len(data):
+        end = start + 8 + int.from_bytes(data[start + 4:start + 8], "big")
+        pieces.append(data[start + 8:end])
+        start = end
+    return b"".join(pieces).decode("utf-8", "replace")
+
+
+def without_passwords(text, service):
+    config = read_settings(PROJECT / FOLDER / service / "secret.cfg") or ""
+    lines = ["[a line with a password was here]" if SECRET_LINE.search(row) else row for row in text.splitlines()]
+    text = "\n".join(lines) + "\n"
+    for cvar in PASSWORDS.values():
+        value = get(config, cvar)
+        if value:
+            text = text.replace(value, "***")
+    return text
+
+
+def save_crash(container, service, code, moment):
+    """The end of the log of a crashed server, up to the crash. `moment` is in nanoseconds."""
+    # Docker has started the server again by now, the new lines are not needed.
+    query = f"stdout=1&stderr=1&timestamps=1&tail={CRASH_LINES}&until={docker_time(moment)}"
+    text = without_passwords(log_text(docker("GET", f"/containers/{container}/logs?{query}", raw=True)), service)
+    folder = PROJECT / CRASHES
+    when = time.gmtime(moment // 10**9)
+    path = folder / f"{time.strftime('%Y%m%dT%H%M%SZ', when)}-{service}.log"
+    header = f"{service} crashed at {time.strftime('%Y-%m-%d %H:%M:%S', when)} UTC, exit code {code}\n\n"
+    # Names and addresses of players are in there: only for the owner of the project.
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
+    with open(descriptor, "wb") as file:
+        file.write((header + text).encode("utf-8"))
+    owner = folder.stat()
+    os.chown(path, owner.st_uid, owner.st_gid)
+    for old in sorted(folder.glob("*Z-*.log"))[:-CRASH_FILES]:
+        old.unlink()
+    return path
+
+
+class Crashes:
+    """Saves the log when a server ends by itself with an error."""
+
+    def __init__(self):
+        self.since = time.time_ns()
+        self.killed, self.last = set(), {}
+        self.error = None
+
+    def handle(self, event):
+        self.since = event["timeNano"] + 1
+        container, details = event["Actor"]["ID"], event["Actor"]["Attributes"]
+        service, code = details.get("com.docker.compose.service"), details.get("exitCode")
+        if service not in SERVERS.values():
+            return
+        if event["Action"] == "kill":
+            # `docker stop` and `docker restart`: the image sets SIGKILL for them. A server
+            # killed for lack of memory has the same exit code, but not this event.
+            if details.get("signal") == "9":
+                self.killed.add(container)
+            return
+        if event["Action"] != "die":
+            return
+        by_hand = container in self.killed
+        self.killed.discard(container)
+        if by_hand or code == "0":
+            return
+        previous, self.last[service] = self.last.get(service), event["timeNano"]
+        if previous and event["timeNano"] - previous < CRASH_ROW * 10**9:
+            logging.warning("%s crashed again, exit code %s", service, code)
+            return
+        try:
+            path = save_crash(container, service, code, event["timeNano"])
+            logging.warning("%s crashed, exit code %s, log: %s", service, code, path)
+        except (DockerError, OSError) as error:
+            logging.error("%s crashed, exit code %s, the log is not saved: %s", service, code, error)
+
+    def watch(self):
+        """In a thread of its own. After a break it asks Docker for what it has missed."""
+        while True:
+            try:
+                for event in docker_events(self.since):
+                    self.error = None
+                    self.handle(event)
+            except DockerError as error:
+                if self.error != str(error):
+                    logging.warning("Crashes are not watched: %s", error)
+                self.error = str(error)
+            except Exception:
+                logging.exception("Crashes: an event is skipped")
+            time.sleep(RETRY)
+
+
 class Control:
     def __init__(self, directory, gid):
         self.directory, self.gid = directory, gid
@@ -337,6 +471,7 @@ class Control:
             os.chmod(path, 0o660)
             control.settimeout(INTERVAL)
             threading.Thread(target=self.work, daemon=True).start()
+            threading.Thread(target=Crashes().watch, daemon=True).start()
             try:
                 while True:
                     self.publish()
@@ -368,8 +503,13 @@ def run():
 
 
 def install():
+    crashes, owner = PROJECT / CRASHES, PROJECT.stat()
+    if not crashes.exists():
+        crashes.mkdir(mode=0o700)
+        os.chown(crashes, owner.st_uid, owner.st_gid)
     # The leading minus: a missing directory is no error.
-    writable = " ".join(f'"-{PROJECT / FOLDER / service}"' for service in SERVERS.values())
+    folders = [crashes, *(PROJECT / FOLDER / service for service in SERVERS.values())]
+    writable = " ".join(f'"-{folder}"' for folder in folders)
     UNIT_FILE.write_text(f"""\
 [Unit]
 Description=Quake Live servers: start, stop and restart from the monitoring panel
@@ -388,7 +528,7 @@ RuntimeDirectoryPreserve=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
-# For secret.cfg of a new server.
+# For the logs of crashes and secret.cfg of a new server.
 ReadWritePaths={writable}
 PrivateTmp=yes
 

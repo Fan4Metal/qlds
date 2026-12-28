@@ -245,5 +245,97 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(control.monitor_gid(), gid)
 
 
+def event(action, second, container="ffa-id", service="ffa", **details):
+    return {"Action": action, "timeNano": second * 10**9 + 5,
+            "Actor": {"ID": container, "Attributes": {"com.docker.compose.service": service, **details}}}
+
+
+class CrashTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Path(tmp.name)
+        self.folder = self.project / "crashes"
+        self.folder.mkdir()
+        self.paths, self.failure = [], None
+        self.log = "first\nsignal caught: 'Segmentation fault'\n"
+
+        def docker(method, path, body=None, timeout=60, raw=False):
+            self.assertEqual((method, raw), ("GET", True))
+            self.paths.append(path)
+            if self.failure:
+                raise self.failure
+            # Docker splits the log into pieces, not always at the ends of characters.
+            data = self.log.encode()
+            return b"".join(b"\1\0\0\0" + len(part).to_bytes(4, "big") + part for part in (data[:7], data[7:]) if part)
+
+        for change in (patch.object(control, "PROJECT", self.project), patch.object(control, "docker", docker),
+                       patch.object(control.os, "chown", lambda *args: None, create=True)):
+            change.start()
+            self.addCleanup(change.stop)
+        self.crashes = control.Crashes()
+
+    def saved(self, *events):
+        """The names of the files after these events."""
+        with self.assertLogs(level="INFO"):
+            control.logging.info("start")
+            for e in events:
+                self.crashes.handle(e)
+        return sorted(path.name for path in self.folder.iterdir())
+
+    def test_crash(self):
+        self.assertEqual(self.saved(event("die", 1798480782, exitCode="1")), ["20261228T175942Z-ffa.log"])
+        self.assertEqual(self.paths, ["/containers/ffa-id/logs?stdout=1&stderr=1&timestamps=1&tail=5000"
+                                      "&until=1798480782.000000005"])
+        self.assertEqual((self.folder / "20261228T175942Z-ffa.log").read_bytes().decode(),
+                         "ffa crashed at 2026-12-28 17:59:42 UTC, exit code 1\n\n" + self.log)
+        # After a break the events go on from here.
+        self.assertEqual(self.crashes.since, 1798480782 * 10**9 + 6)
+
+    def test_ends_without_a_crash(self):
+        self.assertEqual(self.saved(
+            event("die", 1000, exitCode="0"),
+            event("kill", 2000, signal="9"), event("die", 2001, exitCode="137"),
+            event("die", 3000, service="redis", exitCode="1")), [])
+        # The kill belonged to the previous end. Without one it is the lack of memory.
+        self.assertEqual(len(self.saved(event("die", 4000, exitCode="137"))), 1)
+
+    def test_crashes_in_a_row(self):
+        row = [event("die", 1000 + 60 * n, exitCode="1") for n in range(5)]
+        self.assertEqual(self.saved(*row), ["19700101T001640Z-ffa.log"])
+        # Another server and a later crash are not part of it.
+        self.assertEqual(len(self.saved(event("die", 1250, "duel-id", "duel", exitCode="1"),
+                                        event("die", 1500, exitCode="1"))), 3)
+
+    def test_no_passwords(self):
+        (self.project / "servers/ffa").mkdir(parents=True)
+        (self.project / "servers/ffa/secret.cfg").write_text('set zmq_rcon_password "hunter2222"\n')
+        self.log = "Имя: hi\nzauth: ALLOWED username=rcon x=abc\nset g_Password abc\nfrom chat: hunter2222!\n"
+        name, = self.saved(event("die", 1000, exitCode="1"))
+        text = (self.folder / name).read_text(encoding="utf-8")
+        self.assertEqual(text.split("\n\n", 1)[1], "Имя: hi\n" + "[a line with a password was here]\n" * 2 + "from chat: ***!\n")
+
+    def test_old_files_go(self):
+        (self.folder / "notes.txt").touch()
+        for n in range(control.CRASH_FILES):
+            (self.folder / f"20250101T0000{n:02d}Z-ffa.log").touch()
+        names = self.saved(event("die", 1798480782, exitCode="1"))
+        self.assertEqual(len(names), control.CRASH_FILES + 1)
+        self.assertNotIn("20250101T000000Z-ffa.log", names)
+        self.assertIn("20261228T175942Z-ffa.log", names)
+        self.assertIn("notes.txt", names)
+
+    def test_failure_does_not_stop_the_watch(self):
+        self.failure = control.DockerError("No such container")
+        self.assertEqual(self.saved(event("die", 1000, exitCode="1")), [])
+        self.failure = None
+        self.folder.rmdir()
+        with self.assertLogs(level="ERROR"):
+            self.crashes.handle(event("die", 2000, exitCode="1"))
+
+    def test_folder_is_not_in_git(self):
+        self.assertIn(f"\n{control.CRASHES}/\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,10 @@ servers/ca/steamapps/
 backups/
 *.rdb
 
+# --- Crash logs --------------------------------------------------------------
+# Saved by control/control.py, with names and addresses of players.
+crashes/
+
 # --- OS / editor junk --------------------------------------------------------
 Thumbs.db
 Desktop.ini

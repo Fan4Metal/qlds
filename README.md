@@ -40,6 +40,7 @@ servers), or `all` (every server). Which ones start by default is set by
 - [Stats & ELO (qlstats.net)](#stats--elo-qlstatsnet)
 - [Data & persistence](#data--persistence)
   - [Backup & restore the Redis database](#backup--restore-the-redis-database)
+  - [Crash logs](#crash-logs)
 - [Server image](#server-image)
   - [How publishing works](#how-publishing-works)
   - [Releasing a new image](#releasing-a-new-image)
@@ -379,6 +380,23 @@ The backup issues a synchronous `SAVE` first so the snapshot is current;
 restore swaps the file directly into the `qlds_redis` volume while the stack is
 down (creating the volume first if needed, so it also works on a fresh server).
 Backups (`backups/`, `*.rdb`) are git-ignored.
+
+### Crash logs
+
+Docker restarts a crashed server, but its log is lost when the container is created
+again, e.g. by an update. The [server control](monitor/README.md) service saves the
+last 5000 lines to `crashes/<UTC time>-<server>.log`, usually with the stack trace of
+the engine at the end. It works without the dashboard, too:
+
+```bash
+sudo python3 control/control.py install   # also after an update of the project
+ls crashes/
+```
+
+A stop or restart by hand is not a crash. If a server crashes again within two
+minutes, only the first log is kept. The newest 50 files stay. Lines with passwords
+are cut out, but names and addresses of players remain, so look through a file before
+you share it. The folder is git-ignored.
 
 ## Server image
 
