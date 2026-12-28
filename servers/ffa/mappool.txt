@@ -26,12 +26,12 @@ spacechamber|ffa
 trinity|ffa
 wargrounds|ffa
 karist|ffa
-darkgrounds|ffa
 cobaltstation|ffa
 hellsgatekaboom|ffa
 deck16|ffa
 verticalvengeance|ffa
 
+#darkgrounds|ffa
 #bitterembrace|ffa
 #brimstoneabbey|ffa
 #coldwar|ffa
