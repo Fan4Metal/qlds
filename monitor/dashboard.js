@@ -200,7 +200,7 @@ function plot() {
   const reach = stored && !(short && since(latest.points) <= from + 60) ? stored.step / 2 : 0, attacks = marks?.attacks;
   $("calm").disabled = !attacks?.some(([a, b]) => b >= from && a <= to);
   const notes = t => (attacks || []).filter(([a, b]) => a - reach <= t && t <= b + reach)
-    .map(([a, b, mbps, pps]) => tr("⚠ Возможная атака ") + clock(a) + "–" + clock(b) + tr(", пик ") +
+    .map(([a, b, mbps, pps]) => tr("⚠ Атака ") + clock(a) + "–" + clock(b) + tr(", пик ") +
       fmt(metric === "pps" ? pps : mbps, metric === "pps" ? 0 : 1, unit));
 
   if (ready) {
@@ -502,11 +502,11 @@ function render(data) {
   if (total?.[1]) packetSize = total[0] * 125000 / total[1];
   show("iface", data.iface + (s?.dry_run ? " · DRY RUN" : ""));
   const attack = data.alert?.confirmed;
-  show("alarm", !s ? tr("Нет свежих данных XDP") : attack ? tr("⚠ Возможная DDoS-атака") :
+  show("alarm", !s ? tr("Нет свежих данных XDP") : attack ? tr("⚠ DDoS-атака") :
     data.alert ? tr("⚠ Всплеск трафика") : !total ? tr("Нет счётчика DROP") : tr("В пределах порогов"));
   $("alarm").className = data.alert || !total ? "warn" : "";
   $("banner").hidden = !attack;
-  if (attack) show("banner", tr("⚠ Возможная DDoS-атака с ") + clock(data.alert.start) + tr(" · пик ") +
+  if (attack) show("banner", tr("⚠ DDoS-атака с ") + clock(data.alert.start) + tr(" · пик ") +
     fmt(data.alert.peak_mbps, 1, tr(" Мбит/с")) + ", " + fmt(data.alert.peak_pps, 0, " PPS"));
   const active = data.servers.filter(s => s.online).reduce((n, s) => n + playing(s).length, 0);
   document.title = (attack ? tr("⚠ Атака · ") : active ? active + tr(" в игре · ") : "") + tr("Quake Live · Мониторинг");
@@ -641,7 +641,7 @@ async function unban(ip, names) {
 /* Events: attacks, CPU load, lost players and silent servers in one list. */
 const reasons = {timeout:tr("Тайм-аут"), lost:tr("Потеря соединения"), kick:tr("Исключение"),
   quit:tr("Вышел"), unknown:tr("Причина неизвестна")};
-const kinds = {attack:tr("Возможная атака"), cpu:tr("Высокая нагрузка"), gap:tr("Сервер замолчал"), disconnect:tr("Отключение"), unban:tr("Бан снят"),
+const kinds = {attack:tr("Атака"), cpu:tr("Высокая нагрузка"), gap:tr("Сервер замолчал"), disconnect:tr("Отключение"), unban:tr("Бан снят"),
   filter:tr("Настройка фильтра"), server:tr("Управление")};
 
 // The connection before it broke. A snapshot comes every 3 seconds, a shorter silence means nothing.

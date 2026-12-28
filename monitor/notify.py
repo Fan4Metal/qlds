@@ -197,7 +197,7 @@ class Alerts:
             if first or self.waves[-1] is not attack:
                 self.waves.append(attack)
             if first:
-                yield (f"⚠️ <b>Возможная DDoS-атака</b>\nСейчас до {peak([attack])}"
+                yield (f"⚠️ <b>DDoS-атака</b>\nСейчас до {peak([attack])}"
                        + ("\nФильтр в режиме симуляции, трафик не блокируется" if attack["dry_run"] else ""))
         elif self.waves and now - self.waves[-1]["end"] >= QUIET:
             waves, self.waves = self.waves, []
@@ -243,7 +243,7 @@ class Alerts:
             counts = Counter(name for _, name in self.lost.values())
             yield (f"⚠️ <b>Игроки теряют связь</b>: {sum(counts.values())} за минуту\n"
                    + ", ".join(f"{name} {n}" for name, n in counts.most_common())
-                   + ("\nСовпало с возможной атакой" if self.waves else ""))
+                   + ("\nСовпало с атакой" if self.waves else ""))
 
 
 class Rejected(Exception):

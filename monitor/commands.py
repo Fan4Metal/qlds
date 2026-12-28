@@ -142,7 +142,7 @@ def current(now, zone, incidents, status):
     if now - status["time"] > 10:
         return "⚠️ Панель не получает данные, причина есть в её журнале"
     waves = group(incidents)[-1] if incidents else None
-    lines = ["<b>Состояние</b>", *([f"⚠️ Возможная атака с {clock(zone, '%H:%M', waves[0]['start'])}", f"Пик: {peak(waves)}"]
+    lines = ["<b>Состояние</b>", *([f"⚠️ Атака с {clock(zone, '%H:%M', waves[0]['start'])}", f"Пик: {peak(waves)}"]
                                     if waves and waves[-1].get("active") else ["✅ Атаки нет"]), ""]
     xdp = status["xdp"]
     if xdp:

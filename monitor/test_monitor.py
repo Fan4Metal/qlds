@@ -1247,7 +1247,7 @@ class MonitorTests(unittest.TestCase):
             "🟢 <b>FFA</b>: людей 2, из них зрителей 1", "🟢 <b>CA</b>: пусто", "🔴 <b>Duel</b>: не отвечает уже 2 мин",
             "⚪ <b>TDM</b>: остановлен", "🟡 <b>New</b>: перезапускается"])
         self.assertEqual(self.ask("status", [self.wave(.1, 6, active=True)]), [
-            "<b>Состояние</b>", "⚠️ Возможная атака с 14:54 UTC+3", "Пик: <b>500 Мбит/с</b>, 80 000 PPS", "", "Нет данных фильтра"])
+            "<b>Состояние</b>", "⚠️ Атака с 14:54 UTC+3", "Пик: <b>500 Мбит/с</b>, 80 000 PPS", "", "Нет данных фильтра"])
         self.assertIn("Трафик: <b>2,0 Мбит/с</b>, 300 PPS", self.ask("status", xdp=dict(xdp, drop=None)))
         self.assertIn("не получает данные", self.ask("status", time=self.NOON - 60)[0])
         self.assertIn("только что запустилась", commands.answer("status", self.NOON, self.ZONE, [], {}))
@@ -1442,7 +1442,7 @@ class MonitorTests(unittest.TestCase):
             (self.root / "eth0.json").write_text(json.dumps(sample(t+i)))
             data = panel.collect(t+i)
         self.assertTrue(data["telegram"])
-        self.assertIn("Возможная DDoS-атака", bot.queue.get_nowait()[1])
+        self.assertIn("DDoS-атака", bot.queue.get_nowait()[1])
         self.assertTrue(bot.queue.empty())
 
     def test_detector(self):
