@@ -73,6 +73,39 @@ def shares(counts, total, limit):
                      + ([f"другие {number(100 * rest / total)}%"] if rest else []))
 
 
+def peak(waves):
+    return f"{number(max(w['peak_mbps'] for w in waves), 1)} Мбит/с и {number(max(w['peak_pps'] for w in waves))} PPS"
+
+
+def dropped(waves):
+    """The line about the work of the filter, none if it did not count the packets all the time."""
+    packets = sum(w["packets"] for w in waves)
+    if any(w["partial"] for w in waves) or not packets:
+        return []
+    return [f"Отброшено {number(100 * sum(w['dropped'] for w in waves) / packets, 1)}% пакетов, "
+            f"банов {sum(w['bans'] for w in waves)}"]
+
+
+def summary(waves, show):
+    """Lines about one attack. `show` formats moments like clock()."""
+    least = "не менее " if any(w["partial"] for w in waves) else ""
+    began, ended, megabytes = waves[0]["start"], waves[-1]["end"], sum(w["megabytes"] for w in waves)
+    lines = [f"Длительность {duration(ended - began)}" + (f", волн {len(waves)}" if len(waves) > 1 else "")
+             + f" ({show('%H:%M', began, ended)})",
+             f"Пик {least}{peak(waves)}, "
+             f"в среднем {least}{number(megabytes * 8 / max(1, sum(w['end'] - w['start'] for w in waves)), 1)} Мбит/с, "
+             f"всего {least}{number(megabytes)} МБ", *dropped(waves)]
+    countries, cities = Counter(), Counter()
+    for wave in waves:
+        countries.update({flag(country): n for country, n in wave.get("countries", {}).items()})
+        cities.update({city: n for _, city, n in wave.get("cities", ()) if city})
+    if countries:
+        lines.append(f"Откуда: {shares(countries, sum(countries.values()), 5)}")
+        if cities:
+            lines.append("Больше всего: " + ", ".join(f"{city} {n}" for city, n in cities.most_common(4)))
+    return lines
+
+
 class GameNotice:
     """Tells the game servers about an attack through the folder of their snapshots. The
     plugin there writes to the chat. `attack` in the file is true until QUIET seconds after
@@ -146,31 +179,8 @@ class Alerts:
                        + ("\nФильтр в режиме симуляции, трафик не блокируется" if attack["dry_run"] else ""))
         elif self.waves and now - self.waves[-1]["end"] >= QUIET:
             waves, self.waves = self.waves, []
-            total = {key: sum(w[key] for w in waves) for key in ("packets", "dropped", "bans", "megabytes")}
-            partial = any(w["partial"] for w in waves)
-            least = "не менее " if partial else ""
-            began, ended = waves[0]["start"], waves[-1]["end"]
-            lines = ["Данные фильтра пропали во время атаки" if waves[-1].get("interrupted")
-                     else "✅ Атака прекратилась",
-                     f"Длительность {duration(ended - began)}" + (f", волн {len(waves)}" if len(waves) > 1 else "")
-                     + f" ({self.show('%H:%M', began, ended)})",
-                     f"Пик {least}{number(max(w['peak_mbps'] for w in waves), 1)} Мбит/с и "
-                     f"{number(max(w['peak_pps'] for w in waves))} PPS, "
-                     f"в среднем {least}{number(total['megabytes'] * 8 / max(1, sum(w['end'] - w['start'] for w in waves)), 1)} Мбит/с, "
-                     f"всего {least}{number(total['megabytes'])} МБ"]
-            if not partial and total["packets"]:
-                lines.append(f"Отброшено {number(100 * total['dropped'] / total['packets'], 1)}% пакетов, "
-                             f"банов {total['bans']}")
-            countries, cities = Counter(), Counter()
-            for wave in waves:
-                countries.update({flag(country): n for country, n in wave.get("countries", {}).items()})
-                cities.update({city: n for _, city, n in wave.get("cities", ()) if city})
-            if countries:
-                sources = sum(countries.values())
-                lines.append(f"Откуда: {shares(countries, sources, 5)}")
-                if cities:
-                    lines.append("Больше всего: " + ", ".join(f"{city} {n}" for city, n in cities.most_common(4)))
-            yield "\n".join(lines)
+            title = "Данные фильтра пропали во время атаки" if waves[-1].get("interrupted") else "✅ Атака прекратилась"
+            yield "\n".join([title, *summary(waves, self.show)])
 
     def _servers(self, now, servers):
         for server in servers:
@@ -223,7 +233,8 @@ def explain(error):
 
 
 class Telegram:
-    def __init__(self, token, chat=None, name="", username="", title="", topic=None, zone="UTC"):
+    def __init__(self, token, chat=None, name="", username="", title="", topic=None, zone="UTC",
+                 commands=True):
         # Also keeps a malformed token out of the URL and of error messages.
         if not isinstance(token, str) or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
             raise ValueError("telegram.json: wrong token format")
@@ -235,7 +246,11 @@ class Telegram:
         self.token, self.chat, self.topic, self.name = token, chat, topic, str(name)
         # Of the bot and of the chat, known when it was connected from the panel.
         self.username, self.title = str(username), str(title)
+        if type(commands) is not bool:
+            raise ValueError("telegram.json: commands must be true or false")
         self.zone = find_zone(zone)
+        # Whether to answer commands, and why that does not work now.
+        self.commands, self.trouble = commands, None
         self.queue = Queue(maxsize=100)
         self.error = None
         self.attempts = 0
@@ -254,13 +269,14 @@ class Telegram:
             raise ValueError("telegram.json: expected an object")
         return cls(config.get("token"), config.get("chat_id"), config.get("name", ""),
                    config.get("bot", ""), config.get("chat", ""), config.get("message_thread_id"),
-                   config.get("timezone", "UTC"))
+                   config.get("timezone", "UTC"), config.get("commands", True))
 
     def save(self, path):
         tmp = path.with_suffix(".tmp")
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as file:
             json.dump(dict(token=self.token, chat_id=self.chat, message_thread_id=self.topic, name=self.name,
-                           bot=self.username, chat=self.title, timezone=str(self.zone)), file)
+                           bot=self.username, chat=self.title, timezone=str(self.zone),
+                           commands=self.commands), file)
         tmp.replace(path)
 
     def call(self, method, **params):
@@ -356,8 +372,9 @@ class Connection:
 
     A file made on the host comes first, the panel only shows it. The chat of a new bot is
     the one that sends it a code known to the panel alone: anyone can write to a bot."""
-    def __init__(self, host, own, changed):
-        self.own, self.changed = own, changed
+    def __init__(self, host, own, changed, listen=None):
+        """`listen` answers the commands sent to a bot, see commands.py."""
+        self.own, self.changed, self.listen = own, changed, listen
         self.fixed = host.exists()
         self.lock = threading.Lock()
         self.bot = self.error = self.pending = self.failure = None
@@ -377,6 +394,8 @@ class Connection:
         if bot:
             self.error = None
             threading.Thread(target=bot.run, daemon=True).start()
+            if self.listen:
+                threading.Thread(target=self.listen, args=(bot, lambda: self.pending), daemon=True).start()
         self.changed(bot, self.error)
 
     def state(self):
@@ -385,12 +404,13 @@ class Connection:
             bot, new = self.bot, self.pending
             return dict(fixed=self.fixed, connected=bool(bot), bot=bot and bot.username, chat=bot and bot.title,
                         name=bot.name if bot else "", timezone=str(bot.zone) if bot else "UTC",
+                        commands=bot.commands if bot else True, trouble=bot.trouble if bot else None,
                         error=bot.error if bot else self.error, attempts=bot.attempts if bot else 0, failure=self.failure,
                         pending=new and dict(bot=new["bot"].username, code=new["code"], error=new["error"],
                                              left=max(0, new["until"] - time.time())))
 
     def ask(self, body):
-        """A request of the panel: a new bot, its name and time zone, a test message, giving up or turning off."""
+        """A request of the panel: a new bot, its settings, a test message, giving up or turning off."""
         try:
             request = json.loads(body)
         except RecursionError:
@@ -404,20 +424,24 @@ class Connection:
                 self.bot.send("Проверка уведомлений мониторинга")
             elif self.fixed:
                 return False
-            elif action == {"token", "name", "timezone"}:
+            elif action == {"token", "name", "timezone", "commands"}:
                 self.failure = None
-                self.pending = dict(bot=Telegram(request["token"], name=name, zone=request["timezone"]),
+                self.pending = dict(bot=Telegram(request["token"], name=name, zone=request["timezone"],
+                                                 commands=request["commands"]),
                                     code=secrets.token_hex(4), until=time.time() + LINK, error=None)
                 threading.Thread(target=self.link, args=(self.pending,), daemon=True).start()
             elif action == {"cancel"}:
                 self.pending = self.failure = None
-            elif action == {"name", "timezone"} and self.bot:
-                before = self.bot.name, self.bot.zone
-                self.bot.name, self.bot.zone = name, find_zone(request["timezone"])
+            elif action == {"name", "timezone", "commands"} and self.bot:
+                bot, zone = self.bot, find_zone(request["timezone"])
+                if type(request["commands"]) is not bool:
+                    raise ValueError("Not a switch")
+                before = bot.name, bot.zone, bot.commands
+                bot.name, bot.zone, bot.commands = name, zone, request["commands"]
                 try:
-                    self.bot.save(self.own)
+                    bot.save(self.own)
                 except OSError:
-                    self.bot.name, self.bot.zone = before
+                    bot.name, bot.zone, bot.commands = before
                     raise
             elif action == {"remove"}:
                 self.own.unlink(missing_ok=True)

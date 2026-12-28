@@ -467,6 +467,7 @@
   <p id="botFixed" hidden>Бот задан файлом monitor-local/telegram.json на сервере. Чтобы настраивать его отсюда, удалите файл и перезапустите панель.</p>
   <p id="botNow"></p>
   <p id="botError" class="warn"></p>
+  <p id="botDeaf" class="warn"></p>
   <form id="botForm" novalidate hidden>
     <ol id="botSteps">
       <li>Откройте <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a> и отправьте ему команду /newbot.</li>
@@ -476,6 +477,7 @@
       <label id="botTokenField" class="whole"><span>Токен бота</span><input id="botToken" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100"><small id="botHint" class="warn"></small></label>
       <label id="botNameField"><span>Имя хоста в сообщениях</span><input id="botName" autocomplete="off" maxlength="40"><small>Необязательно, помогает различать хосты</small></label>
       <label id="botZoneField"><span>Часовой пояс</span><select id="botZone" translate="no"></select><small>Для времени в сообщениях</small></label>
+      <label id="botCommandsField" class="whole"><span>Команды /today, /week, /last и /status</span><select id="botCommands"><option value="on">Отвечать</option><option value="off">Не отвечать</option></select><small>Кто угодно в этом чате сможет узнать об атаках и состоянии серверов. Если бот подключён и к другому хосту, отвечать может только один из них.</small></label>
     </div>
     <div class="actions">
       <button id="botSave">Подключить</button><button type="button" id="botTest">Проверить</button><button type="button" id="botRemove">Отключить</button>

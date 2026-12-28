@@ -512,7 +512,7 @@ the servers do not depend on it.
 - traffic and player charts from 5 minutes to 30 days;
 - a journal of possible attacks, CPU saturation and lost connections;
 - unique players and their geography, with an anonymous CSV summary;
-- optional Telegram messages about attacks, silent servers and mass disconnects.
+- optional Telegram messages about attacks, silent servers and mass disconnects, and answers to bot commands.
 - English and Russian interface, switched in the header.
 
 To enable it, set `MONITORING=1` in `.env` and start the project again. This

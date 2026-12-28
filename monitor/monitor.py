@@ -2,7 +2,7 @@
 the servers decide themselves which requests to accept."""
 import base64
 from collections import Counter, deque
-from functools import lru_cache
+from functools import lru_cache, partial
 import hmac
 from http.client import HTTPException
 import json
@@ -18,6 +18,7 @@ import threading
 import time
 from urllib.request import Request, urlopen
 
+import commands
 from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
 from health import Health, departures, losses, marks, memory, timeline, usual_quits
@@ -424,6 +425,12 @@ class Monitor:
             self.telegram, self.telegram_error = bot, error
             self.alerts = Alerts(bot.send, self.lost, bot.show) if bot else None
 
+    def answer(self, command, zone):
+        """The answer of the bot to a command."""
+        with self.lock:
+            incidents, status = self.incidents, self.status
+        return commands.answer(command, time.time(), zone, incidents, status)
+
     def unban(self, ip):
         """Ask the filter to lift a ban. It checks the request itself."""
         with self.lock:
@@ -817,7 +824,8 @@ if __name__ == "__main__":
     detector = Detector(float(os.getenv("ALERT_MBPS", "10")),
                         float(os.getenv("ALERT_PPS", "20000")), ARCHIVE)
     monitor = Monitor(os.getenv("XDP_IFACE", "auto"), detector, geo, lost=int(os.getenv("ALERT_LOST", "3")))
-    monitor.connection = Connection(CONFIG / "telegram.json", ARCHIVE.with_name("telegram.json"), monitor.notify_through)
+    monitor.connection = Connection(CONFIG / "telegram.json", ARCHIVE.with_name("telegram.json"), monitor.notify_through,
+                                    partial(commands.listen, answer=monitor.answer))
     app = application(monitor, password(ARCHIVE.parent, CONFIG))
     if auto:
         threading.Thread(target=maintain_city, args=(ARCHIVE.parent, current, monitor.geo_updates, download_rate),

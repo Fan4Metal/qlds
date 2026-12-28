@@ -1,0 +1,208 @@
+"""Commands of the Telegram bot. The answers carry no nicknames, IPs or Steam IDs."""
+from contextlib import suppress
+from datetime import datetime, timedelta
+import logging
+import re
+import time
+
+from notify import QUIET, Rejected, clock, dropped, duration, explain, number, peak, place, summary
+
+COMMANDS = {
+    "today": "Атаки за сегодня",
+    "week": "Атаки за 7 дней",
+    "last": "Последняя атака подробно",
+    "status": "Что происходит сейчас",
+}
+# Commands sent while the panel was off for longer than this are not news any more.
+LATE = 120
+# Telegram cuts long messages, and nobody reads them.
+ROWS = 30
+WEEKDAYS = "пн", "вт", "ср", "чт", "пт", "сб", "вс"
+
+
+def group(incidents):
+    """Attacks as lists of their waves, oldest first, the same ones as in the notifications."""
+    attacks = []
+    for wave in sorted(incidents, key=lambda wave: wave["start"]):
+        if attacks and wave["start"] - attacks[-1][-1]["end"] < QUIET:
+            attacks[-1].append(wave)
+        else:
+            attacks.append([wave])
+    return attacks
+
+
+def length(waves):
+    return waves[-1]["end"] - waves[0]["start"]
+
+
+def midnight(now, zone, days=0):
+    """The beginning of today or of a day before it."""
+    day = datetime.fromtimestamp(now, zone).replace(hour=0, minute=0, second=0, microsecond=0)
+    return day - timedelta(days=days)
+
+
+def during(incidents, since):
+    """The attacks since this moment and a warning if the oldest ones are not kept any more."""
+    lost = len(incidents) >= 100 and min(wave["start"] for wave in incidents) > since
+    return ([waves for waves in group(incidents) if waves[-1]["end"] >= since],
+            ["", "Панель хранит только последние 100 записей, более ранние атаки сюда не вошли"] if lost else [])
+
+
+def totals(attacks):
+    waves = [wave for attack in attacks for wave in attack]
+    return [f"Всего {len(attacks)}, общая длительность {duration(sum(map(length, attacks)))}",
+            f"Пик {peak(waves)}", *dropped(waves)]
+
+
+def today(now, zone, incidents, status):
+    since = midnight(now, zone)
+    attacks, warning = during(incidents, since.timestamp())
+    date = clock(zone, "%d.%m", now)
+    if not attacks:
+        return f"Сегодня атак не было, {date}"
+    rows = []
+    for waves in attacks[-ROWS:]:
+        began = datetime.fromtimestamp(waves[0]["start"], zone)
+        ended = datetime.fromtimestamp(waves[-1]["end"], zone)
+        rows.append(began.strftime("%H:%M" if began >= since else "%d.%m %H:%M")
+                    + ("–сейчас" if waves[-1].get("active") else f"–{ended:%H:%M}")
+                    + f", {duration(length(waves))}, до {number(max(w['peak_mbps'] for w in waves), 1)} Мбит/с")
+    if len(attacks) > ROWS:
+        rows.insert(0, f"Раньше ещё {len(attacks) - ROWS}")
+    return "\n".join([f"Атаки за сегодня, {date}", *totals(attacks), "", *rows, *warning])
+
+
+def week(now, zone, incidents, status):
+    days = [midnight(now, zone, ago) for ago in range(6, -1, -1)]
+    attacks, warning = during(incidents, days[0].timestamp())
+    dates = f"{days[0]:%d.%m}–{clock(zone, '%d.%m', now)}"
+    if not attacks:
+        return f"За 7 дней атак не было, {dates}"
+    rows = []
+    for day, following in zip(days, [*days[1:], None]):
+        # One that began before the first day belongs to it.
+        found = [waves for waves in attacks
+                 if (day is days[0] or waves[0]["start"] >= day.timestamp())
+                 and (following is None or waves[0]["start"] < following.timestamp())]
+        rows.append(f"{WEEKDAYS[day.weekday()]} {day:%d.%m}: " + (
+            f"атак {len(found)}, {duration(sum(map(length, found)))}, "
+            f"до {number(max(w['peak_mbps'] for waves in found for w in waves), 1)} Мбит/с" if found else "нет"))
+    return "\n".join([f"Атаки за 7 дней, {dates}", *totals(attacks), "", *rows, *warning])
+
+
+def last(now, zone, incidents, status):
+    if not incidents:
+        return "Записанных атак нет"
+    waves = group(incidents)[-1]
+    title = "⚠️ Атака продолжается" if waves[-1].get("active") else "Последняя атака"
+    lines = [f"{title}, {datetime.fromtimestamp(waves[0]['start'], zone):%d.%m}",
+             *summary(waves, lambda form, *moments: clock(zone, form, *moments))]
+    if waves[-1].get("interrupted"):
+        lines.append("Данные фильтра пропали во время атаки")
+    return "\n".join(lines)
+
+
+def game(server, now):
+    """The line about a game server, None for one that does not run on this host."""
+    name, control, seen = server["name"], server.get("control") or {}, server.get("seen")
+    if control.get("busy"):
+        words = {"start": "запускается", "stop": "останавливается", "restart": "перезапускается"}
+        return f"🟡 {name}: {words[control['busy']]}"
+    if server["online"]:
+        people = len(server["players"])
+        watching = sum(player["team"] == "spectator" for player in server["players"])
+        return f"🟢 {name}: " + (f"людей {people}" if people else "пусто") + (f", из них зрителей {watching}" if watching else "")
+    if control.get("state") == "missing" or not control.get("state") and (seen is None or now - seen > 86400):
+        return None
+    if control.get("stopped"):
+        return f"⚪ {name}: остановлен"
+    if control.get("expected"):
+        return f"🟡 {name}: запускается"
+    return f"🔴 {name}: не отвечает" + (f" уже {duration(now - seen)}" if seen is not None else "")
+
+
+def current(now, zone, incidents, status):
+    if now - status["time"] > 10:
+        return "⚠️ Панель не получает данные, причина есть в её журнале"
+    waves = group(incidents)[-1] if incidents else None
+    lines = [f"⚠️ Возможная атака с {clock(zone, '%H:%M', waves[0]['start'])}, пик {peak(waves)}"
+             if waves and waves[-1].get("active") else "Атаки нет"]
+    xdp = status["xdp"]
+    if xdp:
+        mbps, pps = (passed + (drop or 0) for passed, drop in zip(xdp["pass"], xdp["drop"] or (0, 0)))
+        lines.append(f"Входящий трафик {number(mbps, 1)} Мбит/с и {number(pps)} PPS"
+                     + (f", отброшено {number(100 * xdp['drop'][1] / pps, 1)}% пакетов" if xdp["drop"] and pps else ""))
+        if xdp["dry_run"]:
+            lines.append("Фильтр в режиме симуляции, трафик не блокируется")
+        if (xdp.get("paused_until") or 0) > now:
+            lines.append(f"Фильтр на паузе до {clock(zone, '%H:%M', xdp['paused_until'])}, новые баны не ставятся")
+    else:
+        lines.append("Нет данных фильтра")
+    return "\n".join([*lines, "", *(filter(None, (game(server, now) for server in status["servers"])))]).rstrip()
+
+
+def answer(name, now, zone, incidents, status):
+    """The text for a command. `incidents` and `status` are those of the monitor."""
+    if name not in COMMANDS:
+        return "\n".join(["Команды", *(f"/{command} — {text}" for command, text in COMMANDS.items())])
+    if not status:
+        return "Панель только что запустилась, повторите через несколько секунд"
+    return dict(today=today, week=week, last=last, status=current)[name](now, zone, incidents, status)
+
+
+def requested(message, bot, me):
+    """The command in a message, None if it is not for this bot or not from its chat and topic."""
+    chat = message.get("chat")
+    if not chat or time.time() - message.get("date", 0) > LATE:
+        return None
+    # The file on the host may have the public name of the chat instead of the number.
+    if str(bot.chat).lower() not in (str(chat["id"]), f"@{chat.get('username')}".lower()) or place(message)[1] != bot.topic:
+        return None
+    # "/start code" connects a bot, the panel has answered it already.
+    text = re.fullmatch(r"/([a-z]+)(?:@(\w+))?", str(message.get("text", "")).strip().lower())
+    if not text or text[2] and text[2] != me.lower() or text[1] not in (*COMMANDS, "start", "help"):
+        return None
+    return text[1]
+
+
+def listen(bot, paused, answer):
+    """Answer commands until the bot is closed. Telegram gives them to one listener only, so
+    this waits while `paused`, when the panel itself expects a code from a new bot."""
+    params = dict(timeout=10, allowed_updates=["message", "channel_post"])
+    me, menu, delay = "", False, 5
+    while not bot.closed.is_set():
+        if not bot.commands or paused():
+            bot.trouble = None
+            if menu and not bot.commands:
+                menu = False
+                with suppress(Exception):
+                    bot.call("deleteMyCommands", scope=dict(type="chat", chat_id=bot.chat))
+            bot.closed.wait(1)
+            continue
+        try:
+            me = me or str(bot.call("getMe")["username"])
+            if not menu:
+                # Channels have no menu, the commands work without it.
+                with suppress(Rejected):
+                    bot.call("setMyCommands", scope=dict(type="chat", chat_id=bot.chat),
+                             commands=[dict(command=name, description=text) for name, text in COMMANDS.items()])
+                menu = True
+            updates = bot.call("getUpdates", **params)
+            bot.trouble, delay = None, 5
+        except Exception as error:
+            reason = explain(error)
+            if bot.trouble != reason:
+                logging.warning("Commands of the bot do not work: %s", reason)
+            bot.trouble = reason
+            bot.closed.wait(max(delay, getattr(error, "delay", 0)))
+            delay = min(delay * 2, 60)
+            continue
+        for update in updates:
+            params["offset"] = update["update_id"] + 1
+            try:
+                name = requested(update.get("message") or update.get("channel_post") or {}, bot, me)
+                # Many commands at once must not hold up a message about an attack.
+                if name and bot.queue.qsize() < 5:
+                    bot.send(answer(name, bot.zone))
+            except Exception:
+                logging.exception("Cannot answer a command")

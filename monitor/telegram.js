@@ -19,6 +19,7 @@ function botNote(text, warn = false) {
   $("botNote").className = warn ? "warn" : "";
 }
 
+const botCommands = () => $("botCommands").value === "on";
 const botToken = () => $("botToken").value.trim();
 const botName = () => $("botName").value.trim().replace(/\s+/g, " ");
 
@@ -43,21 +44,22 @@ function botCheck() {
   show("botHint", token && !good ? tr("Токен выглядит как 123456789:AAE…, скопируйте его целиком") : "");
   $("botToken").setAttribute("aria-invalid", String(!!token && !good));
   $("botSave").disabled = botState.connected ?
-    botName() === botState.name && $("botZone").value === botState.timezone : !good;
+    botName() === botState.name && $("botZone").value === botState.timezone && botCommands() === botState.commands : !good;
 }
 
 function botShow() {
-  const {fixed, connected, bot, chat, name, error, failure, pending, attempts} = botState;
+  const {fixed, connected, bot, chat, name, error, failure, pending, attempts, trouble} = botState;
   $("botFixed").hidden = !fixed;
   $("botForm").hidden = !!pending || (fixed && !connected);
   $("botSteps").hidden = $("botTokenField").hidden = fixed || connected;
-  $("botNameField").hidden = $("botZoneField").hidden = $("botSave").hidden = fixed;
+  $("botNameField").hidden = $("botZoneField").hidden = $("botCommandsField").hidden = $("botSave").hidden = fixed;
   $("botTest").hidden = !connected;
   $("botRemove").hidden = !connected || fixed;
   show("botSave", connected ? tr("Сохранить") : tr("Подключить"));
   show("botNow", !connected || pending ? "" : bot ? tr`Подключён @${bot}, сообщения идут в чат «${chat}».` : tr("Бот подключён."));
   show("botError", pending ? "" : failure === "expired" ? tr("Время вышло, бот не дождался команды. Подключите его ещё раз.") :
     failure ? tr("Бот не подключён: ") + failure : error ? tr("Последняя ошибка: ") + error : "");
+  show("botDeaf", trouble && !pending ? tr("Команды не работают: ") + trouble : "");
   $("botLink").hidden = !pending;
   if (pending) {
     const ready = !!pending.bot;
@@ -85,8 +87,9 @@ async function botLoad() {
     const before = botState;
     botState = await res.json();
     // Keep what is being typed.
-    if (!before || botState.connected && ["name", "timezone", "connected"].some(key => before[key] !== botState[key])) {
+    if (!before || botState.connected && ["name", "timezone", "commands", "connected"].some(key => before[key] !== botState[key])) {
       $("botName").value = botState.name;
+      $("botCommands").value = botState.commands ? "on" : "off";
       // For a new bot suggest the time zone of the browser.
       botZones(botState.connected ? botState.timezone : null);
     }
@@ -120,16 +123,16 @@ $("botOpen").onclick = () => {
   $("botToken").value = "";
   botNote("");
   for (const id of ["botFixed", "botForm", "botLink"]) $(id).hidden = true;
-  for (const id of ["botNow", "botError"]) show(id, "");
+  for (const id of ["botNow", "botError", "botDeaf"]) show(id, "");
   botView.showModal();
   botLoad();
 };
 $("botClose").onclick = () => botView.close();
-$("botToken").oninput = $("botName").oninput = $("botZone").oninput = botCheck;
+$("botToken").oninput = $("botName").oninput = $("botZone").oninput = $("botCommands").oninput = botCheck;
 $("botForm").onsubmit = ev => {
   ev.preventDefault();
   if ($("botSave").disabled || $("botSave").hidden) return;
-  const settings = {name:botName(), timezone:$("botZone").value};
+  const settings = {name:botName(), timezone:$("botZone").value, commands:botCommands()};
   botSend(botState.connected ? settings : {token:botToken(), ...settings});
 };
 $("botTest").onclick = () => {
