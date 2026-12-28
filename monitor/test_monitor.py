@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import json
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -18,6 +19,8 @@ import bootstrap
 import gzip
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import re
 import zoneinfo
 import commands
@@ -1336,7 +1339,9 @@ class MonitorTests(unittest.TestCase):
             if name == "week":
                 bot.commands = False
             return name + str(zone)
-        with patch.object(bot, "call", call), patch.object(bot.closed, "wait", wait), self.assertLogs(level="WARNING") as logs:
+        def poll(**params):
+            return call("getUpdates", **params)
+        with patch.object(bot, "call", call), patch.object(bot, "poll", poll), patch.object(bot.closed, "wait", wait), self.assertLogs(level="WARNING") as logs:
             commands.listen(bot, lambda: paused[0], answer)
         self.assertEqual([bot.queue.get_nowait()[1] for _ in range(bot.queue.qsize())], ["todayUTC", "weekUTC"])
         self.assertEqual(waits, [(5, "Conflict"), (10, "down"), (1, None)])
@@ -1347,9 +1352,58 @@ class MonitorTests(unittest.TestCase):
 
         # A new bot may have the same token, its code must not get lost.
         bot, calls[:], paused[0] = notify.Telegram("1:a", 5), [], True
-        with patch.object(bot, "call", call), patch.object(bot.closed, "wait", lambda seconds: bot.closed.set()):
+        with patch.object(bot, "call", call), patch.object(bot, "poll", poll), patch.object(bot.closed, "wait", lambda seconds: bot.closed.set()):
             commands.listen(bot, lambda: paused[0], answer)
         self.assertEqual(calls, [])
+
+    def test_waiting_for_commands_keeps_the_connection(self):
+        answers, asked = [], []
+        class Server(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def do_POST(self):
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                asked.append((self.client_address[1], self.path, request))
+                code, body = answers.pop(0)
+                body = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                # Without a warning, as Telegram may do.
+                self.close_connection = code == 200 and not answers
+            def log_message(self, *args):
+                pass
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, args=(.02,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        bot = notify.Telegram("1:SECRET", 5)
+        self.addCleanup(bot.hang_up)
+        change = patch.object(notify, "HTTPSConnection", lambda host, timeout: HTTPConnection("127.0.0.1", server.server_port, timeout=5))
+        change.start()
+        self.addCleanup(change.stop)
+        answers += [(200, dict(result=[1])), (409, dict(description="Conflict")), (429, dict(parameters=dict(retry_after=7))),
+                    (200, dict(result=[]))]
+        self.assertEqual(bot.poll(offset=3), [1])
+        with self.assertRaisesRegex(notify.Rejected, "Conflict"):
+            bot.poll()
+        with self.assertRaises(OSError) as slow:
+            bot.poll()
+        self.assertEqual(slow.exception.delay, 7)
+        self.assertEqual(bot.poll(), [])
+        self.assertEqual(len({port for port, _, _ in asked}), 1)
+        self.assertEqual(asked[0][1:], ("/bot1:SECRET/getUpdates", dict(offset=3, timeout=notify.POLL)))
+        # Closed by the server meanwhile: connects again without a word.
+        time.sleep(.05)
+        answers.append((200, dict(result=[2])))
+        self.assertEqual(bot.poll(), [2])
+        self.assertEqual(len({port for port, _, _ in asked}), 2)
+        # A server that cannot be reached is a failure.
+        bot.hang_up()
+        with patch.object(notify, "HTTPSConnection", side_effect=ConnectionRefusedError("refused")) as connect:
+            self.assertRaises(ConnectionRefusedError, bot.poll)
+        self.assertEqual((connect.call_count, bot.line), (1, None))
 
     def test_collect_sends_notifications(self):
         bot = notify.Telegram("1:a", 5)

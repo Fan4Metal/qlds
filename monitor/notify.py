@@ -3,6 +3,7 @@ from collections import Counter, deque
 from contextlib import suppress
 from datetime import datetime, timezone
 from functools import partial
+from http.client import HTTPSConnection
 import json
 import logging
 import os
@@ -14,6 +15,7 @@ import sys
 import threading
 import time
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -27,6 +29,8 @@ EMPTY_SILENCE = 300
 LOST_WINDOW, LOST_DELAY, LOST_PAUSE = 60, 10, 600
 # Give up on a message that could not be delivered for this long.
 EXPIRE = 6 * 3600
+# How long Telegram holds a request for commands when there are none, the most it allows.
+POLL = 50
 # How long a new bot waits for the chat to be chosen.
 LINK = 900
 # What the panel changes in a connected bot.
@@ -234,6 +238,21 @@ def explain(error):
     return str(getattr(error, "reason", error)) or type(error).__name__
 
 
+def failure(code, body):
+    """The exception for an answer of Telegram with this HTTP code."""
+    try:
+        reply = json.loads(body)
+        text = str(reply.get("description"))[:200]
+        delay = int(reply.get("parameters", {}).get("retry_after", 0))
+    except (ValueError, AttributeError, TypeError):
+        text, delay = f"HTTP {code}", 0
+    if code != 429 and code < 500:
+        return Rejected(text)
+    error = OSError(text)
+    error.delay = min(delay, 3600)
+    return error
+
+
 class Telegram:
     def __init__(self, token, chat=None, name="", username="", title="", topic=None, zone="UTC",
                  commands=True, digest=""):
@@ -249,6 +268,8 @@ class Telegram:
         # Of the bot and of the chat, known when it was connected from the panel.
         self.username, self.title = str(username), str(title)
         self.adjust(zone, commands, digest)
+        # The connection for commands, see poll().
+        self.line = None
         # Why the commands do not work now.
         self.trouble = None
         self.queue = Queue(maxsize=100)
@@ -297,16 +318,36 @@ class Telegram:
                 return json.load(response)["result"]
         except HTTPError as error:
             try:
-                reply = json.load(error)
-                text = str(reply.get("description"))[:200]
-                delay = int(reply.get("parameters", {}).get("retry_after", 0))
-            except (ValueError, AttributeError, TypeError, OSError):
-                text, delay = f"HTTP {error.code}", 0
-            if error.code == 429 or error.code >= 500:
-                failure = OSError(text)
-                failure.delay = min(delay, 3600)
-                raise failure from None
-            raise Rejected(text) from None
+                body = error.read()
+            except OSError:
+                body = b""
+            raise failure(error.code, body) from None
+
+    def hang_up(self):
+        if self.line:
+            self.line.close()
+            self.line = None
+
+    def poll(self, **params):
+        """Wait for commands. The connection stays open: making one takes kilobytes, and one
+        for every request was seen as regular peaks on the traffic chart."""
+        used = bool(self.line)
+        try:
+            if not self.line:
+                self.line = HTTPSConnection(urlsplit(API).netloc, timeout=POLL + 15)
+            self.line.request("POST", f"/bot{self.token}/getUpdates", json.dumps(dict(params, timeout=POLL)),
+                              {"Content-Type": "application/json"})
+            with self.line.getresponse() as response:
+                code, body = response.status, response.read()
+        except Exception as error:
+            self.hang_up()
+            # Telegram may close it at any time, that is no failure yet.
+            if used and isinstance(error, ConnectionError):
+                return self.poll(**params)
+            raise
+        if code != 200:
+            raise failure(code, body)
+        return json.loads(body)["result"]
 
     def show(self, form, *moments):
         return clock(self.zone, form, *moments)

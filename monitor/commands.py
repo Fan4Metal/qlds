@@ -238,11 +238,12 @@ def requested(message, bot, me):
 def listen(bot, paused, answer):
     """Answer commands until the bot is closed. Telegram gives them to one listener only, so
     this waits while `paused`, when the panel itself expects a code from a new bot."""
-    params = dict(timeout=10, allowed_updates=["message", "channel_post"])
+    params = dict(allowed_updates=["message", "channel_post"])
     me, menu, delay = "", False, 5
     while not bot.closed.is_set():
         if not bot.commands or paused():
             bot.trouble = None
+            bot.hang_up()
             if menu and not bot.commands:
                 menu = False
                 with suppress(Exception):
@@ -257,7 +258,7 @@ def listen(bot, paused, answer):
                     bot.call("setMyCommands", scope=dict(type="chat", chat_id=bot.chat),
                              commands=[dict(command=name, description=text) for name, text in COMMANDS.items()])
                 menu = True
-            updates = bot.call("getUpdates", **params)
+            updates = bot.poll(**params)
             bot.trouble, delay = None, 5
         except Exception as error:
             reason = explain(error)
@@ -272,7 +273,9 @@ def listen(bot, paused, answer):
             try:
                 name = requested(update.get("message") or update.get("channel_post") or {}, bot, me)
                 # Many commands at once must not hold up a message about an attack.
-                if name and bot.queue.qsize() < 5:
+                # They may have been switched off during the long wait.
+                if name and bot.commands and bot.queue.qsize() < 5:
                     bot.send(answer(name, bot.zone))
             except Exception:
                 logging.exception("Cannot answer a command")
+    bot.hang_up()
