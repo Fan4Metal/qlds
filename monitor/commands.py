@@ -1,6 +1,7 @@
-"""Commands of the Telegram bot. The answers carry no nicknames, IPs or Steam IDs."""
+"""Commands of the Telegram bot and its daily summary. The texts carry no nicknames, IPs or Steam IDs."""
 from contextlib import suppress
 from datetime import datetime, timedelta
+import json
 import logging
 import re
 import time
@@ -15,6 +16,8 @@ COMMANDS = {
 }
 # Commands sent while the panel was off for longer than this are not news any more.
 LATE = 120
+# A summary that could not be sent for this long is skipped.
+MISSED = 6 * 3600
 # Telegram cuts long messages, and nobody reads them.
 ROWS = 30
 WEEKDAYS = "пн", "вт", "ср", "чт", "пт", "сб", "вс"
@@ -41,10 +44,11 @@ def midnight(now, zone, days=0):
     return day - timedelta(days=days)
 
 
-def during(incidents, since):
-    """The attacks since this moment and a warning if the oldest ones are not kept any more."""
+def during(incidents, since, until=float("inf")):
+    """The attacks of a period and a warning if the oldest ones are not kept any more."""
     lost = len(incidents) >= 100 and min(wave["start"] for wave in incidents) > since
-    return ([waves for waves in group(incidents) if waves[-1]["end"] >= since],
+    return ([waves for waves in group(incidents)
+             if waves[-1]["end"] >= since and waves[0]["start"] < until],
             ["", "Панель хранит только последние 100 записей, более ранние атаки сюда не вошли"] if lost else [])
 
 
@@ -54,12 +58,8 @@ def totals(attacks):
             f"Пик {peak(waves)}", *dropped(waves)]
 
 
-def today(now, zone, incidents, status):
-    since = midnight(now, zone)
-    attacks, warning = during(incidents, since.timestamp())
-    date = clock(zone, "%d.%m", now)
-    if not attacks:
-        return f"Сегодня атак не было, {date}"
+def listed(attacks, since, zone):
+    """A line about every attack, with the date if it began before `since`."""
     rows = []
     for waves in attacks[-ROWS:]:
         began = datetime.fromtimestamp(waves[0]["start"], zone)
@@ -69,7 +69,16 @@ def today(now, zone, incidents, status):
                     + f", {duration(length(waves))}, до {number(max(w['peak_mbps'] for w in waves), 1)} Мбит/с")
     if len(attacks) > ROWS:
         rows.insert(0, f"Раньше ещё {len(attacks) - ROWS}")
-    return "\n".join([f"Атаки за сегодня, {date}", *totals(attacks), "", *rows, *warning])
+    return rows
+
+
+def today(now, zone, incidents, status):
+    since = midnight(now, zone)
+    attacks, warning = during(incidents, since.timestamp())
+    date = clock(zone, "%d.%m", now)
+    if not attacks:
+        return f"Сегодня атак не было, {date}"
+    return "\n".join([f"Атаки за сегодня, {date}", *totals(attacks), "", *listed(attacks, since, zone), *warning])
 
 
 def week(now, zone, incidents, status):
@@ -139,6 +148,67 @@ def current(now, zone, incidents, status):
     else:
         lines.append("Нет данных фильтра")
     return "\n".join([*lines, "", *(filter(None, (game(server, now) for server in status["servers"])))]).rstrip()
+
+
+def digest(until, zone, incidents, online, troubles):
+    """The summary of the day that ended at this moment. `online` is the highest number of players
+    with its time, `troubles` are lost connections and servers that fell silent, None if unknown."""
+    since = day_before(until, zone)
+    attacks, warning = during(incidents, since.timestamp(), until)
+    lines = [f"📊 Сводка за сутки, {clock(zone, '%d.%m %H:%M', since.timestamp(), until)}", ""]
+    lines += ["Атаки", *totals(attacks), "", *listed(attacks, since, zone), *warning, ""] if attacks else ["Атак не было"]
+    if online:
+        lines.append(f"Больше всего игроков: {online[0]} в {datetime.fromtimestamp(online[1], zone):%H:%M}"
+                     if online[0] else "Игроков не было")
+    if troubles:
+        lost, silent = troubles
+        lines.append(f"Потерь связи: {lost}" if lost else "Потерь связи не было")
+        if silent:
+            lines.append(f"Серверы замолкали при игроках: {silent}")
+    return "\n".join(lines).rstrip()
+
+
+def day_before(moment, zone):
+    return datetime.fromtimestamp(moment, zone) - timedelta(days=1)
+
+
+class Schedule:
+    """When to send the daily summary. The last time is kept in a file, so that a restart of the
+    panel neither repeats nor skips it."""
+    def __init__(self, path):
+        self.path = path
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.setting, self.sent = str(data["setting"]), float(data["sent"])
+        except (OSError, ValueError, KeyError, TypeError):
+            self.setting, self.sent = None, 0
+
+    def keep(self, setting, now):
+        self.setting, self.sent = setting, now
+        tmp = self.path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(dict(setting=setting, sent=now)), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            logging.exception("Cannot save the time of the daily summary")
+
+    def due(self, now, bot):
+        """The end of the day to tell about, None if it is not the time."""
+        setting = f"{bot.digest} {bot.zone}" if bot and bot.digest else ""
+        if setting != (self.setting or ""):
+            # Not at once: the first one comes at the next chosen time.
+            self.keep(setting, now)
+        if not setting:
+            return None
+        hour, minute = map(int, bot.digest.split(":"))
+        moment = datetime.fromtimestamp(now, bot.zone).replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if moment.timestamp() > now:
+            moment -= timedelta(days=1)
+        moment = moment.timestamp()
+        if moment <= self.sent:
+            return None
+        self.keep(setting, now)
+        return moment if now - moment < MISSED else None
 
 
 def answer(name, now, zone, incidents, status):

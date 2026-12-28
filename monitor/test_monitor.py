@@ -999,7 +999,8 @@ class MonitorTests(unittest.TestCase):
         for bad in ("{", "[]", "{}", '{"token": "1:a b"}', '{"token": "1:a", "chat_id": "x y"}',
                     '{"token": "1:a", "chat_id": 5, "message_thread_id": "7"}',
                     '{"token": "1:a", "timezone": "Mars/Base"}', '{"token": "1:a", "timezone": "../x"}',
-                    '{"token": "1:a", "timezone": 3}', '{"token": "1:a", "commands": "no"}'):
+                    '{"token": "1:a", "timezone": 3}', '{"token": "1:a", "commands": "no"}', '{"token": "1:a", "digest": "24:00"}',
+                    '{"token": "1:a", "digest": 9}'):
             path.write_text(bad)
             with self.assertRaises(ValueError):
                 notify.Telegram.load(path)
@@ -1064,17 +1065,17 @@ class MonitorTests(unittest.TestCase):
             env["wsgi.input"] = io.BytesIO(body)
             answer = app({**env, **extra}, lambda status, headers: statuses.append(status[:3]))
             return statuses[0] if method == "POST" else json.loads(answer[0])
-        good = '{"token": "1:SECRET", "name": " Мой  хост ", "timezone": "UTC", "commands": true}'
+        good = '{"token": "1:SECRET", "name": " Мой  хост ", "timezone": "UTC", "commands": true, "digest": ""}'
         for refused in (dict(HTTP_AUTHORIZATION=""), dict(HTTP_X_PANEL=""), dict(HTTP_SEC_FETCH_SITE="cross-site")):
             self.assertIn(post(good, **refused), ("401", "403"))
-        for body in ("", "[]", "{}x", *('{"token": %s, "name": "", "timezone": "%s", "commands": true}' % pair for pair in (
+        for body in ("", "[]", "{}x", *('{"token": %s, "name": "", "timezone": "%s", "commands": true, "digest": ""}' % pair for pair in (
                 ('"a/b"', "UTC"), ("5", "UTC"), ("true", "UTC"), ('"1:a"', "Mars/Base")))):
             self.assertEqual(post(body), "400", body)
-        for body in ("{}", '{"test": true}', '{"name": "x", "timezone": "UTC", "commands": true}', '{"name": "x"}', '{"other": true}'):
+        for body in ("{}", '{"test": true}', '{"name": "x", "timezone": "UTC", "commands": true, "digest": ""}', '{"name": "x"}', '{"other": true}'):
             self.assertEqual(post(body), "404", body)
         self.assertFalse(connection.state()["pending"])
 
-        self.assertEqual(post('{"token": "1:BAD", "name": "", "timezone": "UTC", "commands": true}'), "204")
+        self.assertEqual(post('{"token": "1:BAD", "name": "", "timezone": "UTC", "commands": true, "digest": ""}'), "204")
         wait(lambda: connection.state()["failure"] == "Unauthorized")
         self.assertEqual(post(good), "204")
         wait(lambda: connection.state()["pending"]["bot"])
@@ -1095,15 +1096,16 @@ class MonitorTests(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(own.stat().st_mode & 0o777, 0o600)
 
-        for body in ('{"name": "x", "timezone": "Mars/Base", "commands": true}', '{"name": "x", "timezone": "UTC", "commands": "no"}'):
+        for body in ('{"name": "x", "timezone": "Mars/Base", "commands": true, "digest": ""}', '{"name": "x", "timezone": "UTC", "commands": "no", "digest": ""}',
+                     '{"name": "x", "timezone": "UTC", "commands": false, "digest": "9:00"}'):
             self.assertEqual(post(body), "400")
         self.assertEqual((connection.bot.name, connection.bot.commands), ("Мой хост", True))
         with patch.object(notify, "ZoneInfo", lambda name: timezone(timedelta(hours=3), name)):
-            self.assertEqual(post('{"name": "ql4", "timezone": "Europe/Moscow", "commands": false}'), "204")
+            self.assertEqual(post('{"name": "ql4", "timezone": "Europe/Moscow", "commands": false, "digest": "09:00"}'), "204")
             self.assertEqual(json.loads(own.read_text(encoding="utf-8"))["timezone"], "Europe/Moscow")
             for state in (connect().state(), connection.state()):
-                self.assertEqual((state["timezone"], state["commands"]), ("Europe/Moscow", False))
-        self.assertEqual(post('{"name": "ql4", "timezone": "UTC", "commands": true}'), "204")
+                self.assertEqual((state["timezone"], state["commands"], state["digest"]), ("Europe/Moscow", False, "09:00"))
+        self.assertEqual(post('{"name": "ql4", "timezone": "UTC", "commands": true, "digest": ""}'), "204")
         self.assertEqual(post('{"test": true}'), "204")
         wait(lambda: len(sent) == 2)
         self.assertEqual(sent[1], (-100, "ql4: Проверка уведомлений мониторинга"))
@@ -1112,7 +1114,7 @@ class MonitorTests(unittest.TestCase):
         host.write_text('{"token": "2:HOST", "chat_id": 7}')
         fixed = connect()
         self.assertTrue(fixed.state()["fixed"])
-        self.assertEqual([fixed.ask(body) for body in (good, '{"name": "x", "timezone": "UTC", "commands": true}', '{"remove": true}', '{"test": true}')],
+        self.assertEqual([fixed.ask(body) for body in (good, '{"name": "x", "timezone": "UTC", "commands": true, "digest": ""}', '{"remove": true}', '{"test": true}')],
                          [False, False, False, True])
         self.assertTrue(own.exists())
 
@@ -1226,6 +1228,71 @@ class MonitorTests(unittest.TestCase):
         for name in commands.COMMANDS:
             self.assertTrue(self.panel.answer(name, self.ZONE), name)
         self.assertIn("Входящий трафик 32,0 Мбит/с", self.panel.answer("status", self.ZONE))
+
+    def test_time_of_the_daily_summary(self):
+        path, bot = self.root / "digest.json", notify.Telegram("1:a", 5, digest="09:00")
+        bot.zone = self.ZONE
+        nine = self.NOON - 6 * 3600
+        schedule = commands.Schedule(path)
+        # Chosen at 08:00, 15:00 and 09:00:01: never at once for the time that has passed.
+        self.assertIsNone(schedule.due(nine - 3600, bot))
+        self.assertIsNone(schedule.due(nine - 1, bot))
+        self.assertEqual(schedule.due(nine + .4, bot), nine)
+        self.assertIsNone(schedule.due(nine + 1, bot))
+        bot.digest = "14:00"
+        self.assertIsNone(schedule.due(self.NOON, bot))
+        bot.digest = "09:00"
+        self.assertIsNone(schedule.due(self.NOON + 1, bot))
+        # The panel restarts: one summary for a short absence, none for a long one, no repeats.
+        self.assertIsNone(commands.Schedule(path).due(nine + 86400 - 1, bot))
+        self.assertEqual(commands.Schedule(path).due(nine + 86400 + 1800, bot), nine + 86400)
+        self.assertIsNone(commands.Schedule(path).due(nine + 86400 + 1801, bot))
+        self.assertIsNone(commands.Schedule(path).due(nine + 2 * 86400 + commands.MISSED, bot))
+        self.assertEqual(commands.Schedule(path).due(nine + 3 * 86400, bot), nine + 3 * 86400)
+        # Off and on again with the same time.
+        schedule = commands.Schedule(path)
+        self.assertIsNone(schedule.due(nine + 4 * 86400 - 60, None))
+        self.assertIsNone(schedule.due(nine + 4 * 86400 + 60, bot))
+        self.assertEqual(schedule.due(nine + 5 * 86400, bot), nine + 5 * 86400)
+        path.write_text("[]")
+        self.assertIsNone(commands.Schedule(path).due(self.NOON, bot))
+
+    def test_daily_summary(self):
+        bot = notify.Telegram("1:a", 5, digest="15:00")
+        bot.zone = self.ZONE
+        panel = self.panel = monitor.Monitor("eth0", self.detector, telegram=bot)
+        panel.incidents = [self.wave(-.01), self.wave(1, 5), self.wave(24.1, 20), self.wave(30)]
+        panel.daily(self.NOON - 60)
+        # Without the databases there is still something to tell.
+        with self.assertLogs(level="ERROR"):
+            panel.daily(self.NOON)
+        self.assertEqual(bot.queue.get_nowait()[1].split("\n"), [
+            "📊 Сводка за сутки, 19.07 15:00–20.07 15:00 UTC+3", "", "Атаки", "Всего 2, общая длительность 25 мин",
+            "Пик 500,0 Мбит/с и 80 000 PPS", "Отброшено 90,0% пакетов, банов 4", "",
+            "19.07 14:54–15:14, 20 мин, до 500,0 Мбит/с", "14:00–14:05, 5 мин, до 500,0 Мбит/с"])
+
+        minutes, journal = history.History(panel.minutes_path), health.Health(panel.health_path)
+        self.addCleanup(minutes.db.close)
+        self.addCleanup(journal.db.close)
+        with minutes.db:
+            for hours, online in ((25, 20), (17, 18), (3, 7), (-1, 30)):
+                minutes.db.execute("INSERT INTO minutes(ts, online) VALUES (?, ?)", (self.NOON - hours * 3600, online))
+        with journal.db:
+            for i, (kind, reason, hours) in enumerate([("disconnect", "timeout", 1), ("disconnect", "lost", 2), ("gap", None, 3),
+                                                       ("disconnect", "quit", 1), ("disconnect", "timeout", 25)]):
+                stamp = self.NOON - hours * 3600
+                journal.db.execute("INSERT INTO events(id,kind,start,end,port,reason,name) VALUES(?,?,?,?,27960,?,'Nick')",
+                                   (str(i), kind, stamp, stamp, reason))
+        panel.incidents = []
+        panel.schedule.sent = 0
+        panel.daily(self.NOON)
+        panel.daily(self.NOON + 1)
+        self.assertEqual(bot.queue.get_nowait()[1].split("\n"), [
+            "📊 Сводка за сутки, 19.07 15:00–20.07 15:00 UTC+3", "", "Атак не было", "Больше всего игроков: 18 в 22:00",
+            "Потерь связи: 2", "Серверы замолкали при игроках: 1"])
+        self.assertTrue(bot.queue.empty())
+        quiet = commands.digest(self.NOON, self.ZONE, [], (0, self.NOON), (0, 0)).split("\n")
+        self.assertEqual(quiet[2:], ["Атак не было", "Игроков не было", "Потерь связи не было"])
 
     def test_commands_are_taken_from_the_chat_only(self):
         t = time.time()

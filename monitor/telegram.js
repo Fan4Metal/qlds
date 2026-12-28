@@ -5,6 +5,7 @@ const botView = $("bot");
 let botState = null, botTimer = null;
 // How many messages had been tried when a test was asked for.
 let botTested = null;
+for (let hour = 0; hour < 24; hour++) $("botDigest").add(new Option(String(hour).padStart(2, "0") + ":00"));
 
 // The line on the events tab, from the data of the page.
 function telegramState(data) {
@@ -44,7 +45,8 @@ function botCheck() {
   show("botHint", token && !good ? tr("Токен выглядит как 123456789:AAE…, скопируйте его целиком") : "");
   $("botToken").setAttribute("aria-invalid", String(!!token && !good));
   $("botSave").disabled = botState.connected ?
-    botName() === botState.name && $("botZone").value === botState.timezone && botCommands() === botState.commands : !good;
+    botName() === botState.name && $("botZone").value === botState.timezone && botCommands() === botState.commands &&
+    $("botDigest").value === botState.digest : !good;
 }
 
 function botShow() {
@@ -52,7 +54,8 @@ function botShow() {
   $("botFixed").hidden = !fixed;
   $("botForm").hidden = !!pending || (fixed && !connected);
   $("botSteps").hidden = $("botTokenField").hidden = fixed || connected;
-  $("botNameField").hidden = $("botZoneField").hidden = $("botCommandsField").hidden = $("botSave").hidden = fixed;
+  $("botNameField").hidden = $("botZoneField").hidden = $("botCommandsField").hidden = $("botDigestField").hidden =
+    $("botSave").hidden = fixed;
   $("botTest").hidden = !connected;
   $("botRemove").hidden = !connected || fixed;
   show("botSave", connected ? tr("Сохранить") : tr("Подключить"));
@@ -87,8 +90,9 @@ async function botLoad() {
     const before = botState;
     botState = await res.json();
     // Keep what is being typed.
-    if (!before || botState.connected && ["name", "timezone", "commands", "connected"].some(key => before[key] !== botState[key])) {
+    if (!before || botState.connected && ["name", "timezone", "commands", "digest", "connected"].some(key => before[key] !== botState[key])) {
       $("botName").value = botState.name;
+      $("botDigest").value = botState.digest;
       $("botCommands").value = botState.commands ? "on" : "off";
       // For a new bot suggest the time zone of the browser.
       botZones(botState.connected ? botState.timezone : null);
@@ -128,11 +132,11 @@ $("botOpen").onclick = () => {
   botLoad();
 };
 $("botClose").onclick = () => botView.close();
-$("botToken").oninput = $("botName").oninput = $("botZone").oninput = $("botCommands").oninput = botCheck;
+$("botToken").oninput = $("botName").oninput = $("botZone").oninput = $("botCommands").oninput = $("botDigest").oninput = botCheck;
 $("botForm").onsubmit = ev => {
   ev.preventDefault();
   if ($("botSave").disabled || $("botSave").hidden) return;
-  const settings = {name:botName(), timezone:$("botZone").value, commands:botCommands()};
+  const settings = {name:botName(), timezone:$("botZone").value, commands:botCommands(), digest:$("botDigest").value};
   botSend(botState.connected ? settings : {token:botToken(), ...settings});
 };
 $("botTest").onclick = () => {

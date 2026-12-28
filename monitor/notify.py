@@ -29,6 +29,8 @@ LOST_WINDOW, LOST_DELAY, LOST_PAUSE = 60, 10, 600
 EXPIRE = 6 * 3600
 # How long a new bot waits for the chat to be chosen.
 LINK = 900
+# What the panel changes in a connected bot.
+SETTINGS = {"name", "timezone", "commands", "digest"}
 
 
 def number(value, digits=0):
@@ -234,7 +236,7 @@ def explain(error):
 
 class Telegram:
     def __init__(self, token, chat=None, name="", username="", title="", topic=None, zone="UTC",
-                 commands=True):
+                 commands=True, digest=""):
         # Also keeps a malformed token out of the URL and of error messages.
         if not isinstance(token, str) or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
             raise ValueError("telegram.json: wrong token format")
@@ -246,15 +248,21 @@ class Telegram:
         self.token, self.chat, self.topic, self.name = token, chat, topic, str(name)
         # Of the bot and of the chat, known when it was connected from the panel.
         self.username, self.title = str(username), str(title)
-        if type(commands) is not bool:
-            raise ValueError("telegram.json: commands must be true or false")
-        self.zone = find_zone(zone)
-        # Whether to answer commands, and why that does not work now.
-        self.commands, self.trouble = commands, None
+        self.adjust(zone, commands, digest)
+        # Why the commands do not work now.
+        self.trouble = None
         self.queue = Queue(maxsize=100)
         self.error = None
         self.attempts = 0
         self.closed = threading.Event()
+
+    def adjust(self, zone, commands, digest):
+        """The time zone, whether to answer commands, and the time of the daily summary or ""."""
+        if type(commands) is not bool:
+            raise ValueError("telegram.json: commands must be true or false")
+        if not isinstance(digest, str) or not re.fullmatch(r"(([01][0-9]|2[0-3]):[0-5][0-9])?", digest):
+            raise ValueError("telegram.json: digest must be a time like 09:00")
+        self.zone, self.commands, self.digest = find_zone(zone), commands, digest
 
     @classmethod
     def load(cls, path):
@@ -269,14 +277,15 @@ class Telegram:
             raise ValueError("telegram.json: expected an object")
         return cls(config.get("token"), config.get("chat_id"), config.get("name", ""),
                    config.get("bot", ""), config.get("chat", ""), config.get("message_thread_id"),
-                   config.get("timezone", "UTC"), config.get("commands", True))
+                   config.get("timezone", "UTC"), config.get("commands", True),
+                   config.get("digest", ""))
 
     def save(self, path):
         tmp = path.with_suffix(".tmp")
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as file:
             json.dump(dict(token=self.token, chat_id=self.chat, message_thread_id=self.topic, name=self.name,
                            bot=self.username, chat=self.title, timezone=str(self.zone),
-                           commands=self.commands), file)
+                           commands=self.commands, digest=self.digest), file)
         tmp.replace(path)
 
     def call(self, method, **params):
@@ -405,6 +414,7 @@ class Connection:
             return dict(fixed=self.fixed, connected=bool(bot), bot=bot and bot.username, chat=bot and bot.title,
                         name=bot.name if bot else "", timezone=str(bot.zone) if bot else "UTC",
                         commands=bot.commands if bot else True, trouble=bot.trouble if bot else None,
+                        digest=bot.digest if bot else "",
                         error=bot.error if bot else self.error, attempts=bot.attempts if bot else 0, failure=self.failure,
                         pending=new and dict(bot=new["bot"].username, code=new["code"], error=new["error"],
                                              left=max(0, new["until"] - time.time())))
@@ -424,24 +434,23 @@ class Connection:
                 self.bot.send("Проверка уведомлений мониторинга")
             elif self.fixed:
                 return False
-            elif action == {"token", "name", "timezone", "commands"}:
+            elif action == {"token", *SETTINGS}:
                 self.failure = None
                 self.pending = dict(bot=Telegram(request["token"], name=name, zone=request["timezone"],
-                                                 commands=request["commands"]),
+                                                 commands=request["commands"], digest=request["digest"]),
                                     code=secrets.token_hex(4), until=time.time() + LINK, error=None)
                 threading.Thread(target=self.link, args=(self.pending,), daemon=True).start()
             elif action == {"cancel"}:
                 self.pending = self.failure = None
-            elif action == {"name", "timezone", "commands"} and self.bot:
-                bot, zone = self.bot, find_zone(request["timezone"])
-                if type(request["commands"]) is not bool:
-                    raise ValueError("Not a switch")
-                before = bot.name, bot.zone, bot.commands
-                bot.name, bot.zone, bot.commands = name, zone, request["commands"]
+            elif action == SETTINGS and self.bot:
+                bot = self.bot
+                before = bot.name, bot.zone, bot.commands, bot.digest
+                bot.adjust(request["timezone"], request["commands"], request["digest"])
+                bot.name = name
                 try:
                     bot.save(self.own)
                 except OSError:
-                    bot.name, bot.zone, bot.commands = before
+                    bot.name, bot.zone, bot.commands, bot.digest = before
                     raise
             elif action == {"remove"}:
                 self.own.unlink(missing_ok=True)

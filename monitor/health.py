@@ -255,6 +255,18 @@ def losses(path, start, end):
         db.close()
 
 
+def troubles(path, since, until):
+    """How many connections were lost in a period and how many times a server with players fell silent."""
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        return db.execute(f"""
+            SELECT count(CASE WHEN {LOST} THEN 1 END), count(CASE WHEN kind='gap' THEN 1 END)
+            FROM events WHERE end >= ? AND end < ?
+        """, (since, until)).fetchone()
+    finally:
+        db.close()
+
+
 def usual_quits(path, start, end, now, incidents):
     """How many players quit in the same time right before an attack, None if another attack was then."""
     since = 2 * start - min(end + AFTERMATH, now)

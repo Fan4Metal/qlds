@@ -102,6 +102,17 @@ def activity(path, since):
     return dict(peak=peak if peak[0] else None, hours=hours, days=RETENTION // 86400)
 
 
+def busiest(path, since, until):
+    """The highest number of players in a period and its minute, None without records."""
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        # SQLite takes the bare column from the row that holds the maximum.
+        row = db.execute("SELECT max(online), ts FROM minutes WHERE ts >= ? AND ts < ?", (since, until)).fetchone()
+    finally:
+        db.close()
+    return row if row[0] is not None else None
+
+
 def around(path, start, end):
     """Players and load of the host during an attack, and its traffic by minutes."""
     first = int(start // 60) * 60

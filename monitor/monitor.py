@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 import commands
 from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
-from health import Health, departures, losses, marks, memory, timeline, usual_quits
+from health import Health, departures, losses, marks, memory, timeline, troubles, usual_quits
 import history
 from notify import Alerts, Connection, GameNotice
 
@@ -217,6 +217,7 @@ class Monitor:
         self.incidents = []
         self.lost = lost
         self.connection = None
+        self.schedule = commands.Schedule(detector.archive.with_name("digest.json"))
         self.notice = GameNotice(PLAYERS / "attack.state")
         self.notify_through(telegram)
         self.retention = int(os.getenv("HISTORY_DAYS", "730"))
@@ -431,6 +432,22 @@ class Monitor:
             incidents, status = self.incidents, self.status
         return commands.answer(command, time.time(), zone, incidents, status)
 
+    def daily(self, now):
+        """Send the summary of the day when its time comes."""
+        bot = self.telegram
+        until = self.schedule.due(now, bot)
+        if until is None:
+            return
+        since = commands.day_before(until, bot.zone).timestamp()
+        def known(read, path):
+            try:
+                return read(path, since, until)
+            except sqlite3.Error:
+                logging.exception("Cannot read the history")
+                return None
+        bot.send(commands.digest(until, bot.zone, self.incidents, known(history.busiest, self.minutes_path),
+                                 known(troubles, self.health_path)))
+
     def unban(self, ip):
         """Ask the filter to lift a ban. It checks the request itself."""
         with self.lock:
@@ -601,6 +618,10 @@ class Monitor:
             try:
                 with self.lock:
                     self.status = self.collect(now)
+                try:
+                    self.daily(now)
+                except Exception:
+                    logging.exception("Cannot send the daily summary")
                 if now >= retry:
                     try:
                         if geography is None:
