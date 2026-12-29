@@ -108,12 +108,12 @@ def week(now, zone, incidents, status):
     return "\n".join([*title, *totals(attacks), "", table(("День", "Атак", "Мин", "Мбит/с"), *rows), *warning])
 
 
-def last(now, zone, incidents, status):
+def last(now, zone, incidents, status, gone=None):
     if not incidents:
         return "Записанных атак нет"
     waves = group(incidents)[-1]
     lines = ["⚠️ <b>Атака продолжается</b>" if waves[-1].get("active") else "<b>Последняя атака</b>",
-             *summary(waves, partial(clock, zone), f"{datetime.fromtimestamp(waves[0]['start'], zone):%d.%m}, ")]
+             *summary(waves, partial(clock, zone), gone, f"{datetime.fromtimestamp(waves[0]['start'], zone):%d.%m}, ")]
     if waves[-1].get("interrupted"):
         lines += ["", "Данные фильтра пропали во время атаки"]
     return "\n".join(lines)
@@ -220,13 +220,14 @@ class Schedule:
         return moment if now - moment < MISSED else None
 
 
-def answer(name, now, zone, incidents, status):
-    """The text for a command. `incidents` and `status` are those of the monitor."""
+def answer(name, now, zone, incidents, status, gone=None):
+    """The text for a command. `incidents` and `status` are those of the monitor,
+    `gone` counts the players who left, see summary() in notify.py."""
     if name not in COMMANDS:
         return "\n".join(["<b>Команды</b>", "", *(f"/{command} — {text}" for command, text in COMMANDS.items())])
     if not status:
         return "Панель только что запустилась, повторите через несколько секунд"
-    return dict(today=today, week=week, last=last, status=current)[name](now, zone, incidents, status)
+    return dict(today=today, week=week, last=partial(last, gone=gone), status=current)[name](now, zone, incidents, status)
 
 
 def requested(message, bot, me):

@@ -805,6 +805,45 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("Данные фильтра пропали", sent[3])
         self.assertNotIn("Откуда", sent[1])
 
+    def test_attack_messages_count_the_players(self):
+        def game(name, players, online=True):
+            return dict(port=len(name), name=name, online=online, time=1000, players=[{}] * players)
+        def first(*servers, dry_run=False):
+            sent = []
+            wave = dict(start=1000, end=1010, peak_mbps=1200, peak_pps=90000, dry_run=dry_run)
+            notify.Alerts(sent.append).check(1003, wave, servers)
+            return sent[0].split("\n")[2:]
+        self.assertEqual(first(game("Duel", 2), game("FFA", 5), game("CA", 0), dict(port=1, name="TDM", online=False)),
+                         ["Игроков сейчас: <b>7</b> (FFA 5, Duel 2)"])
+        self.assertEqual(first(game("FFA", 0), dry_run=True),
+                         ["Игроков на серверах нет", "Фильтр в режиме симуляции, трафик не блокируется"])
+        self.assertEqual(first(dict(port=1, name="TDM", online=False)), [])
+
+        # The journal counts those who left in all the waves and in the minute after the last one.
+        t = time.time() - 600
+        self.assertIsNone(self.panel.gone(t, t + 70))
+        bot = notify.Telegram("1:a", 5)
+        self.panel.notify_through(bot)
+        self.panel.health = health.Health(self.panel.health_path)
+        with self.panel.health.db as db:
+            for i, (reason, port, after) in enumerate([
+                    ("quit", 27960, -5), ("timeout", 27960, 5), ("quit", 27960, 30), ("lost", 27962, 65),
+                    ("timeout", 27960, 125), ("kick", 27960, 20), ("timeout", 27960, 200)]):
+                db.execute("INSERT INTO events(id,kind,start,end,port,reason) VALUES(?,'disconnect',?,?,?,?)",
+                           (str(i), t + after, t + after, port, reason))
+        wave = dict(peak_mbps=1200, peak_pps=90000, packets=1000, dropped=900, bans=8, megabytes=500, partial=False,
+                    dry_run=False)
+        waves = [dict(wave, start=t, end=t + 10), dict(wave, start=t + 60, end=t + 70)]
+        for now, attack in ((3, waves[0]), (63, waves[1]), (190, None)):
+            self.panel.alerts.check(t + now, attack, [])
+        bot.queue.get_nowait()
+        expected = "Банов: 16\n\nПотеряли связь: <b>3</b>\nВышли сами: <b>1</b>"
+        self.assertTrue(bot.queue.get_nowait()[1].endswith(expected))
+        self.panel.incidents, self.panel.status = waves[::-1], dict(time=t)
+        self.assertTrue(self.panel.answer("last", timezone.utc).endswith(expected))
+        # Too old for the journal, which is not the same as nobody.
+        self.assertIsNone(self.panel.gone(t - health.RETENTION, t))
+
     def test_attack_message_names_the_sources(self):
         sent = []
         alerts = notify.Alerts(sent.append)

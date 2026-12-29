@@ -109,8 +109,19 @@ def dropped(waves):
             f"Банов: {number(sum(w['bans'] for w in waves))}"]
 
 
-def summary(waves, show, date=""):
-    """Lines about one attack. `show` formats moments like clock()."""
+def crowd(servers):
+    """The line about the people on the servers now, none if no server is known to work."""
+    online = [server for server in servers if server["online"]]
+    people = Counter({server["name"]: len(server["players"]) for server in online if server["players"]})
+    if not people:
+        return ["Игроков на серверах нет"] if online else []
+    return [f"Игроков сейчас: <b>{sum(people.values())}</b> ("
+            + ", ".join(f"{name} {n}" for name, n in people.most_common()) + ")"]
+
+
+def summary(waves, show, gone=None, date=""):
+    """Lines about one attack. `show` formats moments like clock(), `gone` tells how many
+    players lost the connection and how many quit between two moments, None if unknown."""
     least = "не менее " if any(w["partial"] for w in waves) else ""
     began, ended, megabytes = waves[0]["start"], waves[-1]["end"], sum(w["megabytes"] for w in waves)
     lines = [f"{date}{show('%H:%M', began, ended)}, {duration(ended - began)}"
@@ -118,6 +129,9 @@ def summary(waves, show, date=""):
              f"Пик: {least}{peak(waves)}",
              f"В среднем: {least}{rate(megabytes * 8 / max(1, sum(w['end'] - w['start'] for w in waves)))} Мбит/с",
              f"Объём: {least}{volume(megabytes)}", *dropped(waves)]
+    players = gone and gone(began, ended)
+    if players:
+        lines += ["", f"Потеряли связь: <b>{players[0]}</b>", f"Вышли сами: <b>{players[1]}</b>"]
     countries, cities = Counter(), Counter()
     for wave in waves:
         countries.update({flag(country): n for country, n in wave.get("countries", {}).items()})
@@ -169,11 +183,12 @@ class GameNotice:
 
 class Alerts:
     """Turn collected state into messages. One call of `send` per check at most."""
-    def __init__(self, send, lost=3, show=partial(clock, timezone.utc)):
-        """`show` formats moments like clock(), in the time zone of the messages."""
+    def __init__(self, send, lost=3, show=partial(clock, timezone.utc), gone=None):
+        """`show` formats moments like clock(), in the time zone of the messages.
+        `gone` counts the players who left, see summary()."""
         if lost < 1:
             raise ValueError("ALERT_LOST must be positive")
-        self.send, self.lost_limit, self.show = send, lost, show
+        self.send, self.lost_limit, self.show, self.gone = send, lost, show, gone
         self.waves = []
         self.seen = {}
         self.down = {}
@@ -186,23 +201,23 @@ class Alerts:
         """`attack` is the current confirmed event of the detector or None."""
         if self.started is None:
             self.started = now
-        messages = [*self._attack(now, attack), *self._servers(now, servers), *self._lost(now, servers)]
+        messages = [*self._attack(now, attack, servers), *self._servers(now, servers), *self._lost(now, servers)]
         if messages:
             self.send("\n\n".join(messages))
 
-    def _attack(self, now, attack):
+    def _attack(self, now, attack, servers):
         if attack:
             first = not self.waves
             # The detector goes on updating this very object until it ends.
             if first or self.waves[-1] is not attack:
                 self.waves.append(attack)
             if first:
-                yield (f"⚠️ <b>DDoS-атака</b>\nСейчас до {peak([attack])}"
-                       + ("\nФильтр в режиме симуляции, трафик не блокируется" if attack["dry_run"] else ""))
+                yield "\n".join(["⚠️ <b>DDoS-атака</b>", f"Сейчас до {peak([attack])}", *crowd(servers),
+                                 *(["Фильтр в режиме симуляции, трафик не блокируется"] if attack["dry_run"] else [])])
         elif self.waves and now - self.waves[-1]["end"] >= QUIET:
             waves, self.waves = self.waves, []
             title = "Данные фильтра пропали во время атаки" if waves[-1].get("interrupted") else "✅ <b>Атака прекратилась</b>"
-            yield "\n".join([title, *summary(waves, self.show)])
+            yield "\n".join([title, *summary(waves, self.show, self.gone)])
 
     def _servers(self, now, servers):
         for server in servers:

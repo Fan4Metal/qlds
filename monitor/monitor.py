@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 import commands
 from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
-from health import Health, departures, losses, marks, memory, timeline, troubles, usual_quits
+from health import RETENTION, Health, departures, losses, marks, memory, timeline, troubles, usual_quits
 import history
 from notify import Alerts, Connection, GameNotice
 
@@ -424,13 +424,26 @@ class Monitor:
         """Send the messages with this bot from now on, None turns them off."""
         with self.lock:
             self.telegram, self.telegram_error = bot, error
-            self.alerts = Alerts(bot.send, self.lost, bot.show) if bot else None
+            self.alerts = Alerts(bot.send, self.lost, bot.show, self.gone) if bot else None
+
+    def gone(self, start, end):
+        """How many players lost the connection and how many quit during an attack and right
+        after it, as in the report about it. None if the journal does not know."""
+        now = time.time()
+        if not self.health or now < self.health_retry or start < now - RETENTION:
+            return None
+        try:
+            rows = losses(self.health_path, start, end)
+        except sqlite3.Error:
+            logging.exception("Cannot read the journal")
+            return None
+        return sum(lost for _, lost, _ in rows), sum(left for _, _, left in rows)
 
     def answer(self, command, zone):
         """The answer of the bot to a command."""
         with self.lock:
             incidents, status = self.incidents, self.status
-        return commands.answer(command, time.time(), zone, incidents, status)
+        return commands.answer(command, time.time(), zone, incidents, status, self.gone)
 
     def daily(self, now):
         """Send the summary of the day when its time comes."""
