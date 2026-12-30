@@ -28,8 +28,8 @@ class ControlTests(unittest.TestCase):
         self.project.mkdir()
         self.calls, self.commands = [], []
         self.states = {"ffa": "running", "duel": "exited", "redis": "running"}
-        # {path in the container: what is mounted there} of the FFA server, and when they all were started.
-        self.mounts, self.started = {}, "2001-01-01T00:00:00.123456789Z"
+        # {path in the container: what is mounted there} and more labels of the FFA server, and when they all were started.
+        self.mounts, self.labels, self.started = {}, {}, "2001-01-01T00:00:00.123456789Z"
         self.failure = None
         self.result = SimpleNamespace(returncode=0, stderr="")
 
@@ -41,7 +41,7 @@ class ControlTests(unittest.TestCase):
             if method == "GET" and not path.startswith("/containers/json"):
                 return {}
             if method == "GET":
-                return [{"Id": name + "-id", "State": state, "Labels": {"com.docker.compose.service": name},
+                return [{"Id": name + "-id", "State": state, "Labels": {"com.docker.compose.service": name, **(self.labels if name == "ffa" else {})},
                          "Mounts": [{"Source": str(source), "Destination": target} for target, source in self.mounts.items()] if name == "ffa" else []}
                         for name, state in self.states.items()]
             self.calls.append((path, body))
@@ -308,13 +308,14 @@ class ControlTests(unittest.TestCase):
         path = self.folders()
         path.write_text('set sv_hostname "FFA"\nset qlx_owner "76561198000000001"\n')
         mode, own = self.project / "servers/ffa/mappool.txt", self.project / "instances/ffa/mappool.txt"
-        (self.project / "servers/ffa/autoexec.cfg").write_text('set serverstartup "map bloodrun ffa"\n')
+        (self.project / "servers/ffa/autoexec.cfg").write_text('set serverstartup "map bloodrun ffa"\nset qlx_defaultMapToChangeTo "bloodrun"\n')
         mode.write_text("# A comment: x|ffa\nbloodrun|ffa\nAsylum|ffa\ntrinity|other\n#theedge|ffa\n")
         self.mounts[POOL] = mode
+        # The first map of autoexec.cfg has no effect, the command line of the image is stronger.
         data = self.snapshot()
         self.assertEqual((data["current"]["27960"]["maps"], data["current"]["27960"]["start"], data["maps"]["ffa"]),
-                         (["bloodrun", "asylum", "trinity"], "bloodrun", dict(asylum=True, bloodrun=True, theedge=False, trinity=True)))
-        self.assertIsNone(self.change(**self.form(maps=["trinity", "bloodrun", "asylum"], start="bloodrun")))
+                         (["bloodrun", "asylum", "trinity"], "", dict(asylum=True, bloodrun=True, theedge=False, trinity=True)))
+        self.assertIsNone(self.change(**self.form(maps=["trinity", "bloodrun", "asylum"], start="")))
         self.assertFalse(own.exists())
         self.assertEqual(self.ask(b"restart 27960"), [("restart", 27960, None)])
         self.assertEqual((self.calls.pop(), self.commands), (("/containers/ffa-id/restart", None), []))
@@ -325,22 +326,39 @@ class ControlTests(unittest.TestCase):
         data = self.snapshot()
         self.assertEqual((data["current"]["27960"]["own_maps"], data["changed"]), (True, [27960]))
         services = json.loads((self.project / "instances/compose.json").read_text())["services"]
-        self.assertEqual(services, {"ffa": {"volumes": ["./instances/ffa/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro"]}})
+        self.assertEqual(services, {"ffa": {"volumes": ["./instances/ffa/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro"],
+                                            "environment": ["SERVERSTARTUP=map theedge ffa"], "labels": {"qlds.start": "map theedge ffa"}}})
         # The container has the other file mounted, so a new one is needed. Once.
         self.assertEqual(self.ask(b"restart 27960"), [("restart", 27960, None)])
         (command, _), = self.commands
         self.assertEqual((self.calls, command[-5:]), ([], ["up", "-d", "--no-deps", "--force-recreate", "ffa"]))
         self.mounts[POOL] = own
+        self.labels["qlds.start"] = "map theedge ffa"
         self.ask(b"restart 27960")
         self.assertEqual((self.calls.pop(), len(self.commands)), (("/containers/ffa-id/restart", None), 1))
         # Back to the maps of the mode. The mounted file stays and follows them.
         self.assertIsNone(self.change(**self.form(maps=None, start="")))
         self.assertEqual(own.read_text(), control.FOLLOWS + mode.read_text())
-        self.assertEqual(control.get(path.read_text(), "serverstartup"), "startRandomMap")
+        self.assertEqual([control.get(path.read_text(), cvar) for cvar in ("serverstartup", "qlx_defaultMapToChangeTo")], ["startRandomMap", "bloodrun"])
+        self.assertEqual(json.loads((self.project / "instances/compose.json").read_text())["services"]["ffa"].keys(), {"volumes"})
+        # The container still has the first map of before.
+        self.ask(b"restart 27960")
+        self.assertEqual((self.calls, len(self.commands)), ([], 2))
+        del self.labels["qlds.start"]
         self.assertEqual((control.pool_file(control.servers()[27960]), self.snapshot()["current"]["27960"]["own_maps"]), (own, False))
         mode.write_text("asylum|ffa\n")
         self.ask(b"restart 27960")
-        self.assertEqual((self.snapshot()["current"]["27960"]["maps"], len(self.commands)), (["asylum"], 1))
+        self.assertEqual((self.snapshot()["current"]["27960"]["maps"], len(self.commands)), (["asylum"], 2))
+
+    def test_first_map(self):
+        path = self.folders()
+        self.create(**{**self.FORM, **self.NEW, "source": None})
+        self.assertIsNone(self.change(27961, **self.form(27961, start="campgrounds")))
+        service, = json.loads((self.project / "instances/compose.json").read_text())["services"].values()
+        self.assertEqual(service["environment"], ["MONITORING=${MONITORING:-0}", "NET_PORT=27961", "SERVERSTARTUP=map campgrounds ctf"])
+        for value, wanted in (("map Asylum ffa", "map asylum ffa"), ("map asylum", None), ("map $HOME ffa", None), ("startRandomMap", None), ("", None)):
+            path.write_text(f'set serverstartup "{value}"\n')
+            self.assertEqual(control.first_map(control.servers()[27960]), wanted)
 
     def item(self, name, port=27960, action="add"):
         """Add or remove a Workshop item and return the error."""

@@ -81,6 +81,8 @@ START = "serverstartup"
 # The map that changemap.py loads when the last player leaves.
 IDLE_MAP = "qlx_defaultMapToChangeTo"
 RANDOM = "startRandomMap"
+# The first map of a container: a label shows it in the list of containers.
+START_LABEL = "qlds.start"
 MAP = re.compile("[a-z0-9_-]{1,40}")
 MAPS = 300
 # The first line of a list of maps in instances/ that repeats the one of the mode. The file
@@ -408,6 +410,13 @@ def startup(texts):
     return (value[1].lower(), value[2]) if len(value) == 3 and value[0].lower() == "map" else ("", None)
 
 
+def first_map(server):
+    """What a server has to start with, None for a random map. The image passes this cvar on
+    the command line, which is stronger than any config, so it goes there by SERVERSTARTUP."""
+    name, factory = startup([read_settings(settings(server))])
+    return f"map {name} {factory}" if MAP.fullmatch(name) and MAP.fullmatch(factory.lower()) else None
+
+
 def current(server):
     """The settings of a server for the form that changes them, None without a config. No passwords."""
     text = read_settings(settings(server))
@@ -418,7 +427,7 @@ def current(server):
     own = own_pool(server).is_file() and not maps.startswith(FOLLOWS)
     return dict(shown_texts(text), title=server.title, mode=server.mode, owner=get(text, "qlx_owner") or "",
                 slots=number(texts, "sv_maxClients", 16), playing=number(texts, PLAYING, 0),
-                locked=bool(get(text, "g_password")), start=startup(texts)[0], maps=list(pool(maps)), own_maps=own,
+                locked=bool(get(text, "g_password")), start=startup([text])[0], maps=list(pool(maps)), own_maps=own,
                 items=own_items(server))
 
 
@@ -512,11 +521,13 @@ def change_settings(port, form):
         text = put(text, "g_password", form["join"])
     for key in form.keys() & PASSWORDS.keys():
         text = put(text, PASSWORDS[key], form[key])
-    factory = startup([read_settings(PROJECT / FOLDER / server.mode / "autoexec.cfg")])[1] or server.mode
+    common = read_settings(PROJECT / FOLDER / server.mode / "autoexec.cfg") or ""
+    factory = startup([common])[1] or server.mode
     if start != before["start"]:
         text = put(text, START, f"map {start} {factory}" if start else RANDOM)
-        if start:
-            text = put(text, IDLE_MAP, start)
+        idle = start or get(common, IDLE_MAP)
+        if idle:
+            text = put(text, IDLE_MAP, idle)
     with FILES:
         if text != old:
             write_file(path.with_name(path.name + PREVIOUS), old.encode("utf-8", "surrogateescape"), path)
@@ -810,6 +821,11 @@ def compose_services():
         own = [path for path in (own_pool(server), own_workshop(server)) if path.is_file()]
         if server.database is None and own:
             services[server.service] = dict(volumes=[f"./{path.relative_to(PROJECT).as_posix()}:{GAME}/{path.name}:ro" for path in own])
+        start = first_map(server)
+        if start:
+            service = services.setdefault(server.service, {})
+            service["environment"] = [*service.get("environment", ()), f"SERVERSTARTUP={start}"]
+            service["labels"] = {START_LABEL: start}
     if (PROJECT / INSTANCES / "workshop.txt").is_file():
         services["workshop"] = dict(volumes=[f"./{INSTANCES}/workshop.txt:/workshop.txt:ro"])
     return services
@@ -856,7 +872,10 @@ def compose(*arguments):
 
 
 def outdated(container, server):
-    """Whether the container has other lists mounted than it should: only a new one helps."""
+    """Whether the container has another first map or other lists than it should: only a new
+    one helps."""
+    if container["Labels"].get(START_LABEL) != first_map(server):
+        return True
     wanted = {f"{GAME}/mappool.txt": pool_file(server), f"{GAME}/workshop.txt": workshop_file(server)}
     return any(mount.get("Destination") in wanted and os.path.realpath(mount["Source"]) != os.path.realpath(wanted[mount["Destination"]])
                for mount in container.get("Mounts") or ())
