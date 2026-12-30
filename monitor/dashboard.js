@@ -332,16 +332,18 @@ const commands = {start:[tr("Запустить"), tr("запустить")], re
 const verbs = {...Object.fromEntries(Object.entries(commands).map(([action, [, verb]]) => [action, verb])), delete:tr("удалить")};
 const serverAsked = new Map();
 
-async function controlServer(s, action) {
+async function controlServer(s, action, decided = false) {
   const now = latest.servers.find(other => other.port === s.port), people = now.online ? now.players.length : 0;
+  // With people there, another dialog asks when.
+  if (people && action !== "start" && action !== "delete" && !decided) return openPlan(now, action);
   const question = action === "start" ? now.control?.state === "missing" &&
       tr("Первый запуск может загрузить образ и карты.") + (latest.xdp?.settings && !latest.xdp.paused_until ? tr(" Фильтр XDP забанит источник загрузки, лучше сначала включить паузу в его параметрах.") : "") :
-    people ? tr("Сейчас на сервере людей: ") + people + tr(". Их отключит сразу, без предупреждения.") : tr("На сервере никого нет.");
+    tr("На сервере никого нет.");
   if (action === "delete") {
     const typed = prompt(tr("Сервер исчезнет из панели, его настройки останутся на хосте в instances/deleted. Чтобы удалить, введите его название: ") + s.name);
     if (typed === null) return;
     if (typed.trim() !== s.name) return alert(tr("Название не совпало, сервер не удалён."));
-  } else if (question && !confirm(commands[action][0] + " " + s.name + "? " + question)) return;
+  } else if (question && !decided && !confirm(commands[action][0] + " " + s.name + "? " + question)) return;
   if ($("launch").open) $("launch").close();
   serverAsked.set(s.port, {time:Date.now(), last:now.control?.last?.id});
   cards(latest);
@@ -445,7 +447,10 @@ function cards(data) {
         button.onclick = () => controlServer(latest.servers.find(other => other.port === s.port), action);
         actions.append(button);
       }
-      box.append(open, actions, node("div", "", "card-note warn"));
+      const plan = node("div", "", "card-plan"), drop = node("button", tr("Отменить"));
+      drop.onclick = () => dropPlan(s.port);
+      plan.append(node("span", ""), drop);
+      box.append(open, actions, node("div", "", "card-note warn"), plan);
       const next = data.servers.find(other => other.port > s.port && $("card-" + other.port));
       if (next) $("card-" + next.port).before(box);
       else $("cards").append(box);
@@ -453,6 +458,8 @@ function cards(data) {
     const card = box.firstChild, [state, title] = serverState(s, data.time);
     box.className = "card " + state;
     serverControls(box, s, data.time);
+    box.lastChild.hidden = !s.plan;
+    if (s.plan) box.lastChild.firstChild.textContent = describePlan(s.plan, data.time);
     box.hidden = unused(s, data.time);
     const watching = s.online ? s.players.length - playing(s).length : 0;
     const parts = [node("b", s.name), node("span", title + (watching && watching < s.players.length ? tr(" · зрителей ") + watching : "") +
@@ -602,6 +609,7 @@ function render(data) {
   attackNews(data);
   filterState(data);
   sayState(data);
+  planState(data);
   playerNow();
   plot();
 }

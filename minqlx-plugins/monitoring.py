@@ -66,7 +66,12 @@ class monitoring(minqlx.Plugin):
             self.told = None
             # The last message of the administrator. Those from before the start are old.
             self.heard = int(time.time() * 1000)
+            # The scores are shown after a match, the game still calls it in progress.
+            self.over = False
             self.add_hook("player_disconnect", self.disconnect)
+            self.add_hook("game_end", self.finish)
+            self.add_hook("map", self.begin)
+            self.add_hook("game_start", self.begin)
             self.add_hook("frame", self.sample)
 
     def disconnect(self, player, reason):
@@ -87,6 +92,12 @@ class monitoring(minqlx.Plugin):
             category = "unknown"
         self.departures.append(dict(id=time.time_ns(), time=time.time(),
                                     name=player.clean_name[:64], reason=category))
+
+    def finish(self, *args):
+        self.over = True
+
+    def begin(self, *args):
+        self.over = False
 
     def attack_notice(self, players):
         """Tell everyone once about an attack, those who join later too, and about its end."""
@@ -153,7 +164,8 @@ class monitoring(minqlx.Plugin):
                 self.departures.popleft()
             data = dict(time=stamp, players=players, bots=bots, process_cpu=time.process_time(),
                         disconnects=list(self.departures),
-                        map=self.get_cvar("mapname"), rx=rx, tx=tx, heard=self.heard)
+                        map=self.get_cvar("mapname"), rx=rx, tx=tx, heard=self.heard,
+                        match=bool(self.game and self.game.state == "in_progress" and not self.over))
             tmp = DIRECTORY / f"{self.port}.tmp"
             tmp.write_text(json.dumps(data), encoding="utf-8")
             tmp.replace(DIRECTORY / f"{self.port}.json")

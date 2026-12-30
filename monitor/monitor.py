@@ -24,6 +24,7 @@ from geography import Geography, locate, statistics_csv
 from health import RETENTION, Health, departures, losses, marks, memory, timeline, troubles, usual_quits
 import history
 from notify import Alerts, Connection, GameNotice, Messages
+from plans import MINUTES, Plans
 
 # The servers of compose.yml, until the control service tells which ones there are.
 SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM", 27964: "CTF", 27965: "CA"}
@@ -245,6 +246,9 @@ class Monitor:
         self.messages = Messages(PLAYERS / "message.state")
         # Sent, but not in the journal yet.
         self.said = []
+        self.plans = Plans(detector.archive.with_name("plans.json"),
+                           lambda now, text, center, port: self.messages.send(now, text, center, [port]),
+                           lambda action, port: send(CONTROL / "control.sock", f"{action} {port}"))
         self.notify_through(telegram)
         self.retention = int(os.getenv("HISTORY_DAYS", "730"))
         self.available = False
@@ -378,6 +382,24 @@ class Monitor:
         if not able:
             return False
         send(CONTROL / "control.sock", text)
+        return True
+
+    def plan(self, text):
+        """Restart or stop a server later, or cancel that."""
+        request = re.fullmatch(r"(?:(restart|stop) (1|5|10|match|empty)|cancel) ([0-9]{5})", text)
+        if not request:
+            raise ValueError("Unknown request")
+        action, when, port = request[1], request[2], int(request[3])
+        now = time.time()
+        with self.lock:
+            if not action:
+                return self.plans.cancel(now, port)
+            row = next((s for s in self.status.get("servers", ()) if s["port"] == port), None)
+            # The players have to hear about it, and only a new plugin tells about the match.
+            if (not row or not row["online"] or not row["control"] or not row["control"]["state"] or row["control"]["busy"]
+                    or when in MINUTES and "heard" not in row or when == "match" and not row.get("match")):
+                return False
+            self.plans.add(now, port, action, when)
         return True
 
     def message(self, body):
@@ -640,6 +662,7 @@ class Monitor:
                 dropped = sample["drop"] or (None, None)
                 self.history.append([t, *sample["pass"], *dropped])
         servers = self.servers(now, sources)
+        self.plans.check(now, servers)
         if sample:
             sample["origins"] = self.ban_origins(sample)
         # After the origins: they need all the bans, not only those of players.
@@ -800,6 +823,7 @@ def application(monitor, password):
         ("/attack.js", "attack.js", "text/javascript"),
         ("/telegram.js", "telegram.js", "text/javascript"),
         ("/create.js", "create.js", "text/javascript"),
+        ("/plan.js", "plan.js", "text/javascript"),
         ("/say.js", "say.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
@@ -822,7 +846,7 @@ def application(monitor, password):
         elif path == "/telegram" and env["REQUEST_METHOD"] == "GET":
             body = json.dumps(monitor.connection.state()).encode()
             mime = "application/json"
-        elif path in ("/unban", "/filter", "/server", "/telegram", "/message"):
+        elif path in ("/unban", "/filter", "/server", "/plan", "/telegram", "/message"):
             # Another site can make the browser send the saved password, but not this
             # header: that needs a permission this server never gives.
             if (env["REQUEST_METHOD"] != "POST" or env.get("HTTP_X_PANEL") != path[1:]
@@ -833,7 +857,7 @@ def application(monitor, password):
             limit = 4096 if path in ("/server", "/message") else 512
             text = env["wsgi.input"].read(min(int(length), limit)).decode("utf-8", "replace") if length.isdecimal() else ""
             try:
-                done = {"/unban": monitor.unban, "/filter": monitor.configure, "/server": monitor.command, "/message": monitor.message,
+                done = {"/unban": monitor.unban, "/filter": monitor.configure, "/server": monitor.command, "/plan": monitor.plan, "/message": monitor.message,
                         "/telegram": lambda text: monitor.connection.ask(text)}[path](text)
                 status = "204 No Content" if done else "404 Not Found"
             except ValueError:

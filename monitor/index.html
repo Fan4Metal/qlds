@@ -17,6 +17,7 @@
   <script defer src="/telegram.js"></script>
   <script defer src="/create.js"></script>
   <script defer src="/say.js"></script>
+  <script defer src="/plan.js"></script>
   <script defer src="/geography.js"></script>
 </head>
 <body>
@@ -414,6 +415,25 @@
   <p id="launchNote"></p>
   <div id="launchRows"></div>
   <div class="actions"><button id="launchNew">Новый сервер</button></div>
+</dialog>
+<dialog id="plan" class="settings" aria-labelledby="planTitle">
+  <div class="player-title">
+    <h2 id="planTitle"></h2>
+    <button id="planClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <form id="planForm">
+    <p id="planPeople"></p>
+    <div id="planWhen" role="radiogroup" aria-labelledby="planTitle">
+      <label><input type="radio" name="when" value="now"><span>Сейчас<small>Отключит всех сразу, без предупреждения</small></span></label>
+      <label><input type="radio" name="when" value="1"><span>Через минуту</span></label>
+      <label><input type="radio" name="when" value="5"><span>Через 5 минут</span></label>
+      <label><input type="radio" name="when" value="10"><span>Через 10 минут</span></label>
+      <label><input type="radio" name="when" value="match"><span>После матча<small>Через 10 секунд после его конца</small></span></label>
+      <label><input type="radio" name="when" value="empty"><span>Когда все уйдут<small>Без сообщений в чате</small></span></label>
+    </div>
+    <p id="planHint"></p>
+    <div class="actions"><button id="planSend"></button><button type="button" id="planCancel">Отмена</button><span id="planNote" class="warn" role="status"></span></div>
+  </form>
 </dialog>
 <dialog id="create" class="settings" aria-labelledby="createTitle">
   <div class="player-title">

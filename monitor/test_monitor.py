@@ -28,6 +28,7 @@ import health
 import history
 import monitor
 import notify
+import plans
 
 
 def sample(t, drop=(30, 20000)):
@@ -146,6 +147,7 @@ class MonitorTests(unittest.TestCase):
         plugin.players = lambda: [SimpleNamespace(steam_id=90000000001), SimpleNamespace(
             steam_id=76561198000000001, ip="192.0.2.1", clean_name="<test>", team="free", ping=30)]
         plugin.get_cvar = lambda key: "campgrounds"
+        plugin.game = SimpleNamespace(state="in_progress")
         self.assertEqual(plugin.event, "frame")
         plugin.callback()
         data = self.panel.collect(time.time())["servers"][0]
@@ -153,6 +155,20 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(data["players"][0]["steam"], "76561198000000001")
         self.assertEqual(data["players"][0]["name"], "<test>")
         self.assertEqual(data["rx"], 100)
+        # The scores after a match are not the match any more.
+        def match():
+            plugin.next_sample = 0
+            plugin.sample()
+            return json.loads((self.root / "27960.json").read_text())["match"]
+        self.assertTrue(match())
+        plugin.finish({})
+        self.assertFalse(match())
+        plugin.begin("campgrounds", "ffa")
+        self.assertTrue(match())
+        plugin.game.state = "warmup"
+        self.assertFalse(match())
+        plugin.game = None
+        self.assertFalse(match())
 
     def test_attack_in_the_game_chat(self):
         class Plugin:
@@ -362,6 +378,7 @@ class MonitorTests(unittest.TestCase):
             plugin = mod.monitoring()
         plugin.players = lambda: []
         plugin.get_cvar = lambda key: "campgrounds"
+        plugin.game = SimpleNamespace(state="in_progress")
         plugin.on_drop(SimpleNamespace(steam_id=90000000001), "timed out")
         player = SimpleNamespace(steam_id=76561198000000001, clean_name="<test>")
         for reason in ("timed out", "kicked: private text", "disconnected", None):
@@ -680,6 +697,103 @@ class MonitorTests(unittest.TestCase):
         publish(700, log=log)
         publish(712, log=log, game=700)
         self.assertEqual(journal("gap"), [("gap", None)])
+
+    def test_planned_restarts(self):
+        t, said, done, path = 1000000, [], [], self.root / "plans.json"
+        say = lambda now, text, center, port: said.append((round(now - t), port, text, center))
+        act = lambda action, port: done.append((action, port))
+        panel = plans.Plans(path, say, act)
+        def row(people=2, match=True, online=True, stopped=False, busy=None, port=27960):
+            return dict(port=port, online=online, players=[{}] * people, match=match, control=dict(state="running", stopped=stopped, busy=busy))
+        def run(first, last, panel=panel, **state):
+            """The words and the requests of these seconds."""
+            for second in range(first, last):
+                panel.check(t + second, [row(**state)])
+            result = [(at, text, center) for at, _, text, center in said], done[:]
+            said.clear(), done.clear()
+            return result
+        back = "^7Это займёт минуту, возвращайтесь!"
+        soon = (240, f"^3Сервер будет перезапущен через минуту. {back}", True)
+        last = (290, f"^1Сервер перезапускается через 10 секунд. {back}", True)
+        panel.add(t, 27960, "restart", "5")
+        rows = [row(), row(port=27961)]
+        panel.check(t, rows)
+        self.assertEqual((rows[0]["plan"], "plan" in rows[1]), (dict(action="restart", when="5", at=t + 300), False))
+        self.assertEqual(run(0, 300), ([(0, f"^3Сервер будет перезапущен через 5 минут. {back}", False), soon, last], []))
+        self.assertEqual(run(300, 310), ([], [("restart", 27960)]))
+        # The shortest one is said once, not twice.
+        panel.add(t, 27960, "stop", "1")
+        words, asked = run(0, 70)
+        self.assertEqual(([at for at, _, _ in words], asked), ([0, 50], [("stop", 27960)]))
+        # Everyone has left. A change of the map is not that.
+        panel.add(t, 27960, "restart", "10")
+        self.assertEqual((run(0, 5)[1], run(5, 10, people=0)[1], run(10, 12)[1], run(12, 22, people=0)[1]), ([], [], [], []))
+        self.assertEqual(run(22, 40, people=0)[1], [("restart", 27960)])
+        # After the match, with time to look at the scores.
+        panel.add(t, 27960, "restart", "match")
+        self.assertEqual(run(0, 2000), ([(0, f"^3После этого матча сервер будет перезапущен. {back}", False)], []))
+        self.assertEqual(run(2000, 2005, online=False), ([], []))
+        self.assertEqual(run(2005, 2030, match=False), ([(2005, last[1], True)], [("restart", 27960)]))
+        # When nobody is there, without a word.
+        panel.add(t, 27960, "stop", "empty")
+        self.assertEqual(run(0, 2000, match=False), ([], []))
+        self.assertTrue(panel.cancel(t, 27960))
+        self.assertEqual((panel.cancel(t, 27960), said), (False, []))
+        panel.add(t, 27960, "stop", "10")
+        said.clear()
+        self.assertTrue(panel.cancel(t, 27960))
+        self.assertEqual(run(0, 700), ([(0, "^2Остановка отменена, ^7играем дальше.", False)], []))
+        # The panel restarts in between. It says and does what is left, once.
+        panel.add(t, 27960, "restart", "5")
+        run(0, 250)
+        again = plans.Plans(path, say, act)
+        self.assertEqual(run(255, 400, again), ([last], [("restart", 27960)]))
+        self.assertEqual(plans.Plans(path, say, act).plans, {})
+        # Too late, or somebody was faster.
+        for state, at in ((dict(), 400), (dict(stopped=True), 10), (dict(busy="restart"), 10)):
+            panel.add(t, 27960, "restart", "5")
+            said.clear()
+            self.assertEqual((run(at, at + 5, **state), panel.plans), (([], []), {}))
+        for broken in ("", "[]", "[1]", '{"27960":{}}', '{"27960":5}'):
+            path.write_text(broken)
+            self.assertEqual(plans.Plans(path, say, act).plans, {})
+
+    def test_planned_restarts_over_http(self):
+        t, sent, statuses = time.time(), [], []
+        folder = self.root / "control"
+        folder.mkdir()
+        app = monitor.application(self.panel, b"example-password")
+        def publish(state="running", **game):
+            nonlocal t
+            t += 1
+            data = dict(time=t, rx=0, tx=0, players=[dict(steam="76561198000000001", name="Nick", ip="192.0.2.1", team="free", ping=9)], **game)
+            (self.root / "27960.json").write_text(json.dumps(data))
+            (folder / "servers.json").write_text(json.dumps(dict(time=t, states={"27960": state}, busy={}, log=[])))
+            self.panel.status = self.panel.collect(t)
+            return next(s for s in self.panel.status["servers"] if s["port"] == 27960).get("plan")
+        def post(body):
+            env = dict(PATH_INFO="/plan", QUERY_STRING="", REQUEST_METHOD="POST", HTTP_X_PANEL="plan", CONTENT_LENGTH=str(len(body)),
+                       HTTP_AUTHORIZATION="Basic " + base64.b64encode(b"admin:example-password").decode())
+            env["wsgi.input"] = io.BytesIO(body.encode())
+            app(env, lambda status, headers: statuses.append(status[:3]))
+            return statuses[-1]
+        with patch.object(monitor, "send", lambda path, text: sent.append((path.name, text))), patch.object(monitor.time, "time", lambda: t):
+            self.assertIsNone(publish())
+            for wrong in ("", "restart 27960", "restart 3 27960", "start 5 27960", "restart 5 2796", "cancel", "cancel 5 27960", "restart 5 27960\n"):
+                self.assertEqual(post(wrong), "400", wrong)
+            # A plugin of an earlier version cannot warn and does not know about the match.
+            self.assertEqual([post(f"restart {when} 27960") for when in ("5", "match", "empty")], ["404", "404", "204"])
+            self.assertEqual(post("cancel 27960"), "204")
+            self.assertIsNone(publish(heard=1, match=False))
+            self.assertEqual([post(body) for body in ("restart match 27960", "restart 5 27961", "cancel 27960")], ["404"] * 3)
+            self.assertEqual(post("restart 1 27960"), "204")
+            self.assertEqual(publish(heard=1), dict(action="restart", when="1", at=t + 59))
+            message, = json.loads((self.root / "message.state").read_text())
+            self.assertEqual((message["ports"], message["center"]), ([27960], True))
+            self.assertEqual(sent, [])
+            t += 60
+            self.assertIsNone(publish(heard=1))
+            self.assertEqual(sent, [("control.sock", "restart 27960")])
 
     def test_cpu_episodes(self):
         t = 10000000
