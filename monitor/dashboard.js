@@ -460,8 +460,8 @@ function players(data) {
   const live = data.servers.filter(s => s.online);
   const active = live.reduce((n, s) => n + playing(s).length, 0);
   const everyone = live.reduce((n, s) => n + s.players.length, 0);
-  show("online", live.length ? active : "—");
-  show("spec", live.length ? "+ " + (everyone - active) + tr(" наблюдают") : data.servers.length ? tr("Серверы недоступны") : tr("Серверов ещё нет."));
+  show("online", live.length ? everyone : "—");
+  show("spec", live.length ? tr("из них зрителей: ") + (everyone - active) : data.servers.length ? tr("Серверы недоступны") : tr("Серверов ещё нет."));
   const chosen = live.filter(s => !select.value || s.port === +select.value);
   const list = chosen.flatMap(s => s.players.map(p => ({...p, server:s.name})));
   playerTable(sortPlayers(list), chosen.length ? tr("Нет игроков") : tr("Нет свежих данных minqlx"));

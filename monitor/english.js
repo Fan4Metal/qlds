@@ -389,7 +389,7 @@ const ENGLISH = {
   "CPU игры": "Game CPU",
   "Сеть, Кбит/с": "Network, Kbps",
   "Зрители · боты": "Spectators · bots",
-  " наблюдают": " watching",
+  "из них зрителей: ": "spectators among them: ",
   "Серверы недоступны": "Servers are unavailable",
   "Нет игроков": "No players",
   "Нет свежих данных minqlx": "No fresh data from minqlx",
