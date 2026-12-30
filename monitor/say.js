@@ -41,6 +41,9 @@ function sayCheck() {
   $("sayHint").className = bad ? "warn" : "";
   $("sayText").setAttribute("aria-invalid", String(bad));
   const ports = sayPorts();
+  const able = sayServers().filter(s => s.heard != null).length;
+  $("sayAll").children[0].disabled = ports.length === able;
+  $("sayAll").children[1].disabled = !ports.length;
   $("saySend").disabled = bad || empty || !ports.length || !!sayAsked;
   return bad || empty || !ports.length ? null : {text, center:$("sayCenter").checked, ports};
 }
@@ -81,6 +84,7 @@ function sayState(data) {
       label.append(box, node("span", s.name + " · " + tr("людей ") + s.players.length));
       return label;
     }));
+    $("sayAll").hidden = list.length < 2;
     const old = list.filter(s => s.heard == null).map(s => s.name);
     show("sayOld", !list.length ? tr("Ни один сервер не запущен.") : old.length ?
       tr("Плагин старой версии, напишите в чате игры !reload monitoring: ") + old.join(", ") : "");
@@ -104,6 +108,9 @@ for (const button of document.querySelectorAll(".say-open")) button.onclick = ()
   if (!sayAsked) sayNote("");
   sayView.showModal();
   sayState(latest);
+};
+for (const button of $("sayAll").children) button.onclick = () => {
+  for (const box of $("sayServers").querySelectorAll("input")) if (!box.disabled && box.checked !== (button.value === "all")) box.click();
 };
 $("sayText").oninput = sayCheck;
 $("sayClose").onclick = () => sayView.close();

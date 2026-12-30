@@ -700,5 +700,6 @@ const ENGLISH = {
   "Весь CPU на 100% — ": "All CPU at 100% — ",
   "пришло ": "received ",
   "Открыт": "Open",
-  "Закрыт": "Closed"
+  "Закрыт": "Closed",
+  "Снять все": "None"
 };
