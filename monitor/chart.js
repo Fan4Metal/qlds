@@ -101,7 +101,9 @@ function timeChart(canvas, move, stretched = () => {}) {
     const x = t => left + (t - from) * width / (to - from);
     const y = n => base - n * tall / top;
     const highest = seen.reduce((best, p) => !best || level(p) > level(best) ? p : best, null);
-    scale = {x, left, width, top, peak, highest:Math.max(peak, highest ? level(highest) : 0), loud:seen.some(p => !calm(p))};
+    // By hand the top goes well above the data and the alert threshold, even on a quiet day.
+    scale = {x, left, width, top, least:view.floor / 5, loud:seen.some(p => !calm(p)),
+      most:4 * Math.max(peak, highest ? level(highest) : 0, view.limit || 0)};
 
     ctx.fillStyle = ink;
     const title = view.title + (!highest || level(highest) <= top ? "" :
@@ -313,14 +315,14 @@ function timeChart(canvas, move, stretched = () => {}) {
 
   function stretch(factor, from = scale?.top) {
     if (factor == null) height = null;
-    else if (from) height = Math.min(20 * Math.max(scale.peak, view.floor), Math.max(view.floor / 5, from * factor));
+    else if (from) height = Math.min(scale.most, Math.max(scale.least, from * factor));
     draw();
     stretched();
   }
   draw.stretch = stretch;
   draw.stretched = () => height != null;
   // The top now, the tops worth choosing and whether there is an attack to leave out.
-  draw.heights = () => scale && {top:scale.top, least:view.floor / 5, most:4 * scale.highest, loud:scale.loud};
+  draw.heights = () => scale && {top:scale.top, least:scale.least, most:scale.most, loud:scale.loud};
   const onAxis = ev => ev.offsetX < scale.left && ev.offsetY > 20;
 
   // One pointer drags the window, two of them stretch it. The mouse also drags the axis.

@@ -152,6 +152,13 @@ function controls() {
   save("charts", {period, metric, calm});
 }
 
+// About how long a window is: "45 мин", "≈ 7,7 ч", "≈ 12 дн".
+function about(span) {
+  const [unit, name] = span < 5400 ? [60, tr(" мин")] : span < 172800 ? [3600, tr(" ч")] : [86400, tr(" дн")];
+  const n = span / unit, digits = unit > 60 && n < 10 ? 1 : 0;
+  return (Math.abs(n - n.toFixed(digits)) < .01 ? "" : "≈ ") + fmt(n, digits, name);
+}
+
 const spanState = scaleSlider($("span"), () => {
   if (!latest) return null;
   const [from, to] = visible();
@@ -170,7 +177,7 @@ function scaleState() {
   $("calm").disabled = !loud;
   $("fit").setAttribute("aria-pressed", String(!byHand && !apart));
   $("calm").setAttribute("aria-pressed", String(!byHand && apart));
-  spanState(span => span < 172800 ? duration(span) : fmt(span / 86400, 1, tr(" дн")));
+  spanState(about);
   stretchState(top => tr("до ") + fmt(top, 2, metric === "pps" ? " PPS" : tr(" Мбит/с")));
 }
 
@@ -204,9 +211,9 @@ function plot() {
   const partial = stored && stored.key !== key && (stored.since > from || stored.until < to - 60);
   $("charts").classList.toggle("loading", !ready || !stored || partial);
   const middle = t => Math.min(latest.time, t + stored.step / 2);
-  const date = t => new Date(t * 1000).toLocaleDateString(LOCALE);
-  const days = range && (date(from) !== date(latest.time) || date(to) !== date(latest.time)) ?
-    " · " + [...new Set([date(from), date(to)])].join(" – ") : "";
+  const date = t => new Date(t * 1000).toLocaleDateString(LOCALE, {day:"2-digit", month:"2-digit"});
+  const days = !range ? "" : (date(from) !== date(latest.time) || date(to) !== date(latest.time) ?
+    " · " + [...new Set([date(from), date(to)])].join(" – ") : "") + " · " + about(to - from);
   const marks = stored?.marks;
   const lost = (marks?.lost || []).map(([start, kind, port, name, reason, players, steam, ping, ping_max, silent]) =>
     ({start, kind, port, name, reason, players, steam, ping, ping_max, silent,
