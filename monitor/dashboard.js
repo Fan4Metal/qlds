@@ -669,7 +669,7 @@ function describeEvent(e) {
       ...attackOrigins(e.countries || {}),
       ...(e.active ? [tr("идёт сейчас")] : e.interrupted ? [tr("наблюдение прервано")] : [])].join(" · ");
   }
-  if (e.kind === "unban") return tr("Вручную из панели");
+  if (e.kind === "unban") return e.reason ? tr("Все баны сразу, вручную из панели. Адресов: ") + fmt(+e.reason) : tr("Вручную из панели");
   if (e.kind === "filter") return describeFilter(e);
   if (e.kind === "server") {
     const [action, error] = JSON.parse(e.reason);

@@ -185,6 +185,12 @@ class Health:
             self.db.execute("INSERT OR IGNORE INTO events(id,kind,start,end,name) VALUES (?, 'unban', ?, ?, ?)",
                             (f"unban:{now}:{names}", now, now, names or None))
 
+    def unbanned_all(self, at, count):
+        """Every ban was lifted at once. The filter repeats it in each snapshot."""
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO events(id,kind,start,end,reason) VALUES (?, 'unban', ?, ?, ?)",
+                            (f"unban:all:{at}", at, at, str(count)))
+
     def filter_changed(self, now, changes):
         """Settings of the filter as {key: [before, after]}."""
         with self.db:

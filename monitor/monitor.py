@@ -462,9 +462,16 @@ class Monitor:
                                  known(troubles, self.health_path)))
 
     def unban(self, ip):
-        """Ask the filter to lift a ban. It checks the request itself."""
+        """Ask the filter to lift a ban, or "all" of them. It checks the request itself."""
         with self.lock:
             sample = self.status.get("xdp") or {}
+        if ip == "all":
+            # An older filter does not know this request and says nothing about it.
+            if not sample.get("unban") or "cleared" not in sample:
+                return False
+            self.ask_filter("unban all")
+            return True
+        with self.lock:
             ban = next((ban for ban in sample.get("banned", ()) if ban["ip"] == ip), None)
             if not sample.get("unban") or not ban:
                 return False
@@ -575,6 +582,9 @@ class Monitor:
                 cpu = self.health.update(now, servers)
                 if sample:
                     self.filter_changes(now, sample)
+                    at, count = sample.get("cleared") or (0, 0)
+                    if count and now - at < 60:
+                        self.health.unbanned_all(at, count)
                 self.health.server_actions(now, self.actions)
                 # Record a removal once the filter confirms it.
                 for ip, (asked, names) in list(self.unbans.items()):

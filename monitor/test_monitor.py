@@ -466,6 +466,28 @@ class MonitorTests(unittest.TestCase):
         publish(4004, "192.0.2.1", unban=False)
         self.assertEqual(post(), "404")
 
+        # All at once, also with addresses nobody played from.
+        sent.clear()
+        with patch.object(monitor, "socket", fake):
+            publish(4005, "192.0.2.9")
+            self.assertEqual(post("all"), "404", "an older filter")
+            publish(4006, "192.0.2.9", unban=False, cleared=None)
+            self.assertEqual(post("all"), "404")
+            publish(4007, "192.0.2.9", cleared=None)
+            self.assertEqual((post("all", HTTP_X_PANEL=""), sent), ("403", []))
+            self.assertEqual((post("all"), sent), ("204", [(b"unban all", "eth0.sock")]))
+        def cleared():
+            return [r["reason"] for r in health.timeline(self.panel.health_path, t+4200, 1, "unban", 0)["rows"]]
+        self.assertEqual(cleared(), [None])
+        # Repeated in every snapshot, recorded once.
+        for offset in (4008, 4009):
+            publish(offset, cleared=[t+4008, 345])
+        self.assertEqual(cleared(), ["345", None])
+        # Nothing was lifted, or it was long ago.
+        publish(4010, cleared=[t+4010, 0])
+        publish(4100, cleared=[t+4011, 7])
+        self.assertEqual(cleared(), ["345", None])
+
     def test_origins_of_bans(self):
         t = time.time()
         places = {"1": ("BR", "Belém"), "2": ("BR", "Belém"), "3": ("IN", "")}

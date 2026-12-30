@@ -457,6 +457,11 @@
   <p>Новые баны не ставятся, действующие остаются. Нужна перед большой загрузкой на сервер, иначе её источник получит бан. Защита вернётся сама.</p>
   <p id="filterPaused" class="warn"></p>
   <div class="actions" id="filterPause"><button value="900">15 мин</button><button value="1800">30 мин</button><button value="3600">1 ч</button><button value="0" hidden>Включить защиту сейчас</button></div>
+  <h3>Сброс банов</h3>
+  <p>Снимает баны со всех адресов, а не только с адресов игроков. Кто продолжит превышать пороги, получит бан снова.</p>
+  <p id="clearMode" class="warn"></p>
+  <p id="clearCount"></p>
+  <div class="actions"><button id="clearBans">Снять все баны</button><span id="clearNote" role="status"></span></div>
 </dialog>
 <dialog id="bot" class="settings" aria-labelledby="botTitle">
   <div class="player-title">

@@ -78,9 +78,9 @@ function filterCheck() {
   return valid && count ? changes : null;
 }
 
-function filterNote(text, warn = false) {
-  show("filterNote", text);
-  $("filterNote").className = warn ? "warn" : "";
+function filterNote(text, warn = false, id = "filterNote") {
+  show(id, text);
+  $(id).className = warn ? "warn" : "";
 }
 
 const filterLog = () => tr("Причина в журнале фильтра: journalctl -u xdp-rate-limit@") + latest.iface;
@@ -94,19 +94,20 @@ function filterState(data) {
   if (!xdp?.settings) {
     filterNote(tr("Нет свежих данных фильтра"), true);
     $("filterSave").disabled = true;
-    for (const button of $("filterPause").children) button.disabled = true;
+    for (const button of [...$("filterPause").children, $("clearBans")]) button.disabled = true;
     return;
   }
   if (filterAsked) {
-    const {changes, pause, time} = filterAsked;
-    const done = changes ? Object.keys(changes).every(key => xdp.settings[key] === changes[key]) :
+    const {changes, pause, clear, time, place} = filterAsked;
+    const done = clear ? !!xdp.cleared && xdp.cleared[0] !== filterAsked.before :
+      changes ? Object.keys(changes).every(key => xdp.settings[key] === changes[key]) :
       pause ? xdp.paused_until != null && xdp.paused_until !== filterAsked.before : xdp.paused_until == null;
     if (done) {
       filterAsked = null;
-      filterNote(changes ? tr("Применено") : "");
+      filterNote(clear ? tr("Снято банов: ") + fmt(xdp.cleared[1]) : changes ? tr("Применено") : "", false, place);
     } else if (Date.now() - time > 8000) {
       filterAsked = null;
-      filterNote(tr("Фильтр не выполнил запрос. ") + filterLog(), true);
+      filterNote(tr("Фильтр не выполнил запрос. ") + filterLog(), true, place);
     }
   } else if ($("filterNote").textContent === tr("Нет свежих данных фильтра")) filterNote("");
   for (const [key] of FILTER_FIELDS) {
@@ -124,19 +125,23 @@ function filterState(data) {
     button.disabled = !xdp.config || !!filterAsked;
     if (button.value === "0") button.hidden = left == null;
   }
+  show("clearMode", !xdp.unban ? tr("Чтобы снимать баны отсюда, задайте на сервере \"monitor_unban\": true в /etc/xdp-rate-limit/config.json.") :
+    !("cleared" in xdp) ? tr("Фильтр на сервере не умеет снимать все баны сразу, обновите xdp-rate-limit-smart.") : "");
+  show("clearCount", xdp.bans ? tr("Сейчас забанено адресов: ") + fmt(xdp.bans) : tr("Сейчас активных банов нет"));
+  $("clearBans").disabled = !xdp.unban || !("cleared" in xdp) || !xdp.bans || !!filterAsked;
   filterCheck();
 }
 
-async function filterSend(request, asked) {
-  filterAsked = {...asked, time:Date.now()};
-  filterNote(tr("Отправлено, жду ответа фильтра…"));
+async function filterSend(path, body, asked, place = "filterNote") {
+  filterAsked = {...asked, place, time:Date.now()};
+  filterNote(tr("Отправлено, жду ответа фильтра…"), false, place);
   filterState(latest);
   try {
-    const res = await command("filter", JSON.stringify(request));
+    const res = await command(path, body);
     if (!res.ok) throw Error(res.status);
   } catch {
     filterAsked = null;
-    filterNote(tr("Не удалось передать запрос фильтру"), true);
+    filterNote(tr("Не удалось передать запрос фильтру"), true, place);
     filterState(latest);
   }
   refresh();
@@ -145,6 +150,7 @@ async function filterSend(request, asked) {
 $("filterOpen").onclick = () => {
   if (!latest) return;
   filterNote("");
+  filterNote("", false, "clearNote");
   for (const field of filterInputs.values()) field.input.value = field.shown;
   filterView.showModal();
   filterState(latest);
@@ -158,12 +164,17 @@ $("filterReset").onclick = () => {
 $("filterForm").onsubmit = ev => {
   ev.preventDefault();
   const changes = filterCheck();
-  if (changes && !$("filterSave").disabled) filterSend(changes, {changes});
+  if (changes && !$("filterSave").disabled) filterSend("filter", JSON.stringify(changes), {changes});
 };
 for (const button of $("filterPause").children) button.onclick = () => {
   const seconds = +button.value;
   if (seconds && !confirm(tr("Приостановить защиту на ") + exactTime(seconds) + tr("? Новые баны ставиться не будут."))) return;
-  filterSend({pause:seconds}, {pause:seconds, before:latest.xdp?.paused_until});
+  filterSend("filter", JSON.stringify({pause:seconds}), {pause:seconds, before:latest.xdp?.paused_until});
+};
+$("clearBans").onclick = () => {
+  if (!confirm(tr("Снять все баны? Забанено адресов: ") + fmt(latest.xdp?.bans) +
+    tr(". Если идёт атака, её источники снова пройдут, пока фильтр не забанит их заново."))) return;
+  filterSend("unban", "all", {clear:true, before:latest.xdp?.cleared?.[0]}, "clearNote");
 };
 
 // A line of the journal about one change, whoever made it.
