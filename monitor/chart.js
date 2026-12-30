@@ -7,7 +7,25 @@
 const TICKS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200,
   86400, 172800, 432000, 864000, 1296000];
 // One press of a button or a key, for the time, the height and the map alike.
-const ZOOM_STEP = 1.25;
+const ZOOM_STEP = 1.1;
+// A small step needs many presses: a button that is held repeats its action.
+function repeats(button, act) {
+  let timer, held = false;
+  const again = () => {
+    if (button.disabled) return;
+    held = true;
+    act();
+    timer = setTimeout(again, 70);
+  };
+  button.onpointerdown = ev => {
+    clearTimeout(timer);
+    held = false;
+    if (!ev.button) timer = setTimeout(again, 400);
+  };
+  button.onpointerup = button.onpointerleave = button.onpointercancel = () => clearTimeout(timer);
+  // The click that ends a long press has done its work. One from the keyboard has no detail.
+  button.onclick = ev => { if (!held || !ev.detail) act(); };
+}
 // All charts of the page: the cursor of one shows the same moment on the others.
 const timeCharts = [];
 // The top of an axis with five round steps.
@@ -358,8 +376,8 @@ function timeChart(canvas, move, stretched = () => {}) {
     const sideways = Math.abs(ev.deltaX) > Math.abs(ev.deltaY);
     const delta = Math.max(-100, Math.min(100, (sideways ? ev.deltaX : ev.deltaY) * (ev.deltaMode ? 33 : 1)));
     if (sideways) pan(delta / 1000);
-    else if (onAxis(ev)) stretch(Math.exp(delta / 800));
-    else zoom(Math.exp(delta / 800), Math.min(view.to, Math.max(view.from, time(ev.offsetX))));
+    else if (onAxis(ev)) stretch(Math.exp(delta / 1600));
+    else zoom(Math.exp(delta / 1600), Math.min(view.to, Math.max(view.from, time(ev.offsetX))));
   }, {passive: false});
   canvas.ondblclick = ev => scale && onAxis(ev) ? stretch() : move();
   canvas.tabIndex = 0;

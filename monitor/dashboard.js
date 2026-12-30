@@ -818,12 +818,14 @@ async function refresh() {
   }
 }
 refresh.id = 0;
-for (const button of $("height").children) button.onclick = () => {
-  if (button.value) return drawTraffic.stretch(ZOOM_STEP ** +button.value);
-  calm = button.id === "calm" && (!calm || drawTraffic.stretched());
-  drawTraffic.stretch();
-  plot();
-};
+for (const button of $("height").children) {
+  if (button.value) repeats(button, () => drawTraffic.stretch(ZOOM_STEP ** +button.value));
+  else button.onclick = () => {
+    calm = button.id === "calm" && (!calm || drawTraffic.stretched());
+    drawTraffic.stretch();
+    plot();
+  };
+}
 for (const id of ["units", "period"]) {
   for (const button of $(id).children) button.onclick = () => {
     if (id === "units") {
@@ -840,7 +842,7 @@ for (const id of ["units", "period"]) {
     loadHistory();
   };
 }
-for (const button of $("window").children) button.onclick = () => {
+for (const button of $("window").children) (/^(in|out)$/.test(button.value) ? repeats : (b, act) => { b.onclick = act; })(button, () => {
   if (!latest) return;
   const [from, to] = visible(), span = to - from;
   // A window that follows the time keeps its end, another one its middle.
@@ -848,7 +850,7 @@ for (const button of $("window").children) button.onclick = () => {
     move(from - span * (factor - 1) / 2, to + span * (factor - 1) / 2);
   ({earlier: () => move(from - span / 2, to - span / 2), later: () => move(from + span / 2, to + span / 2),
     out: () => zoom(ZOOM_STEP), in: () => zoom(1 / ZOOM_STEP), reset: () => move()})[button.value]();
-};
+});
 controls();
 $("server").onchange = () => latest && players(latest);
 document.onvisibilitychange = () => {
