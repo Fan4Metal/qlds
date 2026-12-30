@@ -819,7 +819,7 @@ async function refresh() {
 }
 refresh.id = 0;
 for (const button of $("height").children) button.onclick = () => {
-  if (button.value) return drawTraffic.stretch(+button.value);
+  if (button.value) return drawTraffic.stretch(ZOOM_STEP ** +button.value);
   calm = button.id === "calm" && (!calm || drawTraffic.stretched());
   drawTraffic.stretch();
   plot();
@@ -847,7 +847,7 @@ for (const button of $("window").children) button.onclick = () => {
   const zoom = factor => range?.to == null ? move(to - span * factor, to) :
     move(from - span * (factor - 1) / 2, to + span * (factor - 1) / 2);
   ({earlier: () => move(from - span / 2, to - span / 2), later: () => move(from + span / 2, to + span / 2),
-    out: () => zoom(2), in: () => zoom(.5), reset: () => move()})[button.value]();
+    out: () => zoom(ZOOM_STEP), in: () => zoom(1 / ZOOM_STEP), reset: () => move()})[button.value]();
 };
 controls();
 $("server").onchange = () => latest && players(latest);

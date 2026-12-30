@@ -6,12 +6,19 @@
 // does draw.stretch(factor). Without a factor it fits the data again. stretched() is told.
 const TICKS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200,
   86400, 172800, 432000, 864000, 1296000];
+// One press of a button or a key, for the time, the height and the map alike.
+const ZOOM_STEP = 1.25;
 // All charts of the page: the cursor of one shows the same moment on the others.
 const timeCharts = [];
 // The top of an axis with five round steps.
 function roundTop(peak) {
   const unit = 10 ** Math.floor(Math.log10(peak / 5));
   return 5 * Math.ceil(peak / (5 * unit) - 1e-9) * unit;
+}
+// The round step of the lines on an axis with any top, three to six of them.
+function roundStep(top) {
+  const unit = 10 ** Math.floor(Math.log10(top / 5));
+  return unit * [1, 2, 5, 10].find(n => top / (n * unit) < 6);
 }
 function timeChart(canvas, move, stretched = () => {}) {
   const ctx = canvas.getContext("2d");
@@ -64,8 +71,10 @@ function timeChart(canvas, move, stretched = () => {}) {
     let peak = (quiet.length ? quiet : seen).reduce((n, p) => Math.max(n, level(p)), view.floor);
     // Show the alert threshold once traffic comes close to it.
     if (view.limit && peak > view.limit / 2) peak = Math.max(peak, view.limit);
-    const top = roundTop(height ?? peak);
-    const left = Math.max(46, ctx.measureText(fmt(top, 2)).width + 20);
+    // A height chosen by hand is kept as it is: rounded, it would move in leaps.
+    const top = height ?? roundTop(peak), step = height == null ? top / 5 : roundStep(top);
+    const lines = Math.floor(top / step + 1e-9);
+    const left = Math.max(46, ctx.measureText(fmt(lines * step, 2)).width + 20);
     const width = w - left - 36, base = h - 26, tall = base - 28;
     const x = t => left + (t - from) * width / (to - from);
     const y = n => base - n * tall / top;
@@ -80,10 +89,10 @@ function timeChart(canvas, move, stretched = () => {}) {
     ctx.strokeStyle = grid;
     ctx.beginPath();
     ctx.textAlign = "right";
-    for (let i = 0; i <= 5; i += tall > 100 ? 1 : 5) {
-      ctx.fillText(fmt(i * top / 5, 2), left - 8, y(i * top / 5) + 4);
-      ctx.moveTo(left, y(i * top / 5));
-      ctx.lineTo(left + width, y(i * top / 5));
+    for (let i = 0; i <= lines; i += tall > 100 ? 1 : lines) {
+      ctx.fillText(fmt(i * step, 2), left - 8, y(i * step) + 4);
+      ctx.moveTo(left, y(i * step));
+      ctx.lineTo(left + width, y(i * step));
     }
     ctx.textAlign = "center";
     const count = Math.max(2, Math.min(10, Math.floor(width / 70)));
@@ -280,7 +289,6 @@ function timeChart(canvas, move, stretched = () => {}) {
     move(view.from + shift, view.to + shift);
   }
 
-  // From the round top a button always makes a step, the wheel and dragging add up between them.
   function stretch(factor, from = scale?.top) {
     if (factor == null) height = null;
     else if (from) height = Math.min(20 * Math.max(scale.peak, view.floor), Math.max(view.floor / 5, from * factor));
@@ -350,8 +358,8 @@ function timeChart(canvas, move, stretched = () => {}) {
     const sideways = Math.abs(ev.deltaX) > Math.abs(ev.deltaY);
     const delta = Math.max(-100, Math.min(100, (sideways ? ev.deltaX : ev.deltaY) * (ev.deltaMode ? 33 : 1)));
     if (sideways) pan(delta / 1000);
-    else if (onAxis(ev)) stretch(Math.exp(delta / 400), height ?? scale.top);
-    else zoom(Math.exp(delta / 400), Math.min(view.to, Math.max(view.from, time(ev.offsetX))));
+    else if (onAxis(ev)) stretch(Math.exp(delta / 800));
+    else zoom(Math.exp(delta / 800), Math.min(view.to, Math.max(view.from, time(ev.offsetX))));
   }, {passive: false});
   canvas.ondblclick = ev => scale && onAxis(ev) ? stretch() : move();
   canvas.tabIndex = 0;
@@ -363,10 +371,10 @@ function timeChart(canvas, move, stretched = () => {}) {
       const last = seen.length - 1;
       const i = hover == null ? last + 1 : seen.indexOf(nearest(hover));
       point(seen[Math.min(last, Math.max(0, i + side))][0]);
-    } else if (ev.key === "ArrowUp") stretch(.5);
-    else if (ev.key === "ArrowDown") stretch(2);
-    else if ("+=".includes(ev.key)) zoom(1 / 1.5, hover ?? view.to);
-    else if (ev.key === "-") zoom(1.5, hover ?? view.to);
+    } else if (ev.key === "ArrowUp") stretch(1 / ZOOM_STEP);
+    else if (ev.key === "ArrowDown") stretch(ZOOM_STEP);
+    else if ("+=".includes(ev.key)) zoom(1 / ZOOM_STEP, hover ?? view.to);
+    else if (ev.key === "-") zoom(ZOOM_STEP, hover ?? view.to);
     else if (ev.key === "Home") move();
     else if (ev.key === "Enter" && hover != null) pin(markAt(scale.x(hover), 8));
     else if (ev.key === "Escape" && pinned) pin(null);

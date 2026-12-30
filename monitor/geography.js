@@ -356,17 +356,17 @@
     if (!ev.deltaY || (zoom === 1 && ev.deltaY > 0)) return;
     ev.preventDefault();
     const delta = ev.deltaMode === 0 ? ev.deltaY : ev.deltaY*30;
-    transform(Math.exp(-clamp(delta,-200,200)*.003),position(ev));
+    transform(Math.exp(-clamp(delta,-200,200)*.0015),position(ev));
   }, {passive:false});
-  map.ondblclick = ev => transform(2,position(ev));
-  $("zoomIn").onclick = () => transform(1.5);
-  $("zoomOut").onclick = () => transform(1/1.5);
+  map.ondblclick = ev => transform(ZOOM_STEP**2,position(ev));
+  $("zoomIn").onclick = () => transform(ZOOM_STEP);
+  $("zoomOut").onclick = () => transform(1/ZOOM_STEP);
   $("zoomReset").onclick = () => go("world");
   for (const button of $("region").children) button.onclick = () => go(button.value);
   map.onkeydown = ev => {
     const moves = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
-    if (ev.key === "+" || ev.key === "=") transform(1.5);
-    else if (ev.key === "-") transform(1/1.5);
+    if (ev.key === "+" || ev.key === "=") transform(ZOOM_STEP);
+    else if (ev.key === "-") transform(1/ZOOM_STEP);
     else if (ev.key === "Home") go("players");
     else if (Object.hasOwn(moves,ev.key)) {
       const [x,y] = moves[ev.key];
