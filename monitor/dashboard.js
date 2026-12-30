@@ -329,7 +329,7 @@ function serverState(s, now) {
    its snapshot shows the progress and the result. */
 const commands = {start:[tr("Запустить"), tr("запустить")], restart:[tr("Перезапустить"), tr("перезапустить")], stop:[tr("Остановить"), tr("остановить")]};
 // What the errors call the requests that have no button on the card.
-const verbs = {...Object.fromEntries(Object.entries(commands).map(([action, [, verb]]) => [action, verb])), delete:tr("удалить")};
+const verbs = {...Object.fromEntries(Object.entries(commands).map(([action, [, verb]]) => [action, verb])), delete:tr("удалить"), settings:tr("изменить настройки")};
 const serverAsked = new Map();
 
 async function controlServer(s, action, decided = false) {
@@ -371,7 +371,7 @@ function launch(data) {
   show("idleCount", count ? tr("Не запущены: ") + count : "");
   if (!$("launch").open) return;
   $("launchNew").hidden = !data.new;
-  const lines = list.map(s => ({s, title:serverState(s, data.time)[1], ready:!!s.control?.state, deletable:!!s.control?.deletable}));
+  const lines = list.map(s => ({s, title:serverState(s, data.time)[1], ready:!!s.control?.state, deletable:!!s.control?.deletable, editable:!!s.control?.editable}));
   // Redrawn only after a change, to keep the focus.
   const shown = JSON.stringify([lines.map(({s, ...line}) => [s.port, s.name, line]), !!data.new]);
   if (shown === launchShown) return;
@@ -383,6 +383,12 @@ function launch(data) {
     const line = node("div", ""), name = node("div", ""), start = node("button", tr("Запустить"));
     name.append(node("b", s.name), node("span", (s.control && !s.control.state ? tr("Docker недоступен") : title) + tr(" · порт ") + s.port));
     line.append(name);
+    if (s.control?.editable) {
+      const settings = node("button", tr("Настройки"));
+      settings.setAttribute("aria-label", tr("Настройки ") + s.name);
+      settings.onclick = () => openEdit(s);
+      line.append(settings);
+    }
     if (deletable) {
       const remove = node("button", tr("Удалить"));
       remove.disabled = !ready;
@@ -416,14 +422,17 @@ function serverControls(card, s, now) {
   else if (asked?.failed && Date.now() - asked.time > 20000) serverAsked.delete(s.port);
   const waiting = serverAsked.has(s.port) && !serverAsked.get(s.port).failed;
   actions.hidden = !control;
-  for (const button of actions.children) {
+  actions.lastChild.hidden = !control?.editable;
+  for (const button of [...actions.children].slice(0, -1)) {
     button.hidden = (button.value === "start") !== !!control?.stopped;
     button.disabled = !control?.state || !!control.busy || waiting;
   }
   const last = control?.last;
-  note.textContent = serverAsked.get(s.port)?.failed ? tr("Служба управления не ответила") :
+  const error = serverAsked.get(s.port)?.failed ? tr("Служба управления не ответила") :
     control && !control.state ? tr("Docker недоступен") :
     recentError(s, now) ? tr("Не удалось ") + verbs[last.action] + ": " + last.error : "";
+  note.textContent = error || (control?.changed && !control.busy ? tr("Новые настройки вступят в силу после перезапуска") : "");
+  note.classList.toggle("warn", !!error);
 }
 
 function cards(data) {
@@ -441,12 +450,15 @@ function cards(data) {
         players(latest);
         location.hash = "players";
       };
+      const settings = node("button", tr("Настройки"));
+      settings.onclick = () => openEdit(latest.servers.find(other => other.port === s.port));
       for (const [action, [title]] of Object.entries(commands)) {
         const button = node("button", title);
         button.value = action;
         button.onclick = () => controlServer(latest.servers.find(other => other.port === s.port), action);
         actions.append(button);
       }
+      actions.append(settings);
       const plan = node("div", "", "card-plan"), drop = node("button", tr("Отменить"));
       drop.onclick = () => dropPlan(s.port);
       plan.append(node("span", ""), drop);
@@ -604,6 +616,7 @@ function render(data) {
   telegramState(data);
   cards(data);
   createState(data);
+  editState(data);
   players(data);
   banned(data);
   attackNews(data);
@@ -756,7 +769,7 @@ function describeEvent(e, full) {
     const [action, error, ...message] = JSON.parse(e.reason);
     if (action === "say") return describeMessage(...message);
     return error ? tr("Не удалось ") + verbs[action] + ": " + error :
-      {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён")}[action] + tr(" из панели");
+      {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён"), settings:tr("Настройки изменены")}[action] + tr(" из панели");
   }
   return (e.kind === "cpu" ? tr("Пик в ") + clock(e.peak_at) : e.kind === "gap" ? tr("Было на сервере ") + e.players :
     (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? tr(" · совпало с атакой") : "");

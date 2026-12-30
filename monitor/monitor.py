@@ -229,6 +229,8 @@ class Monitor:
             self.listed, self.names = SERVERS, SERVERS
         # What the control service offers for a new server and what became of the last one.
         self.offer = None
+        # {port: settings} for the form that changes them and the maps of the project by modes.
+        self.current, self.maps = {}, {}
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -332,7 +334,9 @@ class Monitor:
             self.actions, self.offer = [], None
             return {}
         self.actions = data["log"]
-        self.offer = dict(data["new"], created=data["created"]) if "new" in data else None
+        self.offer = dict(data["new"], created=data["created"], saved=data.get("saved")) if "new" in data else None
+        self.current = {int(port): values for port, values in data.get("current", {}).items()}
+        self.maps = data.get("maps", {})
         known = {server["port"]: server for server in data.get("servers", ())}
         if "servers" in data:
             self.enlist({port: server["title"] for port, server in known.items()})
@@ -342,7 +346,8 @@ class Monitor:
             if data["states"] and not state:
                 # The service is older than the panel and does not know this server.
                 continue
-            last = next((entry for entry in reversed(data["log"]) if entry["port"] == port), None)
+            # New settings do not touch the running game.
+            last = next((entry for entry in reversed(data["log"]) if entry["port"] == port and entry["action"] != "settings"), None)
             stopped = state in ("exited", "created", "missing")
             # A server silent for one of these reasons has not failed.
             expected = bool(stopped or busy or last and not last["error"] and now - last["end"] < STARTUP)
@@ -350,6 +355,7 @@ class Monitor:
                                 # Whether it has a secret.cfg, None if the service does not tell.
                                 settings=data.get("settings", {}).get(str(port)),
                                 deletable=known.get(port, {}).get("deletable", False),
+                                editable=port in self.current, changed=port in data.get("changed", ()),
                                 since=last["end"] if last and not last["error"] else 0)
         return result
 
@@ -367,14 +373,16 @@ class Monitor:
             logging.exception("Cannot store the list of servers")
 
     def command(self, text):
-        """Ask the control service to start, stop, restart or delete a server, or to create one with
-        the settings from the form. The service checks them. They hold passwords, never log them."""
-        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|create (\{.*\})", text)
-        if not request or request[3] and not isinstance(json.loads(request[3]), dict):
+        """Ask the control service to start, stop, restart or delete a server, or to create or change
+        one with the settings from a form. The service checks them. They hold passwords, never log them."""
+        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|settings ([0-9]{5})) (\{.*\})", text)
+        if not request or request[4] and not isinstance(json.loads(request[4]), dict):
             raise ValueError("Unknown request")
         with self.lock:
             control = self.control(time.time())
             if request[3]:
+                able = control.get(int(request[3]), {}).get("editable")
+            elif request[4]:
                 able = self.offer
             else:
                 server = control.get(int(request[2]))
@@ -383,6 +391,19 @@ class Monitor:
             return False
         send(CONTROL / "control.sock", text)
         return True
+
+    def settings(self, port):
+        """What the form of a server starts with, None if the control service has not told it."""
+        with self.lock:
+            values, known = self.current.get(port), self.maps
+        if not values:
+            return None
+        try:
+            played = history.played(self.minutes_path, port, time.time())
+        except sqlite3.Error:
+            logging.exception("Cannot read the history")
+            played = {}
+        return json.dumps(dict(values, known=known, played=played), ensure_ascii=False).encode()
 
     def plan(self, text):
         """Restart or stop a server later, or cancel that."""
@@ -824,6 +845,7 @@ def application(monitor, password):
         ("/telegram.js", "telegram.js", "text/javascript"),
         ("/create.js", "create.js", "text/javascript"),
         ("/plan.js", "plan.js", "text/javascript"),
+        ("/edit.js", "edit.js", "text/javascript"),
         ("/say.js", "say.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
@@ -854,7 +876,8 @@ def application(monitor, password):
                 start("403 Forbidden", headers)
                 return [b""]
             length = env.get("CONTENT_LENGTH") or "0"
-            limit = 4096 if path in ("/server", "/message") else 512
+            # The settings may come with a long list of maps.
+            limit = {"/server": 8000, "/message": 4096}.get(path, 512)
             text = env["wsgi.input"].read(min(int(length), limit)).decode("utf-8", "replace") if length.isdecimal() else ""
             try:
                 done = {"/unban": monitor.unban, "/filter": monitor.configure, "/server": monitor.command, "/plan": monitor.plan, "/message": monitor.message,
@@ -867,6 +890,15 @@ def application(monitor, password):
                 status = "502 Bad Gateway"
             start(status, headers)
             return [b""]
+        elif path == "/settings":
+            if not re.fullmatch(r"[0-9]{5}", env["QUERY_STRING"]):
+                start("400 Bad Request", headers)
+                return [b""]
+            body = monitor.settings(int(env["QUERY_STRING"]))
+            if not body:
+                start("404 Not Found", headers)
+                return [b""]
+            mime = "application/json"
         elif path == "/history":
             query = re.fullmatch(r"(5m|30m|1h|24h|7d|30d|[0-9]{10}-[0-9]{10})&(mbps|pps)", env["QUERY_STRING"])
             try:

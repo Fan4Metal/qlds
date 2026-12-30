@@ -24,14 +24,20 @@ class ControlTests(unittest.TestCase):
         self.project.mkdir()
         self.calls, self.commands = [], []
         self.states = {"ffa": "running", "duel": "exited", "redis": "running"}
+        # The lists of maps the containers have mounted, and when they were started.
+        self.mounts, self.started = {}, "2001-01-01T00:00:00.123456789Z"
         self.failure = None
         self.result = SimpleNamespace(returncode=0, stderr="")
 
         def docker(method, path, body=None, timeout=60):
             if self.failure:
                 raise control.DockerError(self.failure)
+            if method == "GET" and path.endswith("-id/json"):
+                return {"State": {"StartedAt": self.started}}
             if method == "GET":
-                return [{"Id": name + "-id", "State": state, "Labels": {"com.docker.compose.service": name}}
+                return [{"Id": name + "-id", "State": state, "Labels": {"com.docker.compose.service": name},
+                         "Mounts": [{"Source": str(self.mounts[name]), "Destination": "/home/steam/ql/baseq3/mappool.txt"}]
+                         if name in self.mounts else []}
                         for name, state in self.states.items()]
             self.calls.append((path, body))
 
@@ -42,7 +48,7 @@ class ControlTests(unittest.TestCase):
 
         for change in (patch.object(control, "PROJECT", self.project), patch.object(control, "docker", docker),
                        patch.object(control.subprocess, "run", run), patch.object(control, "enough_memory", lambda: None),
-                       patch.object(control.os, "chown", lambda *args: None, create=True)):
+                       patch.object(control.os, "chown", lambda *args: None, create=True), patch.object(control, "STARTED", {})):
             change.start()
             self.addCleanup(change.stop)
         self.control = control.Control(self.root, 1000)
@@ -227,6 +233,109 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(control.vacant([1, 2, 3], [2], [1, 3, 1]), 3)
         self.assertEqual(control.vacant([1, 2, 3], [], [1, 3]), 2)
 
+    def change(self, port=27960, **form):
+        """Send changed settings and return the error."""
+        self.control.log.clear()    # It keeps a limited number of entries.
+        results = self.ask(f"settings {port} {json.dumps(dict(form, request='abc'))}".encode())
+        answer = self.snapshot()["saved"]
+        self.assertEqual((answer["request"], answer["port"]), ("abc", port))
+        self.assertEqual(results, [] if answer["error"] else [("settings", port, None)])
+        return answer["error"]
+
+    def form(self, port=27960, **changes):
+        """What the panel sends if nobody touches the form."""
+        values = self.snapshot()["current"][str(port)]
+        return {**{key: values[key] for key in ("name", "top", "bottom", "tags", "owner", "slots", "playing")}, **changes}
+
+    def test_changed_settings(self):
+        path = self.folders()
+        text = ('// Names\r\nset zmq_rcon_password "rcon-secret"\r\nset sv_hostname "Old; name"\r\nset qlx_owner "76561198000000001"\r\n'
+                'set g_password "closed"\r\nset my_cvar 5\r\n')
+        path.write_bytes(text.encode())
+        data = self.snapshot()
+        self.assertEqual(data["current"]["27960"], dict(
+            name="Old name", top="", bottom="", tags="", title="FFA", mode="ffa", owner="76561198000000001", slots=16, playing=0,
+            locked=True, start="", own_maps=False, maps=control.current(control.servers()[27960])["maps"]))
+        self.assertIn("campgrounds", data["current"]["27960"]["maps"])
+        self.assertNotIn("closed", json.dumps(data))
+        self.assertEqual(data["changed"], [27960])
+        # Started after the last change.
+        self.started = "2100-01-01T00:00:00Z"
+        control.STARTED.clear()
+        self.assertEqual(self.snapshot()["changed"], [])
+        # Nothing touched, nothing written: the name has a sign that the panel does not show.
+        self.assertIsNone(self.change(**self.form()))
+        self.assertEqual((path.read_bytes(), path.with_name("secret.cfg.previous").exists()), (text.encode(), False))
+        self.assertIsNone(self.change(**self.form(name=" New \u2605 ", slots=20, playing=12, tags="ru")))
+        self.assertEqual(path.read_bytes().decode(), text.replace("Old; name", "New \u2605") +
+                         'set sv_tags "ru"\nset sv_maxClients "20"\nset teamsize "12"\n')
+        self.assertEqual(path.with_name("secret.cfg.previous").read_bytes(), text.encode())
+        self.assertIsNone(self.change(**self.form(join="", rcon="another-secret")))
+        self.assertEqual([control.get(path.read_text(encoding="utf-8"), cvar) for cvar in ("g_password", "zmq_rcon_password", "sv_hostname")],
+                         ["", "another-secret", "New \u2605"])
+        self.assertFalse(self.snapshot()["current"]["27960"]["locked"])
+        self.assertIsNone(self.change(**self.form(join="friends")))
+        self.assertEqual(control.get(path.read_text(encoding="utf-8"), "g_password"), "friends")
+        # Not a word of it reaches Docker, and no files of the work are left.
+        self.assertEqual((self.calls, self.commands), ([], []))
+        self.assertEqual([p.name for p in path.parent.glob("*.tmp")], [])
+
+        written = path.read_bytes()
+        for change in (dict(name=""), dict(name='a"; quit'), dict(owner="1"), dict(slots=1), dict(slots="16"), dict(playing=65), dict(playing=None),
+                       dict(playing=True), dict(join=None), dict(join="with space"), dict(rcon="short"), dict(private=None), dict(exec="x"),
+                       dict(title="Other"), dict(maps=[]), dict(maps="campgrounds"), dict(maps=["../x"]), dict(maps=["nosuchmap"]), dict(maps=[5]),
+                       dict(maps=[["a"]]), dict(maps=["a"] * 301), dict(start="nosuchmap"), dict(start=None), dict(start='campgrounds ffa"')):
+            self.assertTrue(self.change(**self.form(**change)), change)
+        self.assertTrue(self.change(**{}))
+        self.assertIn("missing", self.change(27963, **self.form()))
+        self.assertEqual(path.read_bytes(), written)
+        self.assertEqual(self.ask(b"settings", b"settings 27960", b"settings 27960 []", b"settings 6379 {}", b"settings 27960 {"), [])
+
+    def test_changed_name_in_the_panel(self):
+        self.folders()
+        self.create(**{**self.FORM, **self.NEW, "source": None})
+        self.assertIsNone(self.change(27961, **self.form(27961, title=" Day CTF ")))
+        self.assertEqual(self.snapshot()["servers"][1]["title"], "Day CTF")
+        self.assertIn("already", self.change(27961, **self.form(27961, title="duel")))
+
+    def test_own_maps(self):
+        path = self.folders()
+        path.write_text('set sv_hostname "FFA"\nset qlx_owner "76561198000000001"\n')
+        mode, own = self.project / "servers/ffa/mappool.txt", self.project / "instances/ffa/mappool.txt"
+        (self.project / "servers/ffa/autoexec.cfg").write_text('set serverstartup "map bloodrun ffa"\n')
+        mode.write_text("# A comment: x|ffa\nbloodrun|ffa\nAsylum|ffa\ntrinity|other\n#theedge|ffa\n")
+        self.mounts["ffa"] = mode
+        data = self.snapshot()
+        self.assertEqual((data["current"]["27960"]["maps"], data["current"]["27960"]["start"], data["maps"]["ffa"]),
+                         (["bloodrun", "asylum", "trinity"], "bloodrun", dict(asylum=True, bloodrun=True, theedge=False, trinity=True)))
+        self.assertIsNone(self.change(**self.form(maps=["trinity", "bloodrun", "asylum"], start="bloodrun")))
+        self.assertFalse(own.exists())
+        self.assertEqual(self.ask(b"restart 27960"), [("restart", 27960, None)])
+        self.assertEqual((self.calls.pop(), self.commands), (("/containers/ffa-id/restart", None), []))
+        # A map of another mode, one that was switched off, and one with a factory of its own.
+        self.assertIsNone(self.change(**self.form(maps=["theedge", "trinity", "aerowalk"], start="theedge")))
+        self.assertEqual(own.read_text(), "aerowalk|ffa\ntheedge|ffa\ntrinity|other\n")
+        self.assertEqual([control.get(path.read_text(), cvar) for cvar in ("serverstartup", "qlx_defaultMapToChangeTo")], ["map theedge ffa", "theedge"])
+        data = self.snapshot()
+        self.assertEqual((data["current"]["27960"]["own_maps"], data["changed"]), (True, [27960]))
+        services = json.loads((self.project / "instances/compose.json").read_text())["services"]
+        self.assertEqual(services, {"ffa": {"volumes": ["./instances/ffa/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro"]}})
+        # The container has the other file mounted, so a new one is needed. Once.
+        self.assertEqual(self.ask(b"restart 27960"), [("restart", 27960, None)])
+        (command, _), = self.commands
+        self.assertEqual((self.calls, command[-5:]), ([], ["up", "-d", "--no-deps", "--force-recreate", "ffa"]))
+        self.mounts["ffa"] = own
+        self.ask(b"restart 27960")
+        self.assertEqual((self.calls.pop(), len(self.commands)), (("/containers/ffa-id/restart", None), 1))
+        # Back to the maps of the mode. The mounted file stays and follows them.
+        self.assertIsNone(self.change(**self.form(maps=None, start="")))
+        self.assertEqual(own.read_text(), control.FOLLOWS + mode.read_text())
+        self.assertEqual(control.get(path.read_text(), "serverstartup"), "startRandomMap")
+        self.assertEqual((control.pool_file(control.servers()[27960]), self.snapshot()["current"]["27960"]["own_maps"]), (own, False))
+        mode.write_text("asylum|ffa\n")
+        self.ask(b"restart 27960")
+        self.assertEqual((self.snapshot()["current"]["27960"]["maps"], len(self.commands)), (["asylum"], 1))
+
     def test_foreign_folders_are_not_servers(self):
         self.folders()
         good = dict(port=27966, mode="ffa", title="A", database=6)
@@ -327,7 +436,8 @@ class ControlTests(unittest.TestCase):
             self.assertIn(f"\nservers/{name}/secret.cfg\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))
         self.assertEqual(len(bases), len(found))
         self.assertFalse(set(map(int, bases)) & set(control.DATABASES))
-        self.assertIn("\ninstances/\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+        for line in ("instances/", "servers/*/secret.cfg.previous"):
+            self.assertIn(f"\n{line}\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))
 
     def test_group_of_the_panel(self):
         self.assertEqual(control.monitor_gid(), 1000)

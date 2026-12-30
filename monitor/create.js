@@ -13,6 +13,31 @@ let createShown = {};
 const newPassword = () => Array.from(crypto.getRandomValues(new Uint8Array(20)),
   n => "abcdefghijkmnpqrstuvwxyz23456789"[n & 31]).join("");
 
+const cleanText = value => !/[\x22\\;]/.test(value) && !/(?! )[\p{C}\p{Z}]/u.test(value);
+const secretMistake = (value, shortest) => /^[!-~]*$/.test(value) && cleanText(value) ?
+  value.length < shortest ? tr("Не меньше 8 символов") : "" : tr("Только латиница, цифры и знаки, кроме пробела и \" \\ ;");
+const titleMistake = (value, port) => !cleanText(value) ? tr("Без знаков \" \\ ;") : !value ? tr("Укажите название") :
+  latest.servers.some(s => s.port !== port && s.name.toLowerCase() === value.toLowerCase()) ? tr("Такой сервер уже есть") : "";
+// {field: what is wrong}. `typed` gives the value of a field.
+function commonMistakes(typed, texts) {
+  const mistake = {};
+  for (const key of texts) if (!cleanText(typed(key))) mistake[key] = tr("Без знаков \" \\ ;");
+  if (!typed("name")) mistake.name = tr("Укажите название");
+  if (!/^7656119\d{10}$/.test(typed("owner"))) mistake.owner = tr("17 цифр, начинается с 7656119");
+  if (!/^\d+$/.test(typed("slots")) || +typed("slots") < 2 || +typed("slots") > 64) mistake.slots = tr("От 2 до 64");
+  return mistake;
+}
+// In place of the hints of the fields.
+function showMistakes(field, keys, mistake) {
+  for (const key of keys) {
+    const input = field(key), hint = input.parentElement.querySelector("small");
+    hint.dataset.note ??= hint.textContent;
+    hint.textContent = mistake[key] || hint.dataset.note;
+    hint.className = mistake[key] ? "warn" : "";
+    input.setAttribute("aria-invalid", String(!!mistake[key]));
+  }
+}
+
 function createFill(values) {
   for (const [key, value] of Object.entries(values)) {
     const input = createInput(key);
@@ -49,29 +74,15 @@ function createBase() {
 function createCheck() {
   const source = createSource(), own = $("createPasswords").value === "new";
   $("createNew").hidden = !own;
-  const mistake = {};
-  const clean = value => !/[\x22\\;]/.test(value) && !/(?! )[\p{C}\p{Z}]/u.test(value);
   const typed = key => createInput(key).value.trim();
-  const secret = (key, shortest) => /^[!-~]*$/.test(typed(key)) && clean(typed(key)) ?
-    typed(key).length < shortest ? tr("Не меньше 8 символов") : "" : tr("Только латиница, цифры и знаки, кроме пробела и \" \\ ;");
-  for (const key of CREATE_TEXTS) if (!clean(typed(key))) mistake[key] = tr("Без знаков \" \\ ;");
-  for (const key of ["title", "name"]) if (!typed(key)) mistake[key] = tr("Укажите название");
-  if (latest.servers.some(s => s.name.toLowerCase() === typed("title").toLowerCase())) mistake.title = tr("Такой сервер уже есть");
-  if (!/^7656119\d{10}$/.test(typed("owner"))) mistake.owner = tr("17 цифр, начинается с 7656119");
-  const slots = /^\d+$/.test(typed("slots")) ? +typed("slots") : 0;
-  if (slots < 2 || slots > 64) mistake.slots = tr("От 2 до 64");
-  mistake.join = secret("join", 0);
-  if (own) for (const key of CREATE_PASSWORDS) mistake[key] = secret(key, 8);
-  for (const key of [...CREATE_TEXTS, "owner", "slots", "join", ...CREATE_PASSWORDS]) {
-    const input = createInput(key), hint = input.parentElement.querySelector("small");
-    hint.dataset.note ??= hint.textContent;
-    hint.textContent = mistake[key] || hint.dataset.note;
-    hint.className = mistake[key] ? "warn" : "";
-    input.setAttribute("aria-invalid", String(!!mistake[key]));
-  }
+  const mistake = commonMistakes(typed, CREATE_TEXTS);
+  mistake.title = titleMistake(typed("title"));
+  mistake.join = secretMistake(typed("join"), 0);
+  if (own) for (const key of CREATE_PASSWORDS) mistake[key] = secretMistake(typed(key), 8);
+  showMistakes(createInput, [...CREATE_TEXTS, "owner", "slots", "join", ...CREATE_PASSWORDS], mistake);
   const valid = !Object.values(mistake).some(Boolean);
   $("createSave").disabled = !valid || !!createAsked;
-  return valid ? {mode:$("createMode").value, source:source?.port ?? null, slots, owner:typed("owner"), join:typed("join"),
+  return valid ? {mode:$("createMode").value, source:source?.port ?? null, slots:+typed("slots"), owner:typed("owner"), join:typed("join"),
     ...Object.fromEntries([...CREATE_TEXTS, ...(own ? CREATE_PASSWORDS : [])].map(key => [key, typed(key)]))} : null;
 }
 

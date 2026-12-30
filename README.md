@@ -193,8 +193,11 @@ number of the same mode. Each of them is a folder `instances/<mode>-<port>`, whi
 git-ignored. The mode, the maps and the plugins are shared with `servers/<mode>`, so updates
 of the project reach them too.
 
-The control service describes these servers in `instances/compose.json`. For plain
-`docker compose` to see them, add the file and the profile to `.env` once:
+The panel can also give any server, of `compose.yml` too, a list of maps of its own. It is kept in
+`instances/<server>/mappool.txt`, the files of the project stay as they are.
+
+The control service describes all this in `instances/compose.json`. For plain
+`docker compose` to see it, add the file and the profile to `.env` once:
 
 ```dotenv
 COMPOSE_FILE=compose.yml:instances/compose.json
@@ -202,7 +205,8 @@ COMPOSE_PROFILES=ffa,instances
 ```
 
 The panel works without it, but `docker compose up -d` does not update the image of these
-servers and `docker compose down` does not stop them.
+servers, `docker compose down` does not stop them, and `docker compose up -d` gives a server
+with maps of its own the list of the project again.
 
 ## Ports
 
@@ -563,9 +567,9 @@ Two more data sources are optional, too. Traffic and attacks come from
 [xdp-rate-limit-smart](https://github.com/Fan4Metal/xdp-rate-limit-smart) installed on
 the host, and denied addresses from the geo-blocking rules with `GEOBLOCK_SAMPLE=1`.
 
-The dashboard can also start, stop and restart the game servers. This is off until you
+The dashboard can also start, stop, configure and create game servers. This is off until you
 install a small service on the host: `sudo python3 control/control.py install`. Whoever
-knows the password of the dashboard can then stop the servers.
+knows the password of the dashboard can then do all this.
 
 To turn monitoring off, run `docker compose rm -sf monitor`, set `MONITORING=0` and run
 `docker compose up -d`. The collected history stays in the `monitor-data` volume.

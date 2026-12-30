@@ -3,6 +3,9 @@ import json
 import sqlite3
 
 RETENTION = 30 * 86400
+# How many days the time on the maps is kept, and how many of them the list of maps shows.
+MAP_DAYS = 365
+MAP_PERIOD = 90
 # Period: its length and the width of one chart bucket, in seconds.
 PERIODS = {"5m": (300, 60), "30m": (1800, 60), "1h": (3600, 60), "24h": (86400, 300),
            "7d": (7 * 86400, 1800), "30d": (30 * 86400, 7200)}
@@ -36,6 +39,9 @@ class History:
                 pps_pass REAL, pps_drop REAL, online INTEGER, servers TEXT,
                 cpu REAL, core REAL, ram REAL
             );
+            CREATE TABLE IF NOT EXISTS maps(
+                day INTEGER, port INTEGER, map TEXT, minutes INTEGER, PRIMARY KEY(day, port, map)
+            ) WITHOUT ROWID;
         """)
         # Databases made before the panel kept the host load.
         known = {c[1] for c in self.db.execute("PRAGMA table_info(minutes)")}
@@ -48,6 +54,7 @@ class History:
         self.minute = minute
         self.peaks = [None, None]
         self.online = {}
+        self.maps = {}
         self.load = ([], [], [])
 
     def add(self, now, tick, servers, load=None):
@@ -70,6 +77,7 @@ class History:
         for server in servers:
             if server["online"]:
                 self.online[server["port"]] = sum(p["team"] != "spectator" for p in server["players"])
+                self.maps[server["port"]] = server.get("map")
 
     def flush(self):
         if not any(self.peaks) and not self.online and not any(self.load):
@@ -85,6 +93,22 @@ class History:
                   # A minute is averaged: one-second bursts are normal here.
                   *(round(sum(v) / len(v), 1) if v else None for v in self.load)))
             self.db.execute("DELETE FROM minutes WHERE ts < ?", (self.minute - RETENTION,))
+            # Only the minutes with a game.
+            day = self.minute // 86400
+            self.db.executemany("""
+                INSERT INTO maps VALUES (?,?,?,1) ON CONFLICT DO UPDATE SET minutes = minutes + 1
+            """, [(day, port, name.lower()) for port, name in self.maps.items() if name and self.online[port]])
+            self.db.execute("DELETE FROM maps WHERE day < ?", (day - MAP_DAYS,))
+
+
+def played(path, port, now):
+    """{map: minutes} with people in the game on this server."""
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        return dict(db.execute("SELECT map, sum(minutes) FROM maps WHERE port = ? AND day > ? GROUP BY 1",
+                               (port, now // 86400 - MAP_PERIOD)))
+    finally:
+        db.close()
 
 
 def activity(path, since):

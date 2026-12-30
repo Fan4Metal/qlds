@@ -632,8 +632,8 @@ class MonitorTests(unittest.TestCase):
                 self.assertIn(post("stop 27960", **refused), ("401", "403"), refused)
             for body in ("", "stop", "stop 6379", "kill 27960", "stop 27960 27961", "stop 27960\n",
                          "start 27961 27960", "create", "create ", "create []", "create {", "create 27961 {}", "delete", "delete 27961 {}",
-                         'create {"name":"' + "a" * 5000 + '"}'):
-                self.assertEqual(post(body), "400", body)
+                         'create {"name":"' + "a" * 9000 + '"}', "settings {}", "settings 27960", "settings 27960 []"):
+                self.assertEqual(post(body), "400", body[:80])
             self.assertEqual(sent, [])
             self.assertEqual((post("stop 27960"), post("start 27961")), ("204", "204"))
             self.assertEqual(sent, [("control.sock", "stop 27960"), ("control.sock", "start 27961")])
@@ -648,7 +648,7 @@ class MonitorTests(unittest.TestCase):
             offer = dict(modes=[dict(id="ffa", title="FFA", slots=24)], sources={})
             publish(3, servers=made, new=offer, created=None)
             self.assertEqual([(s["port"], s["name"]) for s in self.panel.status["servers"]], [(27960, "FFA"), (27966, "Night FFA")])
-            self.assertEqual(self.panel.status["new"], dict(offer, created=None))
+            self.assertEqual(self.panel.status["new"], dict(offer, created=None, saved=None))
             self.assertEqual((post(form), sent.pop()), ("204", ("control.sock", form)))
             self.assertEqual((post("delete 27960"), post("start 27961")), ("404", "404"))
             self.assertEqual(post("delete 27966"), "404")    # The service has not told its state.
@@ -656,6 +656,26 @@ class MonitorTests(unittest.TestCase):
             data["states"]["27966"] = "exited"
             (folder / "servers.json").write_text(json.dumps(data))
             self.assertEqual((post("delete 27966"), sent.pop()), ("204", ("control.sock", "delete 27966")))
+            # The settings of a server that exists, with the time on its maps.
+            change = 'settings 27960 {"name":"FFA","maps":["campgrounds"],"rcon":"example-secret"}'
+            self.assertEqual(post(change), "404")
+            values = dict(name="FFA \u2605", maps=["campgrounds"], start="campgrounds")
+            publish(3, servers=made, new=offer, created=None, saved=dict(request="abc", port=27960, error=None), changed=[27960],
+                    current={"27960": values}, maps=dict(ffa=dict(campgrounds=True, theedge=False)))
+            row = self.panel.status["servers"]
+            self.assertEqual([(s["control"]["editable"], s["control"]["changed"]) for s in row if s["control"]], [(True, True)])
+            self.assertEqual(self.panel.status["new"]["saved"]["request"], "abc")
+            # Not sent to every open page every second.
+            self.assertNotIn("theedge", json.dumps(self.panel.status))
+            self.assertEqual((post(change), sent.pop()), ("204", ("control.sock", change)))
+            self.assertEqual(post(change.replace("27960", "27966")), "404")
+            def ask(query):
+                env = dict(PATH_INFO="/settings", QUERY_STRING=query, REQUEST_METHOD="GET",
+                           HTTP_AUTHORIZATION="Basic " + base64.b64encode(b"admin:example-password").decode())
+                body = app(env, lambda status, headers: statuses.append(status[:3]))[0]
+                return statuses[-1], body and json.loads(body)
+            self.assertEqual(ask("27960"), ("200", dict(values, known=dict(ffa=dict(campgrounds=True, theedge=False)), played={})))
+            self.assertEqual((ask("27966")[0], ask("")[0], ask("2796")[0]), ("404", "400", "400"))
             # The list outlives the service and a restart of the panel, the names outlive the servers.
             publish(3, servers=made[1:], new=offer, created=None)
             (folder / "servers.json").unlink()
@@ -863,6 +883,29 @@ class MonitorTests(unittest.TestCase):
         h.add(t+history.RETENTION+120, tick([1, 1], None), [])
         h.add(t+history.RETENTION+180, None, [])
         self.assertEqual(h.db.execute("SELECT min(ts) FROM minutes").fetchone()[0], t+history.RETENTION+120)
+
+    def test_time_on_the_maps(self):
+        path = self.root / "history.db"
+        h = history.History(path)
+        self.addCleanup(h.db.close)
+        t = 20000 * 86400
+        def play(start, minutes, name, people=1, team="free", port=27960):
+            for minute in range(minutes):
+                h.add(start + minute * 60, None, [dict(port=port, online=True, map=name, players=[dict(team=team)] * people),
+                                                  dict(port=27965, online=False)])
+        play(t, 10, "Campgrounds")
+        play(t + 600, 5, "asylum")
+        play(t + 900, 5, "asylum", people=0)
+        play(t + 1200, 5, "asylum", team="spectator")
+        play(t + 86400, 3, "campgrounds", people=4)
+        play(t + 86400 + 300, 2, "trinity", port=27961)
+        h.flush()
+        self.assertEqual(history.played(path, 27960, t + 90000), dict(campgrounds=13, asylum=5))
+        self.assertEqual(history.played(path, 27961, t + 90000), dict(trinity=2))
+        self.assertEqual(history.played(path, 27960, t + 90 * 86400), dict(campgrounds=3))
+        play(t + 366 * 86400, 2, "trinity")
+        h.flush()
+        self.assertEqual(h.db.execute("SELECT min(day) FROM maps").fetchone()[0], 20001)
 
     def test_load_history(self):
         path = self.root / "minutes.db"

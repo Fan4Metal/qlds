@@ -6,8 +6,9 @@ on the host. This service runs on the host instead. It takes requests such as
 "restart 27960" from a local socket, for the game servers of this project only, and
 publishes their state next to the socket. "create {...}" makes a new server of any mode
 in instances/, from the form of the panel and, if asked, the settings of another server.
-"delete 27966" moves such a server to instances/deleted/. The panel gets the names in the
-settings, but never the passwords.
+"delete 27966" moves such a server to instances/deleted/. "settings 27960 {...}" changes the
+settings and the maps of any server, they work after a restart. The panel gets the names in
+the settings, but never the passwords.
 
 When a server crashes, the end of its log is saved to crashes/ in the project: the log
 that Docker keeps is lost as soon as the container is created again.
@@ -19,6 +20,7 @@ that Docker keeps is lost as soon as the container is created again.
 No dependencies besides Python 3.8+ and Docker Compose.
 """
 from collections import deque
+from datetime import datetime
 from http.client import HTTPConnection, HTTPException
 import json
 import logging
@@ -57,8 +59,8 @@ RUN = Path("/run/qlds-control")
 UNIT = "qlds-control.service"
 UNIT_FILE = Path("/etc/systemd/system") / UNIT
 INTERVAL = 2
-# A request with the form of a new server.
-REQUEST_SIZE = 4096
+# A request with a form.
+REQUEST_SIZE = 8192
 # What the form sets, by the names in the request.
 TEXTS = {"name": "sv_hostname", "top": "qlx_serverBrandTopField", "bottom": "qlx_serverBrandBottomField", "tags": "sv_tags"}
 PASSWORDS = {"rcon": "zmq_rcon_password", "stats": "zmq_stats_password", "private": "sv_privatePassword"}
@@ -69,6 +71,20 @@ TITLE_LENGTH = 24
 MODE = "{mode}"
 # The first ends a value in a config, the game refuses all three in the public settings.
 FORBIDDEN = set('"\\;')
+# The players in the game at once, the others watch. In a team mode those of one team.
+PLAYING = "teamsize"
+START = "serverstartup"
+# The map that changemap.py loads when the last player leaves.
+IDLE_MAP = "qlx_defaultMapToChangeTo"
+RANDOM = "startRandomMap"
+MAP = re.compile("[a-z0-9_-]{1,40}")
+MAPS = 300
+# The first line of a list of maps in instances/ that repeats the one of the mode. The file
+# itself stays: the container has it mounted and would not start without it.
+FOLLOWS = "# As in the mode. The control service keeps this file up to date.\n"
+GAME = "/home/steam/ql/baseq3"
+# The previous settings, next to the present ones.
+PREVIOUS = ".previous"
 # The first start of a server may download the image and the maps.
 COMPOSE_TIMEOUT = 3600
 # The logs of crashes, inside the project.
@@ -213,8 +229,7 @@ def slots(mode):
 def offer(listed):
     """What the panel offers for a new server. No passwords."""
     def draft(text, mode):
-        values = {key: "".join(c for c in get(text, cvar) or "" if c.isprintable() and c not in FORBIDDEN)
-                  for key, cvar in TEXTS.items()}
+        values = shown_texts(text)
         for key in ("name", "top"):
             values[key] = values[key] and unnamed(values[key], mode)
         values["tags"] = ",".join(t for t in values["tags"].split(",") if t.strip().lower() != MODES[mode].lower())
@@ -225,42 +240,217 @@ def offer(listed):
     return dict(modes=[dict(id=mode, title=title, slots=slots(mode)) for mode, title in MODES.items()], sources=sources)
 
 
-def check_form(form):
-    """The panel is trusted less than this service, so everything is checked here."""
-    if not form.keys() <= {"mode", "title", "source", "owner", "slots", "join", *TEXTS, *PASSWORDS}:
-        raise DockerError("Unknown settings in the request")
-    if form.get("mode") not in list(MODES):
-        raise DockerError("Unknown mode")
-    title = form.get("title")
+def check_title(title):
     if (not isinstance(title, str) or not title.strip() or len(title) > TITLE_LENGTH or not title.isprintable()
             or FORBIDDEN & set(title)):
         raise DockerError(f"The name in the panel: 1 to {TITLE_LENGTH} characters without quotes, semicolons and backslashes")
+
+
+def check_password(form, key, cvar, shortest, longest):
+    value = form.get(key)
+    if not isinstance(value, str) or not re.fullmatch(rf"[!-~]{{{shortest},{longest}}}", value) or FORBIDDEN & set(value):
+        raise DockerError(f"{cvar}: {shortest} to {longest} Latin letters, digits and signs "
+                          "without spaces, quotes, semicolons and backslashes")
+
+
+def check_values(form):
+    """What both forms have."""
     for key, cvar in TEXTS.items():
         value = form.get(key)
         if not isinstance(value, str) or len(value) > TEXT_LENGTH or not value.isprintable() or FORBIDDEN & set(value):
             raise DockerError(f"{cvar}: up to {TEXT_LENGTH} characters without quotes, semicolons and backslashes")
     if not form["name"].strip():
         raise DockerError("sv_hostname is empty")
-
-    def password(key, cvar, shortest, longest):
-        value = form.get(key)
-        if not isinstance(value, str) or not re.fullmatch(rf"[!-~]{{{shortest},{longest}}}", value) or FORBIDDEN & set(value):
-            raise DockerError(f"{cvar}: {shortest} to {longest} Latin letters, digits and signs "
-                              "without spaces, quotes, semicolons and backslashes")
-
-    if form.get("join") != "":
-        password("join", "g_password", 1, 32)
-    if form.keys() & PASSWORDS.keys():
-        for key, cvar in PASSWORDS.items():
-            password(key, cvar, 8, 64)
-    elif form.get("source") is None:
-        raise DockerError("Passwords are missing")
-    if form.get("source") is not None and (type(form["source"]) is not int or form["source"] not in servers()):
-        raise DockerError("Unknown server to take the settings from")
     if not isinstance(form.get("owner"), str) or not re.fullmatch("7656119[0-9]{10}", form["owner"]):
         raise DockerError("qlx_owner must be a SteamID64")
     if type(form.get("slots")) is not int or not 2 <= form["slots"] <= 64:
         raise DockerError("sv_maxClients must be from 2 to 64")
+
+
+def check_form(form):
+    """The panel is trusted less than this service, so everything is checked here."""
+    if not form.keys() <= {"mode", "title", "source", "owner", "slots", "join", *TEXTS, *PASSWORDS}:
+        raise DockerError("Unknown settings in the request")
+    if form.get("mode") not in list(MODES):
+        raise DockerError("Unknown mode")
+    check_title(form.get("title"))
+    check_values(form)
+    if form.get("join") != "":
+        check_password(form, "join", "g_password", 1, 32)
+    if form.keys() & PASSWORDS.keys():
+        for key, cvar in PASSWORDS.items():
+            check_password(form, key, cvar, 8, 64)
+    elif form.get("source") is None:
+        raise DockerError("Passwords are missing")
+    if form.get("source") is not None and (type(form["source"]) is not int or form["source"] not in servers()):
+        raise DockerError("Unknown server to take the settings from")
+
+
+def pool(text):
+    """{map: factory} of a list of maps, in its order."""
+    lines = (row.strip().lower().partition("|") for row in text.splitlines() if not row.lstrip().startswith("#"))
+    return {name.strip(): factory.strip() for name, _, factory in lines if MAP.fullmatch(name.strip())}
+
+
+def pool_of_mode(mode):
+    folder = PROJECT / FOLDER / mode
+    return next(iter(sorted(folder.glob("mappool*.txt"))), folder / "mappool.txt")
+
+
+def own_pool(server):
+    return PROJECT / INSTANCES / server.service / "mappool.txt"
+
+
+def pool_file(server):
+    """The list of maps in effect: its own one or that of the mode."""
+    return own_pool(server) if own_pool(server).is_file() else pool_of_mode(server.mode)
+
+
+def known_maps():
+    """{mode: {map: whether it is on}} of the project, some are switched off in the lists."""
+    result = {}
+    for mode in MODES:
+        text = read_settings(pool_of_mode(mode)) or ""
+        rows, on = re.findall(r"^[ \t]*#?[ \t]*([A-Za-z0-9_-]+)\|", text, re.M), pool(text)
+        result[mode] = {name: name in on for name in sorted(map(str.lower, rows)) if MAP.fullmatch(name)}
+    return result
+
+
+def shown_texts(text):
+    """The names in a config as the panel gets them."""
+    return {key: "".join(c for c in get(text, cvar) or "" if c.isprintable() and c not in FORBIDDEN)[:TEXT_LENGTH]
+            for key, cvar in TEXTS.items()}
+
+
+def number(texts, cvar, default):
+    """The value of the first config that sets this one."""
+    for text in texts:
+        value = get(text or "", cvar)
+        if value and value.isdecimal():
+            return int(value)
+    return default
+
+
+def startup(texts):
+    """The first map and its factory, no map if it is a random one."""
+    value = next(filter(None, (get(text or "", START) for text in texts)), "").split()
+    return (value[1].lower(), value[2]) if len(value) == 3 and value[0].lower() == "map" else ("", None)
+
+
+def current(server):
+    """The settings of a server for the form that changes them, None without a config. No passwords."""
+    text = read_settings(settings(server))
+    if text is None:
+        return None
+    texts = text, read_settings(PROJECT / FOLDER / server.mode / "autoexec.cfg")
+    maps = read_settings(pool_file(server)) or ""
+    own = own_pool(server).is_file() and not maps.startswith(FOLLOWS)
+    return dict(shown_texts(text), title=server.title, mode=server.mode, owner=get(text, "qlx_owner") or "",
+                slots=number(texts, "sv_maxClients", 16), playing=number(texts, PLAYING, 0),
+                locked=bool(get(text, "g_password")), start=startup(texts)[0], maps=list(pool(maps)), own_maps=own)
+
+
+def write_file(path, data, like):
+    """Put a file in place at once, with the owner and the mode of another one."""
+    owner, temp = like.stat(), path.with_name(path.name + ".tmp")
+    temp.unlink(missing_ok=True)
+    # Closed to others until it gets the mode of the original.
+    descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with open(descriptor, "wb") as file:
+        file.write(data)
+    os.chown(temp, owner.st_uid, owner.st_gid)
+    os.chmod(temp, owner.st_mode & 0o777)
+    os.replace(temp, path)
+
+
+def own_folder(server):
+    """The folder in instances/ for the files that differ from those of the mode."""
+    folder, owner = PROJECT / INSTANCES / server.service, (PROJECT / INSTANCES).stat()
+    if not folder.is_dir():
+        folder.mkdir(mode=0o755)
+        os.chown(folder, owner.st_uid, owner.st_gid)
+    return folder
+
+
+def follow_modes():
+    """Bring the lists of maps that repeat the one of their mode up to date."""
+    for server in servers().values():
+        path = own_pool(server)
+        text = read_settings(path)
+        if text is not None and text.startswith(FOLLOWS):
+            data = FOLLOWS.encode() + pool_of_mode(server.mode).read_bytes()
+            if data != path.read_bytes():
+                write_file(path, data, pool_of_mode(server.mode))
+
+
+def change_settings(port, form):
+    """Write the changes of a form to the files of a server. They work after a restart."""
+    server = servers()[port]
+    before = current(server)
+    if before is None:
+        raise DockerError(f"{server.folder}/secret.cfg is missing")
+    if not form.keys() <= {"title", "owner", "slots", "playing", "join", "maps", "start", *TEXTS, *PASSWORDS}:
+        raise DockerError("Unknown settings in the request")
+    check_values(form)
+    if type(form.get("playing")) is not int or not 0 <= form["playing"] <= 64:
+        raise DockerError(f"{PLAYING} must be from 0 to 64")
+    if form.get("join"):
+        check_password(form, "join", "g_password", 1, 32)
+    elif form.get("join", "") != "":
+        raise DockerError("g_password is not a text")
+    for key in form.keys() & PASSWORDS.keys():
+        check_password(form, key, PASSWORDS[key], 8, 64)
+    title = form.get("title", server.title)
+    if title != server.title:
+        check_title(title)
+        title = title.strip()
+        if server.database is None:
+            raise DockerError("The name of a server of compose.yml does not change")
+        if title.lower() in (other.title.lower() for place, other in servers().items() if place != port):
+            raise DockerError(f"There is a server called {title} already")
+    known = {*before["maps"], before["start"]}.union(*known_maps().values())
+    maps, start = form.get("maps", before["maps"]), form.get("start", before["start"])
+    if maps is not None and (not isinstance(maps, list) or not 0 < len(maps) <= MAPS or any(not isinstance(name, str) for name in maps)):
+        raise DockerError(f"The list of maps: 1 to {MAPS} names")
+    unknown = {*(maps or ()), start or before["start"]} - known if isinstance(start, str) else {"?"}
+    if unknown:
+        raise DockerError(f"Unknown map: {str(min(unknown))[:40]}")
+
+    path = settings(server)
+    old = text = read_settings(path)
+    # Only what has changed: the panel does not show everything a config may hold.
+    for key, cvar in TEXTS.items():
+        if form[key].strip() != before[key].strip():
+            text = put(text, cvar, form[key].strip())
+    for key, cvar in (("owner", "qlx_owner"), ("slots", "sv_maxClients"), ("playing", PLAYING)):
+        if form[key] != before[key]:
+            text = put(text, cvar, form[key])
+    if "join" in form and (form["join"] or before["locked"]):
+        text = put(text, "g_password", form["join"])
+    for key in form.keys() & PASSWORDS.keys():
+        text = put(text, PASSWORDS[key], form[key])
+    factory = startup([read_settings(PROJECT / FOLDER / server.mode / "autoexec.cfg")])[1] or server.mode
+    if start != before["start"]:
+        text = put(text, START, f"map {start} {factory}" if start else RANDOM)
+        if start:
+            text = put(text, IDLE_MAP, start)
+    with FILES:
+        if text != old:
+            write_file(path.with_name(path.name + PREVIOUS), old.encode("utf-8", "surrogateescape"), path)
+            write_file(path, text.encode("utf-8", "surrogateescape"), path)
+        if "maps" in form and (maps is None and before["own_maps"] or maps is not None and set(maps) != set(before["maps"])):
+            mode = pool_of_mode(server.mode)
+            # A map may have been listed with a factory of its own.
+            factories = pool(read_settings(pool_file(server)) or "")
+            data = (FOLLOWS.encode() + mode.read_bytes() if maps is None else
+                    "".join(f"{name}|{factories.get(name) or factory}\n" for name in sorted(set(maps))).encode())
+            write_file(own_folder(server) / "mappool.txt", data, mode)
+        if title != server.title:
+            file = PROJECT / server.folder / "instance.json"
+            data = json.loads(file.read_text(encoding="utf-8"))
+            write_file(file, (json.dumps({**data, "title": title}, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), file)
+        write_compose()
+    logging.info("%s: settings changed", server.service)
 
 
 def new_settings(target, form, database):
@@ -377,12 +567,11 @@ def compose_services():
     """The servers made in the panel as services of Docker Compose, like those in compose.yml."""
     # The tag is changed there, for all the servers.
     image = re.search(r"^x-ql-image: &ql-image (\S+)$", (PROJECT / "compose.yml").read_text(encoding="utf-8"), re.M)[1]
-    game, services = "/home/steam/ql/baseq3", {}
+    services = {}
     for port, server in instances().items():
         mode = PROJECT / FOLDER / server.mode
-        maps = next(iter([*(PROJECT / server.folder).glob("mappool.txt"), *sorted(mode.glob("mappool*.txt"))]))
         files = {"access.txt": PROJECT / "access.txt", "autoexec.cfg": mode / "autoexec.cfg", "secret.cfg": settings(server),
-                 "server.cfg": mode / "server.cfg", "mappool.txt": maps, "workshop.txt": PROJECT / "workshop.txt",
+                 "server.cfg": mode / "server.cfg", "mappool.txt": pool_file(server), "workshop.txt": PROJECT / "workshop.txt",
                  **{f"scripts/{path.name}": path for path in sorted(mode.glob("*.factories"))}}
         services[server.service] = dict(
             image=image, profiles=["instances", "all"], restart="unless-stopped",
@@ -392,8 +581,12 @@ def compose_services():
             environment=["MONITORING=${MONITORING:-0}", f"NET_PORT={port}"],
             volumes=["players:/run/ql-players", "./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro",
                      "steamapps:/home/steam/ql/steamapps:ro",
-                     *(f"./{path.relative_to(PROJECT).as_posix()}:{game}/{name}:ro" for name, path in files.items())],
+                     *(f"./{path.relative_to(PROJECT).as_posix()}:{GAME}/{name}:ro" for name, path in files.items())],
             depends_on=dict(workshop=dict(condition="service_completed_successfully"), redis=dict(condition="service_started")))
+    # A server of compose.yml takes from here only what it has of its own.
+    for port, server in servers().items():
+        if server.database is None and own_pool(server).is_file():
+            services[server.service] = dict(volumes=[f"./{own_pool(server).relative_to(PROJECT).as_posix()}:{GAME}/mappool.txt:ro"])
     return services
 
 
@@ -403,6 +596,7 @@ def write_compose():
         path = PROJECT / INSTANCES / COMPOSE
         if not path.parent.is_dir():
             return
+        follow_modes()
         text = json.dumps(dict(services=compose_services()), indent=2) + "\n"
         if read_settings(path) == text:
             return
@@ -436,14 +630,47 @@ def compose(*arguments):
         raise DockerError(lines[-1] if lines else f"docker compose failed with code {result.returncode}")
 
 
-def compose_up(server):
-    """Create the container of a server that has none yet. Existing containers are left alone."""
+def outdated(container, server):
+    """Whether the container has another list of maps mounted than it should: only a new one helps."""
+    wanted = os.path.realpath(pool_file(server))
+    return any(mount.get("Destination") == f"{GAME}/mappool.txt" and os.path.realpath(mount["Source"]) != wanted
+               for mount in container.get("Mounts") or ())
+
+
+def saved_at(path):
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
+
+
+# {container: when it was started}, asked again only if a file looks newer.
+STARTED = {}
+
+
+def changed(container, server):
+    """Whether a running server does not have its present settings yet."""
+    if container["State"] != "running":
+        return False
+    if outdated(container, server):
+        return True
+    latest = max(saved_at(settings(server)), saved_at(pool_file(server)))
+    if latest > STARTED.get(container["Id"], 0):
+        text = docker("GET", f"/containers/{container['Id']}/json", timeout=10)["State"]["StartedAt"]
+        # Whole seconds: a file saved in the second of the start counts as read.
+        STARTED[container["Id"]] = datetime.fromisoformat(text[:19] + "+00:00").timestamp() + 1
+    return latest > STARTED[container["Id"]]
+
+
+def compose_up(server, recreate=False):
+    """Create the container of a server that has none yet, or a new one instead of it. The
+    containers of the others are left alone."""
     # Docker would silently make a directory in place of a missing file.
     for name in ("access.txt", f"{server.folder}/secret.cfg"):
         if not (PROJECT / name).is_file():
             raise DockerError(f"{name} is missing, copy it from {name}.example")
     write_compose()
-    compose("up", "-d", "--no-recreate", server.service)
+    compose("up", "-d", *(("--no-deps", "--force-recreate") if recreate else ("--no-recreate",)), server.service)
 
 
 def perform(action, port):
@@ -456,6 +683,10 @@ def perform(action, port):
     if not container:
         if action != "stop":
             compose_up(servers()[port])
+        return
+    write_compose()
+    if action != "stop" and outdated(container, servers()[port]):
+        compose_up(servers()[port], recreate=True)
         return
     path = f"/containers/{container['Id']}"
     if action == "stop":
@@ -592,8 +823,8 @@ class Control:
         self.busy = {}
         self.log = deque(maxlen=20)
         self.error = None
-        # What became of the last form: {request, port, error}.
-        self.created = None
+        # What became of the last form of a new server and of the last changes: {request, port, error}.
+        self.created = self.saved = None
 
     def request(self, data):
         """Accept one request. Everything unknown and everything about a busy server is ignored."""
@@ -605,6 +836,15 @@ class Control:
                 return
             if isinstance(form, dict):
                 self.create(form)
+            return
+        if action == "settings":
+            port, _, rest = rest.partition(" ")
+            try:
+                form = json.loads(rest)
+            except ValueError:
+                return
+            if isinstance(form, dict) and port in map(str, servers()):
+                self.change(int(port), form)
             return
         if action not in ACTIONS or rest not in map(str, servers()):
             return
@@ -636,6 +876,20 @@ class Control:
         if port:
             self.accept("start", port)
 
+    def change(self, port, form):
+        """Write the new settings at once. The game reads them at its next start."""
+        since, error, request = time.time(), None, form.pop("request", None)
+        try:
+            change_settings(port, form)
+        except Exception as failure:
+            error = str(failure)[:300] or type(failure).__name__
+            # Without the form: it may hold passwords.
+            logging.error("settings %s: %s", port, error)
+        with self.lock:
+            self.saved = dict(request=request if isinstance(request, str) else None, port=port, error=error)
+            if not error:
+                self.log.append(dict(id=time.time_ns(), time=since, end=time.time(), port=port, action="settings", error=None))
+
     def work(self):
         """One request after another, in a thread of its own."""
         while True:
@@ -660,9 +914,10 @@ class Control:
                 found = containers()
                 listed = present(found)
                 states = {port: found[port]["State"] if port in found else "missing" for port in listed}
+                late = [port for port in listed if port in found and settings(listed[port]).is_file() and changed(found[port], listed[port])]
                 self.error = None
             except DockerError as error:
-                states, listed = {}, present({})
+                states, listed, late = {}, present({}), []
                 if self.error != str(error):
                     logging.warning("%s", error)
                 self.error = str(error)
@@ -670,7 +925,9 @@ class Control:
                             servers=[dict(port=port, title=server.title, mode=server.mode, deletable=server.database is not None)
                                      for port, server in listed.items()],
                             settings={port: settings(server).is_file() for port, server in listed.items()},
-                            new=offer(listed), created=self.created)
+                            new=offer(listed), created=self.created, saved=self.saved, changed=late,
+                            current={port: values for port, server in listed.items() for values in [current(server)] if values},
+                            maps=known_maps())
             temp = self.directory / "servers.tmp"
             try:
                 temp.write_text(json.dumps(snapshot), encoding="utf-8")
@@ -733,7 +990,7 @@ def install():
             folder.mkdir(mode=mode)
             os.chown(folder, owner.st_uid, owner.st_gid)
     # The leading minus: a missing directory is no error.
-    writable = " ".join(f'"-{folder}"' for folder in folders)
+    writable = " ".join(f'"-{folder}"' for folder in [*folders, PROJECT / FOLDER])
     UNIT_FILE.write_text(f"""\
 [Unit]
 Description=Quake Live servers: start, stop and restart from the monitoring panel
@@ -752,7 +1009,7 @@ RuntimeDirectoryPreserve=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
-# For the logs of crashes and the servers made in the panel.
+# For the logs of crashes, the servers made in the panel and the settings of all.
 ReadWritePaths={writable}
 PrivateTmp=yes
 
@@ -763,7 +1020,7 @@ WantedBy=multi-user.target
     subprocess.run(["systemctl", "enable", UNIT], check=True)
     # Also applies a new version of this file.
     subprocess.run(["systemctl", "restart", UNIT], check=True)
-    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, create and delete servers.")
+    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers.")
 
 
 def uninstall():

@@ -16,6 +16,7 @@
   <script defer src="/attack.js"></script>
   <script defer src="/telegram.js"></script>
   <script defer src="/create.js"></script>
+  <script defer src="/edit.js"></script>
   <script defer src="/say.js"></script>
   <script defer src="/plan.js"></script>
   <script defer src="/geography.js"></script>
@@ -416,6 +417,57 @@
   <div id="launchRows"></div>
   <div class="actions"><button id="launchNew">Новый сервер</button></div>
 </dialog>
+<dialog id="edit" class="settings" aria-labelledby="editTitle">
+  <div class="player-title">
+    <h2 id="editTitle"></h2>
+    <button id="editClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <form id="editForm" novalidate autocomplete="off">
+    <div id="editBody">
+      <div class="switch" id="editTabs" role="group" aria-label="Раздел"><button type="button" value="main">Основное</button><button type="button" value="maps" id="editMapsTab"></button></div>
+      <div id="editMain">
+        <div class="fields">
+          <label class="whole"><span>Название в панели</span><input id="edit-title" maxlength="24"><small>Короткое, видно только вам</small></label>
+          <label class="whole"><span>Название в списке серверов</span><input id="edit-name" maxlength="64"><small></small></label>
+          <label><span>Надпись при загрузке карты</span><input id="edit-top" maxlength="64"><small>Первая строка, цвета ^1…^7</small></label>
+          <label><span>Вторая строка надписи</span><input id="edit-bottom" maxlength="64"><small>Например, город сервера</small></label>
+          <label><span>Мест на сервере</span><input id="edit-slots" inputmode="numeric" maxlength="2"><small>Вместе со зрителями</small></label>
+          <label><span>Играют одновременно</span><input id="edit-playing" inputmode="numeric" maxlength="2"><small>В командных режимах — в одной команде, пусто — как в режиме</small></label>
+          <label><span>SteamID64 владельца</span><input id="edit-owner" inputmode="numeric" maxlength="17"><small>Получит все права minqlx</small></label>
+          <label><span>Теги</span><input id="edit-tags" maxlength="64"><small>Через запятую, необязательно</small></label>
+          <label><span>Пароль на вход</span><select id="editJoin"></select></label>
+          <label id="editJoinNew"><span>Новый пароль</span><input id="edit-join" maxlength="32" spellcheck="false" autocapitalize="off"><small>Сообщите его игрокам</small></label>
+          <label class="whole"><span>Пароли rcon, статистики и резервного места</span><select id="editPasswords"><option value="keep">Оставить прежние</option><option value="new">Новые</option></select></label>
+        </div>
+        <div id="editNew">
+          <div class="fields">
+            <label><span>Rcon</span><input id="edit-rcon" maxlength="64" spellcheck="false" autocapitalize="off"><small>Управление сервером</small></label>
+            <label><span>Статистика</span><input id="edit-stats" maxlength="64" spellcheck="false" autocapitalize="off"><small>Нужен для QLStats</small></label>
+            <label><span>Резервное место</span><input id="edit-private" maxlength="64" spellcheck="false" autocapitalize="off"><small>Вход, когда сервер полон</small></label>
+          </div>
+          <p>Сохраните новые пароли сейчас: больше панель их не покажет, они останутся только в secret.cfg на хосте.</p>
+          <div class="actions"><button type="button" id="editMake">Другие случайные</button></div>
+        </div>
+      </div>
+      <div id="editMaps">
+        <div class="fields">
+          <label><span>Первая карта</span><select id="editStart"></select><small>Она же включается, когда все ушли</small></label>
+          <label><span>Показать</span><select id="editFilter"><option value="mode">Карты режима</option><option value="chosen">Только выбранные</option><option value="all">Карты всех режимов</option></select><small>Карта другого режима может не подойти</small></label>
+          <label class="whole"><input id="editSearch" type="search" maxlength="40" placeholder="Найти карту" aria-label="Найти карту"></label>
+        </div>
+        <div class="small-buttons" id="editAll"><button type="button" value="all">Все</button><button type="button" value="none">Снять все</button><button type="button" id="editDefault">Как в режиме</button></div>
+        <div id="editRows" role="group" aria-label="Карты"></div>
+        <p id="editMapsNote"></p>
+        <p>Справа — сколько на карте играли на этом сервере за 90 дней.</p>
+      </div>
+    </div>
+    <p id="editSaved">Сохранено. Новые настройки вступят в силу после перезапуска. <button type="button" id="editRestart">Перезапустить…</button></p>
+    <div class="actions">
+      <button id="editSave">Сохранить</button><button type="button" id="editCancel"></button>
+      <span id="editNote" class="warn" role="status"></span>
+    </div>
+  </form>
+</dialog>
 <dialog id="plan" class="settings" aria-labelledby="planTitle">
   <div class="player-title">
     <h2 id="planTitle"></h2>
@@ -485,7 +537,7 @@
       <label class="whole"><span>Текст</span><textarea id="sayText" rows="3" maxlength="200"></textarea><small id="sayHint"></small></label>
     </div>
     <div id="sayPreview" aria-label="Как увидят игроки" hidden></div>
-    <div class="checks"><div class="checks" id="sayServers" role="group" aria-label="Кому"></div><div id="sayAll" hidden><button type="button" value="all">Все</button><button type="button" value="none">Снять все</button></div></div>
+    <div class="checks"><div class="checks" id="sayServers" role="group" aria-label="Кому"></div><div class="small-buttons" id="sayAll" hidden><button type="button" value="all">Все</button><button type="button" value="none">Снять все</button></div></div>
     <div class="checks"><label><input type="checkbox" id="sayCenter"><span>Ещё и крупно по центру экрана</span></label></div>
     <p id="sayOld" class="warn"></p>
     <div class="actions"><button id="saySend">Отправить</button><span id="sayNote" role="status"></span></div>

@@ -6,6 +6,9 @@ servers/duel/secret.cfg
 servers/tdm/secret.cfg
 servers/ctf/secret.cfg
 servers/ca/secret.cfg
+# The settings before the last change made in the panel.
+servers/*/secret.cfg.previous
+servers/*/*.tmp
 access.txt
 geoblock/allow.txt
 # Servers made in the panel.
