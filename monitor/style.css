@@ -82,7 +82,7 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 #zoomReset { font-size: 13px }
 #map:focus-visible { outline: 2px solid var(--input); outline-offset: -2px }
 #unique .heading { gap: 12px }
-#uniqueCount { color: var(--ok); padding-left: 6px }
+#uniqueCount, #hereCount { color: var(--ok); padding-left: 6px }
 #uniqueSearch { background: var(--bg); color: inherit; border: 1px solid #536375; border-radius: 6px; padding: 7px 12px; font: inherit; font-size: 14px; margin-left: auto }
 #unique .scroll { max-height: max(420px, 70vh) }
 #unique th { position: sticky; top: 0; z-index: 1 }
@@ -95,7 +95,7 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 }
 #distance { margin: 8px 0 }
 #geoStatus { display: block; padding: 6px 18px 0 }
-#download { margin-left: auto; text-decoration: none; font-weight: 600; font-size: 14px; padding: 7px 14px; border: 1px solid #347766; border-radius: 6px; background: #12362f; color: var(--ok) }
+#statHead #download { margin-left: auto; text-decoration: none; font-weight: 600; font-size: 14px; padding: 7px 14px; border: 1px solid #347766; border-radius: 6px; background: #12362f; color: var(--ok) }
 #download:hover { background: #19493e }
 .keys.map-keys { padding: 10px 0 0; color: var(--muted) }
 .keys.map-keys span::before { width: 11px; height: 11px; border: 1px solid #76fdd8; border-radius: 50%; background: #37e4b79c }
@@ -108,7 +108,7 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 #cityRows small { display: block; font: 12px Consolas, monospace }
 .no-allowed :is(td, th):nth-child(2):not([colspan]), .no-denied :is(td, th):nth-child(6) { display: none }
 @media (max-width: 720px) {
-  #download { margin: 0; text-align: center; flex: 1 1 100% }
+  #statHead #download { margin: 0; text-align: center; flex: 1 1 100% }
   #map { aspect-ratio: 1.2 }
   .atlas th, .atlas td { padding: 6px }
 }
@@ -263,7 +263,9 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 #eventKind .none b { color: inherit }
 .events .day td { padding: 14px 16px 6px; text-align: left; font-weight: 600; background: none }
 .events .day:hover { background: none }
-#eventCounts, #telegram { padding: 0 18px 12px; color: var(--muted); font-size: 14px }
+#eventCounts { padding: 0 18px 12px; color: var(--muted); font-size: 14px }
+#eventCounts:empty, #detail:empty { display: none }
+#telegram { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-left: auto; color: var(--muted); font-size: 14px }
 .events td:nth-child(5) { white-space: normal; min-width: 220px }
 /* An event takes two lines in a narrow list: when, what and where, then who and why. */
 .fold { container-type: inline-size }
@@ -289,6 +291,7 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 @media (max-width: 720px) {
   #tabs { order: 2; width: 100%; margin: 0; justify-content: space-between; gap: 0; overflow-x: auto; scrollbar-width: none }
   #tabs a { padding: 7px 4px; font-size: 13px }
+  #telegram { margin: 0 }
   .card { flex-basis: 100% }
   .card > button { padding: 12px }
   .card-actions, .card-note { padding: 0 12px 12px }
@@ -391,7 +394,7 @@ dialog::backdrop { background: #000a }
 .say-open { padding: 4px 12px; border: 1px solid #536375; font-size: 13px }
 .say-open:disabled { opacity: .5; background: none; cursor: default }
 .actions a { padding: 7px 14px; border-radius: 5px; background: #344f71; color: var(--text); font-weight: 600; text-decoration: none }
-#botOpen { margin-left: 12px; padding: 4px 12px; border: 1px solid #536375; font-size: 13px }
+#botOpen { padding: 4px 12px; border: 1px solid #536375; font-size: 13px }
 #botOpen:empty { display: none }
 #botSteps { margin: 8px 18px; padding-left: 20px; color: var(--muted); font-size: 14px }
 #botSteps li { margin: 6px 0 }

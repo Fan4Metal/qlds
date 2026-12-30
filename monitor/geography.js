@@ -123,7 +123,7 @@
   function countryList() {
     const known = new Set(report.cities.map(c => c[0])), {allowed} = report;
     const rows = Object.entries(report.countries).map(([cc,[count,seconds,ping,denied]]) =>
-      ({cc, name:regionName(cc), allowed:allowed && cc !== "??" ? (allowed.includes(cc) ? tr("Да") : tr("Нет")) : null,
+      ({cc, name:regionName(cc), allowed:allowed && cc !== "??" ? (allowed.includes(cc) ? tr("Открыт") : tr("Закрыт")) : null,
         count:count || null, seconds:count ? seconds : null, ping, denied:denied || null}))
       .sort((a,b) => (b.seconds ?? -1)-(a.seconds ?? -1) || b.denied-a.denied);
     for (const c of sortCountries(rows)) {

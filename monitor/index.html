@@ -137,7 +137,7 @@
 <div class="tab" id="tab-players" hidden>
   <section>
     <div class="heading">
-      <h2>Игроки</h2>
+      <h2>Сейчас на серверах <span id="hereCount"></span></h2>
       <label>Сервер <select id="server"><option value="">Все серверы</option></select></label>
       <button class="say-open" aria-haspopup="dialog">Написать игрокам</button>
     </div>
@@ -168,6 +168,7 @@
     <h2>Статистика игроков</h2>
     <select id="statDays" aria-label="Период статистики игроков"></select>
     <small id="statStatus" role="status">Загрузка…</small>
+    <a id="download" download hidden>Скачать сводку CSV</a>
   </div>
   <div class="tab" id="statBody" hidden>
     <section class="summary" id="statTiles" aria-label="Итоги за период">
@@ -188,6 +189,11 @@
         <div class="columns single" id="statHours"></div>
       </section>
     </div>
+    <section id="statWeek">
+      <div class="heading"><h2>Когда играют</h2><small>Среднее число игроков, часы браузера</small></div>
+      <table id="statHeat" tabindex="0" aria-label="Среднее число игроков по дням недели и часам. Стрелки выбирают час."></table>
+      <div class="heat-foot"><span id="statHeatNow" role="status"></span><span class="ramp">0 <i></i> <span id="statHeatMax"></span></span></div>
+    </section>
     <div class="panels">
       <section>
         <div class="heading"><h2>Пинг</h2><small>Игроки по среднему пингу, мс</small></div>
@@ -198,21 +204,16 @@
         <div class="columns single" id="statTime"></div>
       </section>
     </div>
-    <section id="statWeek">
-      <div class="heading"><h2>Когда играют</h2><small>Среднее число игроков, часы браузера</small></div>
-      <table id="statHeat" tabindex="0" aria-label="Среднее число игроков по дням недели и часам. Стрелки выбирают час."></table>
-      <div class="heat-foot"><span id="statHeatNow" role="status"></span><span class="ramp">0 <i></i> <span id="statHeatMax"></span></span></div>
-    </section>
     <div class="panels three">
       <section>
-        <div class="heading"><h2>Страны</h2></div>
+        <div class="heading"><h2>Страны</h2><a class="more" href="#geography">На карте</a></div>
         <div class="scroll"><table class="ranking">
           <thead><tr><th>Страна</th><th></th><th class="num">Игроки</th><th class="num">Время</th></tr></thead>
           <tbody id="statCountries"></tbody>
         </table></div>
       </section>
       <section>
-        <div class="heading"><h2>Города</h2></div>
+        <div class="heading"><h2>Города</h2><a class="more" href="#geography">На карте</a></div>
         <div class="scroll"><table class="ranking">
           <thead><tr><th>Город</th><th></th><th class="num">Игроки</th><th class="num">Время</th></tr></thead>
           <tbody id="statTowns"></tbody>
@@ -239,6 +240,7 @@
         <p>«Впервые» — игроки, которых раньше не было в записях панели. В первый день записей такими были бы все, поэтому он не считается.</p>
         <p>Максимум онлайн и часы берутся из поминутной истории за последние 30 дней. Серверы и сессии считаются с появления карточек игроков.</p>
         <p>Показаны первые восемь стран и городов по числу игроков, полные списки на вкладке «География». Игрок из двух городов входит в оба.</p>
+        <p>CSV за выбранный период включает все локации, группы по времени игры и пингу. Без ников и идентификаторов. В выгрузку входят группы от 5 игроков.</p>
       </details>
     </section>
   </div>
@@ -254,7 +256,6 @@
       </select>
       <div class="switch" id="region" role="group" aria-label="Область карты"><button value="players" aria-pressed="true">Игроки</button><button value="europe">Европа</button><button value="world">Мир</button></div>
       <button id="mapWide" aria-pressed="false" title="Список окажется под картой">Во всю ширину</button>
-      <a id="download" download hidden>Скачать сводку CSV</a>
     </div>
     <div class="atlas" id="atlas">
       <div>
@@ -276,7 +277,7 @@
           <button id="placeBack" aria-label="Назад" title="Назад" hidden>✕</button>
         </div>
         <div class="scroll" id="countryPanel"><table id="countryTable">
-          <thead class="sort" id="countrySort"><tr><th><button value="name">Страна</button></th><th class="wide"><button value="allowed">В списке</button></th><th class="num"><button value="count">Игроки</button></th><th class="num"><button value="seconds">Время</button></th><th class="num"><button value="ping">Пинг</button></th><th class="num wide"><button value="denied">UDP DROP*</button></th></tr></thead>
+          <thead class="sort" id="countrySort"><tr><th><button value="name">Страна</button></th><th class="wide"><button value="allowed" title="Пускает ли геоблок игроков из этой страны">Вход</button></th><th class="num"><button value="count">Игроки</button></th><th class="num"><button value="seconds">Время</button></th><th class="num"><button value="ping">Пинг</button></th><th class="num wide"><button value="denied" title="Сумма минутных выборок адресов, отклонённых геоблоком">Отклонено*</button></th></tr></thead>
           <tbody id="countries"></tbody>
         </table></div>
         <div class="scroll" id="cityPanel" hidden><table>
@@ -290,12 +291,11 @@
       </div>
     </div>
     <small id="geoStatus">Загрузка…</small>
-    <details><summary>Пояснения к карте и выгрузке</summary>
+    <details><summary>Пояснения к карте</summary>
       <p>На карте только игроки, без зрителей. У выбранного города показаны игры из него за этот период. Контуры Natural Earth.</p>
       <p>«Ближе всего к игрокам» — города, где серверу было бы ближе до игроков. Расстояние по прямой, с учётом времени в игре, это не прогноз пинга. Города ближе 50 км к крупному считаются им.</p>
-      <p>«В списке» — страны из geoblock.conf, без исключений.</p>
-      <p>* UDP DROP — сумма минутных выборок адресов, возможны повторы и подмена IP.</p>
-      <p>CSV за выбранный период включает все локации, группы по времени игры и пингу. Без ников и идентификаторов. В выгрузку входят группы от 5 игроков.</p>
+      <p>«Вход» открыт странам из geoblock.conf, без исключений.</p>
+      <p>* Отклонено геоблоком: сумма минутных выборок адресов, возможны повторы и подмена IP.</p>
     </details>
   </section>
 </div>
@@ -307,10 +307,10 @@
         <option value="1">За час</option><option value="24" selected>За сутки</option>
         <option value="168">За 7 дней</option><option value="720">За 30 дней</option>
       </select>
+      <div id="telegram"><span id="telegramState"></span><button id="botOpen"></button></div>
     </div>
     <div id="eventKind" role="group" aria-label="Тип события"><button value="all">Все <b></b></button><button value="problems">Проблемы <b></b></button><button value="attack">Атаки <b></b></button><button value="disconnect">Отключения <b></b></button><button value="cpu">CPU от 95% <b></b></button><button value="gap">Сервер замолчал <b></b></button><button value="unban">Снятые баны <b></b></button><button value="filter">Настройка фильтра <b></b></button><button value="server">Управление <b></b></button></div>
     <div id="eventCounts" role="status"></div>
-    <div id="telegram"><span id="telegramState"></span><button id="botOpen"></button></div>
     <div class="scroll fold"><table class="events">
       <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th><th class="num wide">Пик CPU</th><th class="num wide">Пик ядра</th><th class="num wide">Длительность</th></tr></thead>
       <tbody id="eventRows"></tbody>

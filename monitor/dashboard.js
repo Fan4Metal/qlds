@@ -498,6 +498,7 @@ function players(data) {
   show("spec", live.length ? tr("из них зрителей: ") + (everyone - active) : data.servers.length ? tr("Серверы недоступны") : tr("Серверов ещё нет."));
   const chosen = live.filter(s => !select.value || s.port === +select.value);
   const list = chosen.flatMap(s => s.players.map(p => ({...p, server:s.name})));
+  show("hereCount", list.length || "");
   playerTable(sortPlayers(list), chosen.length ? tr("Нет игроков") : tr("Нет свежих данных minqlx"));
   const here = new Set(live.flatMap(s => s.players.map(p => p.steam)));
   if (here.size !== onlineNow.size || [...here].some(id => !onlineNow.has(id))) {
@@ -529,7 +530,7 @@ function playerTable(list, empty) {
     if (body.rows[i] !== line) body.insertBefore(line, body.rows[i] || null);
     const [button, note] = line.cells[1].children;
     if (button.textContent !== p.name) button.replaceWith(nick(p.name, p.steam));
-    note.textContent = p.team === "spectator" ? tr(" (набл.)") : "";
+    note.textContent = p.team === "spectator" ? tr(" (зритель)") : "";
     const cells = [i + 1, null, p.server, p.ip || "—", null, p.location || "—", fmt(p.ping, 0, tr(" мс")), fmt(p.kbps, 1)];
     cells.forEach((text, n) => { if (text != null && line.cells[n].textContent !== String(text)) line.cells[n].textContent = text; });
     line.cells[6].classList.toggle("warn", p.ping >= HIGH_PING);
@@ -735,7 +736,7 @@ function describeEvent(e, full) {
     const least = e.partial ? "≥ " : "";
     if (!full) return tr("до ") + least + fmt(e.peak_mbps, 0, tr(" Мбит/с")) + (e.active ? " · " + tr("идёт сейчас") : "");
     return [tr("до ") + least + fmt(e.peak_mbps, 1, tr(" Мбит/с")) + tr(" и ") + least + fmt(e.peak_pps, 0, " PPS"),
-      tr("вход ") + least + fmt(e.megabytes, 1, tr(" МБ")),
+      tr("пришло ") + least + volume(e.megabytes),
       tr("отброшено ") + (e.partial ? "—" : percent(ratio(e.dropped, e.packets))),
       tr("пропускались до ") + fmt(e.sources) + tr(" IP одновременно"), tr("выдано банов ") + fmt(e.bans) + (e.dry_run ? tr(" (симуляция)") : ""),
       ...attackOrigins(e.countries || {}),
@@ -767,7 +768,7 @@ function eventRow(id, e, full) {
   const server = e.port ? serverName(e.port) : tr("Хост");
   const lasting = e.kind === "attack" || e.kind === "cpu";
   const cells = ["", kinds[e.kind], server, e.name || "—", describeEvent(e, full)];
-  if (full) cells.push(percent(e.host), percent(e.core), lasting ? fmt(e.end - e.start, 1, tr(" с")) : "—");
+  if (full) cells.push(percent(e.host), percent(e.core), !lasting ? "—" : e.end - e.start < 60 ? fmt(e.end - e.start, 1, tr(" с")) : exactTime(Math.round(e.end - e.start)));
   const line = row(id, cells);
   // The journal names the day above its events, which are ordered by their end.
   const time = node("button", full && dayName(e.start) === dayName(e.end) ? clock(e.start) : brief(e.start), "nick");
@@ -799,7 +800,7 @@ async function fetchEvents(query) {
   return res.json();
 }
 
-const journal = {hours:"24", kind:"all", ...saved("events")};
+const journal = {hours:"24", kind:"problems", ...saved("events")};
 if (!Array.from($("eventHours").options).some(o => o.value === journal.hours)) journal.hours = "24";
 if (!Array.from($("eventKind").children).some(b => b.value === journal.kind)) journal.kind = "all";
 $("eventHours").value = journal.hours;
@@ -823,8 +824,8 @@ async function loadEvents() {
       button.querySelector("b").textContent = fmt(kindCounts[button.value]);
       button.classList.toggle("none", !kindCounts[button.value]);
     }
-    show("eventCounts", tr("Тайм-аутов среди отключений ") + c.timeouts +
-      tr(" · весь CPU на 100% — ") + c.full + tr(" · хотя бы одно ядро на 100% — ") + c.core_full);
+    show("eventCounts", journal.kind === "disconnect" ? tr("Тайм-аутов среди отключений ") + c.timeouts :
+      journal.kind === "cpu" ? tr("Весь CPU на 100% — ") + c.full + tr(" · хотя бы одно ядро на 100% — ") + c.core_full : "");
     $("eventRows").replaceChildren();
     let day = "";
     for (const e of data.rows) {
