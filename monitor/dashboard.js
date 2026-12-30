@@ -329,15 +329,18 @@ function serverState(s, now) {
    its snapshot shows the progress and the result. */
 const commands = {start:[tr("Запустить"), tr("запустить")], restart:[tr("Перезапустить"), tr("перезапустить")], stop:[tr("Остановить"), tr("остановить")]};
 // What the errors call the requests that have no button on the card.
-const verbs = {...Object.fromEntries(Object.entries(commands).map(([action, [, verb]]) => [action, verb])), delete:tr("удалить"), settings:tr("изменить настройки")};
+const verbs = {...Object.fromEntries(Object.entries(commands).map(([action, [, verb]]) => [action, verb])), delete:tr("удалить"), settings:tr("изменить настройки"), workshop:tr("добавить карту Workshop")};
 const serverAsked = new Map();
+// The control service pauses the filter itself, if the filter lets the panel do that.
+const downloadNote = () => !latest.xdp?.settings || latest.xdp.paused_until ? "" : latest.xdp.config ?
+  tr(" Фильтр XDP на это время встанет на паузу сам.") : tr(" Фильтр XDP забанит источник загрузки, лучше сначала остановить его.");
 
 async function controlServer(s, action, decided = false) {
   const now = latest.servers.find(other => other.port === s.port), people = now.online ? now.players.length : 0;
   // With people there, another dialog asks when.
   if (people && action !== "start" && action !== "delete" && !decided) return openPlan(now, action);
   const question = action === "start" ? now.control?.state === "missing" &&
-      tr("Первый запуск может загрузить образ и карты.") + (latest.xdp?.settings && !latest.xdp.paused_until ? tr(" Фильтр XDP забанит источник загрузки, лучше сначала включить паузу в его параметрах.") : "") :
+      tr("Первый запуск может загрузить образ и карты.") + downloadNote() :
     tr("На сервере никого нет.");
   if (action === "delete") {
     const typed = prompt(tr("Сервер исчезнет из панели, его настройки останутся на хосте в instances/deleted. Чтобы удалить, введите его название: ") + s.name);
@@ -769,7 +772,7 @@ function describeEvent(e, full) {
     const [action, error, ...message] = JSON.parse(e.reason);
     if (action === "say") return describeMessage(...message);
     return error ? tr("Не удалось ") + verbs[action] + ": " + error :
-      {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён"), settings:tr("Настройки изменены")}[action] + tr(" из панели");
+      {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён"), settings:tr("Настройки изменены"), workshop:tr("Карты Workshop изменены")}[action] + tr(" из панели");
   }
   return (e.kind === "cpu" ? tr("Пик в ") + clock(e.peak_at) : e.kind === "gap" ? tr("Было на сервере ") + e.players :
     (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? tr(" · совпало с атакой") : "");

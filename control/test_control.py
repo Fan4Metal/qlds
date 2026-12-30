@@ -1,18 +1,22 @@
+import io
 import json
 import os
 from pathlib import Path
 import re
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import zipfile
 
 import control
 
 ROOT = Path(__file__).resolve().parents[1]
 ENOUGH_MEMORY = control.enough_memory
+POOL, ITEMS = "/home/steam/ql/baseq3/mappool.txt", "/home/steam/ql/baseq3/workshop.txt"
 
 
 class ControlTests(unittest.TestCase):
@@ -24,7 +28,7 @@ class ControlTests(unittest.TestCase):
         self.project.mkdir()
         self.calls, self.commands = [], []
         self.states = {"ffa": "running", "duel": "exited", "redis": "running"}
-        # The lists of maps the containers have mounted, and when they were started.
+        # {path in the container: what is mounted there} of the FFA server, and when they all were started.
         self.mounts, self.started = {}, "2001-01-01T00:00:00.123456789Z"
         self.failure = None
         self.result = SimpleNamespace(returncode=0, stderr="")
@@ -34,10 +38,11 @@ class ControlTests(unittest.TestCase):
                 raise control.DockerError(self.failure)
             if method == "GET" and path.endswith("-id/json"):
                 return {"State": {"StartedAt": self.started}}
+            if method == "GET" and not path.startswith("/containers/json"):
+                return {}
             if method == "GET":
                 return [{"Id": name + "-id", "State": state, "Labels": {"com.docker.compose.service": name},
-                         "Mounts": [{"Source": str(self.mounts[name]), "Destination": "/home/steam/ql/baseq3/mappool.txt"}]
-                         if name in self.mounts else []}
+                         "Mounts": [{"Source": str(source), "Destination": target} for target, source in self.mounts.items()] if name == "ffa" else []}
                         for name, state in self.states.items()]
             self.calls.append((path, body))
 
@@ -47,6 +52,7 @@ class ControlTests(unittest.TestCase):
             return self.result
 
         for change in (patch.object(control, "PROJECT", self.project), patch.object(control, "docker", docker),
+                       patch.object(control, "FILTER", Path(tmp.name)), patch.object(control.time, "sleep", lambda seconds: None),
                        patch.object(control.subprocess, "run", run), patch.object(control, "enough_memory", lambda: None),
                        patch.object(control.os, "chown", lambda *args: None, create=True), patch.object(control, "STARTED", {})):
             change.start()
@@ -255,7 +261,7 @@ class ControlTests(unittest.TestCase):
         data = self.snapshot()
         self.assertEqual(data["current"]["27960"], dict(
             name="Old name", top="", bottom="", tags="", title="FFA", mode="ffa", owner="76561198000000001", slots=16, playing=0,
-            locked=True, start="", own_maps=False, maps=control.current(control.servers()[27960])["maps"]))
+            locked=True, start="", own_maps=False, items=[], maps=control.current(control.servers()[27960])["maps"]))
         self.assertIn("campgrounds", data["current"]["27960"]["maps"])
         self.assertNotIn("closed", json.dumps(data))
         self.assertEqual(data["changed"], [27960])
@@ -304,7 +310,7 @@ class ControlTests(unittest.TestCase):
         mode, own = self.project / "servers/ffa/mappool.txt", self.project / "instances/ffa/mappool.txt"
         (self.project / "servers/ffa/autoexec.cfg").write_text('set serverstartup "map bloodrun ffa"\n')
         mode.write_text("# A comment: x|ffa\nbloodrun|ffa\nAsylum|ffa\ntrinity|other\n#theedge|ffa\n")
-        self.mounts["ffa"] = mode
+        self.mounts[POOL] = mode
         data = self.snapshot()
         self.assertEqual((data["current"]["27960"]["maps"], data["current"]["27960"]["start"], data["maps"]["ffa"]),
                          (["bloodrun", "asylum", "trinity"], "bloodrun", dict(asylum=True, bloodrun=True, theedge=False, trinity=True)))
@@ -324,7 +330,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.ask(b"restart 27960"), [("restart", 27960, None)])
         (command, _), = self.commands
         self.assertEqual((self.calls, command[-5:]), ([], ["up", "-d", "--no-deps", "--force-recreate", "ffa"]))
-        self.mounts["ffa"] = own
+        self.mounts[POOL] = own
         self.ask(b"restart 27960")
         self.assertEqual((self.calls.pop(), len(self.commands)), (("/containers/ffa-id/restart", None), 1))
         # Back to the maps of the mode. The mounted file stays and follows them.
@@ -335,6 +341,119 @@ class ControlTests(unittest.TestCase):
         mode.write_text("asylum|ffa\n")
         self.ask(b"restart 27960")
         self.assertEqual((self.snapshot()["current"]["27960"]["maps"], len(self.commands)), (["asylum"], 1))
+
+    def item(self, name, port=27960, action="add"):
+        """Add or remove a Workshop item and return the error."""
+        with self.assertLogs(level="INFO"):
+            self.control.request(f"workshop {port} {json.dumps({action: name, 'request': 'abc'})}".encode())
+            for thread in threading.enumerate():
+                if thread is not threading.current_thread():
+                    thread.join(5)
+        answer = self.snapshot()
+        self.assertIsNone(answer["loading"])
+        self.assertEqual((answer["loaded"]["request"], answer["loaded"]["port"]), ("abc", port))
+        self.assertEqual((self.control.log[-1]["action"], self.control.log[-1]["error"]), ("workshop", answer["loaded"]["error"]))
+        return answer["loaded"]["error"]
+
+    def test_workshop(self):
+        path = self.folders()
+        path.write_text('set sv_hostname "FFA"\nset qlx_owner "76561198000000001"\n')
+        (self.project / "servers/ffa/mappool.txt").write_text("bloodrun|ffa\n")
+        (self.project / "workshop.txt").write_text("# karist\n623436886\n")
+        volume, own = self.root / "steamapps", self.project / "instances/ffa/workshop.txt"
+        def put(item, *names):
+            folder = volume / "workshop/content/282440" / item
+            folder.mkdir(parents=True)
+            with zipfile.ZipFile(folder / "map.pk3", "w") as archive:
+                for name in names:
+                    archive.writestr(name, "")
+        self.mounts.update({POOL: self.project / "servers/ffa/mappool.txt", ITEMS: self.project / "workshop.txt", control.STEAMAPPS: volume})
+        put("623436886", "maps/karist.bsp", "maps/extra.bsp")
+        self.assertEqual(self.snapshot()["maps"]["workshop"], dict(karist=False, extra=False))
+        # What Steam says and what steamcmd brings.
+        steam = {"1631154768": dict(result=1, consumer_app_id=282440, title="Dark \nGrounds", file_size="4264050"),
+                 "1111111111": dict(result=1, consumer_app_id=440, title="Hat", file_size=1), "2222222222": dict(result=9),
+                 "3333333333": dict(result=1, consumer_app_id=282440, title="Huge", file_size=control.ITEM_SIZE + 1),
+                 "4444444444": dict(result=1, consumer_app_id=282440, title="Sounds", file_size=1),
+                 "5555555555": dict(result=1, consumer_app_id=282440, title="Never comes", file_size=1),
+                 "7777777777": dict(result=1, consumer_app_id=282440, title="Best maps", file_size="1205")}
+        def ask(url, data, timeout):
+            item = data.decode()[-10:]
+            if "Collection" in url:
+                answer = dict(collectiondetails=[dict(result=1, children=[{}]) if item == "7777777777" else dict(result=9)])
+            else:
+                answer = dict(publishedfiledetails=[steam[item]])
+            return io.BytesIO(json.dumps(dict(response=answer)).encode())
+        pauses, ends = [], [1800, 0]
+        filtered = dict(time=time.time(), config=True, paused_until=None)
+        (self.root.parent / "eth0.json").write_text(json.dumps(filtered))
+        def ask_filter(path, seconds):
+            pauses.append((path.name, seconds))
+            path.write_text(json.dumps(dict(filtered, time=time.time(), paused_until=time.time() + seconds if seconds else None)))
+        brought = {"1631154768": ["maps/DarkGrounds.bsp", "maps/darkgrounds.aas", "maps/deep/x.bsp"], "4444444444": ["sound/a.ogg"]}
+        run = control.subprocess.run
+        def download(command, **options):
+            self.assertEqual([seconds for _, seconds in pauses], [1800])
+            if "run" in command and command[-1] in brought:
+                put(command[-1], *brought.pop(command[-1]))
+            return run(command, **options)
+        with patch.object(control, "urlopen", ask), patch.object(control, "ask_filter", ask_filter), patch.object(control.subprocess, "run", download):
+            self.assertIsNone(self.item("1631154768"))
+            (command, _), = self.commands
+            self.assertEqual(command[4:], ["run", "--rm", "--no-deps", "-T", "workshop", "623436886", "1631154768"])
+            self.assertEqual([seconds for _, seconds in pauses], ends)
+            data = self.snapshot()
+            self.assertEqual(data["current"]["27960"]["items"], [dict(id="1631154768", title="Dark Grounds", maps=["darkgrounds"])])
+            self.assertEqual((control.workshop_ids(own), data["changed"]), (["623436886", "1631154768"], [27960]))
+            services = json.loads((self.project / "instances/compose.json").read_text())["services"]
+            self.assertEqual(services, dict(ffa=dict(volumes=[f"./instances/ffa/workshop.txt:{ITEMS}:ro"]),
+                                            workshop=dict(volumes=["./instances/workshop.txt:/workshop.txt:ro"])))
+            self.assertEqual(control.workshop_ids(self.project / "instances/workshop.txt"), ["623436886", "1631154768"])
+            # Its maps are known now. Those in the list keep the item.
+            self.assertIsNone(self.change(**self.form(maps=["bloodrun", "darkgrounds", "extra"], start="darkgrounds")))
+            self.assertIn("without these maps: darkgrounds", self.item("1631154768", action="remove"))
+            self.assertIn("already", self.item("1631154768"))
+            self.assertIn("already", self.item("623436886"))
+            for name, reason in (("1111111111", "no such item"), ("2222222222", "no such item"), ("3333333333", "too large"), ("4444444444", "no maps"), ("7777777777", "a collection"),
+                                 ("5555555555", "no files"), ("../5", "Wrong ID"), (5, "Wrong ID"), (None, "Wrong ID"), ("0123456789", "Wrong ID")):
+                del pauses[:]
+                self.assertIn(reason, self.item(name), name)
+                self.assertIn([seconds for _, seconds in pauses], ([], ends))
+            self.result = SimpleNamespace(returncode=1, stderr="no connection\n")
+            del pauses[:]
+            self.assertEqual(self.item("5555555555"), "no connection")
+        with patch.object(control, "urlopen", side_effect=OSError("secret details")):
+            self.assertEqual(self.item("6666666666"), "Steam does not answer: OSError")
+        # A new item of the project reaches the server too. Without items of its own the file stays mounted.
+        (self.project / "workshop.txt").write_text("623436886\n814822182\n")
+        self.assertIsNone(self.change(**self.form(maps=["bloodrun"], start="bloodrun")))
+        self.assertEqual(control.workshop_ids(own), ["623436886", "814822182", "1631154768"])
+        self.assertIsNone(self.item("1631154768", action="remove"))
+        self.assertEqual((control.workshop_ids(own), control.workshop_file(control.servers()[27960])), (["623436886", "814822182"], own))
+        self.assertIn("does not have", self.item("1631154768", action="remove"))
+        self.assertEqual(self.ask(b"workshop 27960", b"workshop 27960 []", b"workshop 6379 {}", b'workshop 27960 {"add":"1631154768"}'), [])
+
+    def test_one_download_at_a_time(self):
+        self.control.loading = dict(port=27961, id="5", time=0)
+        self.control.request(b'workshop 27960 {"request":"abc","add":"1631154768"}')
+        self.assertIn("not over", self.snapshot()["loaded"]["error"])
+        self.assertEqual(self.snapshot()["loading"]["port"], 27961)
+
+    def test_pause_of_somebody_else(self):
+        path, asked = self.root.parent / "eth0.json", []
+        def state(**changes):
+            path.write_text(json.dumps(dict(time=time.time(), config=True, paused_until=None, **{}) | changes))
+        with patch.object(control, "ask_filter", lambda path, seconds: asked.append(seconds)):
+            for before in (dict(paused_until=time.time() + 60), dict(config=False), dict(time=time.time() - 60)):
+                state(**before)
+                with control.filter_paused():
+                    pass
+                self.assertEqual(asked, [], before)
+            # Made longer by hand in between.
+            state()
+            with self.assertLogs(level="INFO"), control.filter_paused():
+                state(paused_until=time.time() + 3600)
+            self.assertEqual(asked, [control.PAUSE])
 
     def test_foreign_folders_are_not_servers(self):
         self.folders()

@@ -334,7 +334,8 @@ class Monitor:
             self.actions, self.offer = [], None
             return {}
         self.actions = data["log"]
-        self.offer = dict(data["new"], created=data["created"], saved=data.get("saved")) if "new" in data else None
+        self.offer = dict(data["new"], created=data["created"], saved=data.get("saved"),
+                          loading=data.get("loading"), loaded=data.get("loaded")) if "new" in data else None
         self.current = {int(port): values for port, values in data.get("current", {}).items()}
         self.maps = data.get("maps", {})
         known = {server["port"]: server for server in data.get("servers", ())}
@@ -347,7 +348,7 @@ class Monitor:
                 # The service is older than the panel and does not know this server.
                 continue
             # New settings do not touch the running game.
-            last = next((entry for entry in reversed(data["log"]) if entry["port"] == port and entry["action"] != "settings"), None)
+            last = next((entry for entry in reversed(data["log"]) if entry["port"] == port and entry["action"] not in ("settings", "workshop")), None)
             stopped = state in ("exited", "created", "missing")
             # A server silent for one of these reasons has not failed.
             expected = bool(stopped or busy or last and not last["error"] and now - last["end"] < STARTUP)
@@ -374,8 +375,8 @@ class Monitor:
 
     def command(self, text):
         """Ask the control service to start, stop, restart or delete a server, or to create or change
-        one with the settings from a form. The service checks them. They hold passwords, never log them."""
-        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|settings ([0-9]{5})) (\{.*\})", text)
+        one with the settings from a form or a Workshop item. The service checks them. They hold passwords, never log them."""
+        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
         if not request or request[4] and not isinstance(json.loads(request[4]), dict):
             raise ValueError("Unknown request")
         with self.lock:

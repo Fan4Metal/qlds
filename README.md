@@ -193,8 +193,8 @@ number of the same mode. Each of them is a folder `instances/<mode>-<port>`, whi
 git-ignored. The mode, the maps and the plugins are shared with `servers/<mode>`, so updates
 of the project reach them too.
 
-The panel can also give any server, of `compose.yml` too, a list of maps of its own. It is kept in
-`instances/<server>/mappool.txt`, the files of the project stay as they are.
+The panel can also give any server, of `compose.yml` too, a list of maps and Steam Workshop items of its own. They are kept in
+`instances/<server>/`, the files of the project stay as they are.
 
 The control service describes all this in `instances/compose.json`. For plain
 `docker compose` to see it, add the file and the profile to `.env` once:

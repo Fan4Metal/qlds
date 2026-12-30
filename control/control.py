@@ -8,7 +8,8 @@ publishes their state next to the socket. "create {...}" makes a new server of a
 in instances/, from the form of the panel and, if asked, the settings of another server.
 "delete 27966" moves such a server to instances/deleted/. "settings 27960 {...}" changes the
 settings and the maps of any server, they work after a restart. The panel gets the names in
-the settings, but never the passwords.
+the settings, but never the passwords. "workshop 27960 {...}" downloads an item of the Steam
+Workshop with maps for a server, with the bans of the XDP filter paused meanwhile.
 
 When a server crashes, the end of its log is saved to crashes/ in the project: the log
 that Docker keeps is lost as soon as the container is created again.
@@ -20,6 +21,7 @@ that Docker keeps is lost as soon as the container is created again.
 No dependencies besides Python 3.8+ and Docker Compose.
 """
 from collections import deque
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from http.client import HTTPConnection, HTTPException
 import json
@@ -36,7 +38,9 @@ import sys
 import threading
 import time
 from typing import NamedTuple, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
+from urllib.request import urlopen
+import zipfile
 
 # Game port: service in compose.yml, written by hand.
 STANDARD = {27960: "ffa", 27961: "instagib_ffa_pql", 27962: "duel", 27963: "tdm", 27964: "ctf", 27965: "ca"}
@@ -83,6 +87,16 @@ MAPS = 300
 # itself stays: the container has it mounted and would not start without it.
 FOLLOWS = "# As in the mode. The control service keeps this file up to date.\n"
 GAME = "/home/steam/ql/baseq3"
+STEAMAPPS = "/home/steam/ql/steamapps"
+STEAM = "https://api.steampowered.com/ISteamRemoteStorage/"
+QUAKE_LIVE = 282440
+ITEM = re.compile("[1-9][0-9]{5,11}")
+ITEM_SIZE = 1 << 30
+# What stays free on the disk after a download.
+DISK = 2 << 30
+# The filter would ban the source of a download. It takes at most an hour of a pause.
+FILTER = Path("/run/xdp-rate-monitor")
+PAUSE = 1800
 # The previous settings, next to the present ones.
 PREVIOUS = ".previous"
 # The first start of a server may download the image and the maps.
@@ -306,13 +320,69 @@ def pool_file(server):
     return own_pool(server) if own_pool(server).is_file() else pool_of_mode(server.mode)
 
 
-def known_maps():
+def workshop_ids(path):
+    rows = (row.split() for row in (read_settings(path) or "").splitlines())
+    return [row[0] for row in rows if row and ITEM.fullmatch(row[0])]
+
+
+def own_workshop(server):
+    """The Workshop items of the project and of the server itself, as the game reads them."""
+    return PROJECT / INSTANCES / server.service / "workshop.txt"
+
+
+def workshop_file(server):
+    return own_workshop(server) if own_workshop(server).is_file() else PROJECT / "workshop.txt"
+
+
+def own_items(server):
+    """[{id, title, maps}] that the panel has added to a server."""
+    try:
+        items = json.loads(own_workshop(server).with_suffix(".json").read_text(encoding="utf-8"))
+        return [dict(id=item["id"], title=item["title"], maps=item["maps"]) for item in items if ITEM.fullmatch(item["id"])]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def item_folder(folder, item):
+    return Path(folder) / "workshop/content" / str(QUAKE_LIVE) / item
+
+
+# {folder of an item: (its time, maps)}
+SCANNED = {}
+
+
+def item_maps(folder, item):
+    """The names of the maps in a downloaded Workshop item."""
+    path = item_folder(folder, item)
+    stamp = saved_at(path)
+    if SCANNED.get(path, (None,))[0] != stamp:
+        names = set()
+        for file in path.glob("*.pk3"):
+            try:
+                with zipfile.ZipFile(file) as archive:
+                    names.update(re.findall(r"^maps/([^/\n]+)\.bsp$", "\n".join(archive.namelist()).lower(), re.M))
+            except (OSError, zipfile.BadZipFile):
+                logging.warning("Cannot read %s", file)
+        SCANNED[path] = stamp, sorted(filter(MAP.fullmatch, names))
+    return SCANNED[path][1]
+
+
+def steamapps(found):
+    """The folder on the host with the downloaded items, None while there is no game server."""
+    mounts = (mount for container in found.values() for mount in container.get("Mounts") or ())
+    return next((mount["Source"] for mount in mounts if mount.get("Destination") == STEAMAPPS), None)
+
+
+def known_maps(folder=None):
     """{mode: {map: whether it is on}} of the project, some are switched off in the lists."""
     result = {}
     for mode in MODES:
         text = read_settings(pool_of_mode(mode)) or ""
         rows, on = re.findall(r"^[ \t]*#?[ \t]*([A-Za-z0-9_-]+)\|", text, re.M), pool(text)
         result[mode] = {name: name in on for name in sorted(map(str.lower, rows)) if MAP.fullmatch(name)}
+    if folder:
+        # Items of the project may hold more maps than the lists name.
+        result["workshop"] = {name: False for item in workshop_ids(PROJECT / "workshop.txt") for name in item_maps(folder, item)}
     return result
 
 
@@ -347,7 +417,8 @@ def current(server):
     own = own_pool(server).is_file() and not maps.startswith(FOLLOWS)
     return dict(shown_texts(text), title=server.title, mode=server.mode, owner=get(text, "qlx_owner") or "",
                 slots=number(texts, "sv_maxClients", 16), playing=number(texts, PLAYING, 0),
-                locked=bool(get(text, "g_password")), start=startup(texts)[0], maps=list(pool(maps)), own_maps=own)
+                locked=bool(get(text, "g_password")), start=startup(texts)[0], maps=list(pool(maps)), own_maps=own,
+                items=own_items(server))
 
 
 def write_file(path, data, like):
@@ -372,8 +443,19 @@ def own_folder(server):
     return folder
 
 
-def follow_modes():
-    """Bring the lists of maps that repeat the one of their mode up to date."""
+def follow_project():
+    """Bring what the files in instances/ take from the project up to date."""
+    common = read_settings(PROJECT / "workshop.txt") or ""
+    listed = workshop_ids(PROJECT / "workshop.txt")
+    everything = {item["id"]: None for server in servers().values() for item in own_items(server)}
+    files = {own_workshop(server): own_items(server) for server in servers().values() if own_workshop(server).is_file()}
+    if everything or (PROJECT / INSTANCES / "workshop.txt").is_file():
+        # For the service that downloads the items.
+        files[PROJECT / INSTANCES / "workshop.txt"] = [dict(id=item) for item in everything]
+    for path, items in files.items():
+        text = common.rstrip("\n") + "\n# Added in the panel\n" + "".join(item["id"] + "\n" for item in items if item["id"] not in listed)
+        if read_settings(path) != text:
+            write_file(path, text.encode("utf-8", "surrogateescape"), PROJECT / "workshop.txt")
     for server in servers().values():
         path = own_pool(server)
         text = read_settings(path)
@@ -408,7 +490,7 @@ def change_settings(port, form):
             raise DockerError("The name of a server of compose.yml does not change")
         if title.lower() in (other.title.lower() for place, other in servers().items() if place != port):
             raise DockerError(f"There is a server called {title} already")
-    known = {*before["maps"], before["start"]}.union(*known_maps().values())
+    known = {*before["maps"], before["start"]}.union(*known_maps(steamapps(containers())).values(), *(item["maps"] for item in before["items"]))
     maps, start = form.get("maps", before["maps"]), form.get("start", before["start"])
     if maps is not None and (not isinstance(maps, list) or not 0 < len(maps) <= MAPS or any(not isinstance(name, str) for name in maps)):
         raise DockerError(f"The list of maps: 1 to {MAPS} names")
@@ -451,6 +533,141 @@ def change_settings(port, form):
             write_file(file, (json.dumps({**data, "title": title}, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), file)
         write_compose()
     logging.info("%s: settings changed", server.service)
+
+
+def item_details(item):
+    """The title and the size of a Workshop item, from Steam."""
+    def ask(method, count, answer):
+        with urlopen(f"{STEAM}{method}/v1/", urlencode({count: 1, "publishedfileids[0]": item}).encode(), timeout=15) as response:
+            return json.loads(response.read(1 << 20))["response"][answer][0]
+
+    try:
+        details = ask("GetPublishedFileDetails", "itemcount", "publishedfiledetails")
+        if details.get("result") != 1 or details.get("consumer_app_id") != QUAKE_LIVE:
+            raise DockerError("There is no such item for Quake Live in the Steam Workshop")
+        # The details of a collection look like those of a map.
+        if ask("GetCollectionDetails", "collectioncount", "collectiondetails").get("children"):
+            raise DockerError("This is a collection, add its maps one by one")
+        title = "".join(filter(str.isprintable, str(details.get("title", "")))).strip()
+        return title[:TEXT_LENGTH] or item, int(details["file_size"])
+    except (OSError, HTTPException, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+        raise DockerError(f"Steam does not answer: {type(error).__name__}") from None
+
+
+def filter_state(path):
+    try:
+        sample = json.loads(path.read_text(encoding="utf-8"))
+        # A file left by a filter that does not run says nothing.
+        return sample if sample.get("config") and abs(time.time() - sample["time"]) < 15 else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def ask_filter(path, seconds):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+        client.settimeout(1)
+        client.sendto(f"pause {seconds}".encode(), str(path.with_suffix(".sock")))
+
+
+@contextmanager
+def filter_paused():
+    """No new bans during a download. A pause that somebody else made stays as it is."""
+    paused = {}
+    for path in FILTER.glob("*.json"):
+        sample = filter_state(path)
+        if sample and not sample.get("paused_until"):
+            try:
+                ask_filter(path, PAUSE)
+                paused[path] = time.time() + PAUSE
+            except OSError as error:
+                logging.warning("The filter is not paused: %s", error)
+    if paused:
+        logging.info("The filter is paused for a download")
+        # It takes requests once a second.
+        time.sleep(3)
+    try:
+        yield
+    finally:
+        for path, until in paused.items():
+            sample = filter_state(path)
+            if sample and abs((sample.get("paused_until") or 0) - until) < 10:
+                try:
+                    ask_filter(path, 0)
+                    logging.info("The filter bans again")
+                except OSError as error:
+                    logging.warning("The pause of the filter goes on: %s", error)
+
+
+def add_item(port, item):
+    """Download a Workshop item and add it to a server. Its maps are chosen in the settings."""
+    if not isinstance(item, str) or not ITEM.fullmatch(item):
+        raise DockerError("Wrong ID of a Workshop item")
+    server = servers()[port]
+    if not (PROJECT / INSTANCES).is_dir():
+        raise DockerError(f"{INSTANCES}/ is missing, install the service again")
+    if item in workshop_ids(PROJECT / "workshop.txt") or item in (known["id"] for known in own_items(server)):
+        raise DockerError("The server has this item already")
+    title, size = item_details(item)
+    free = shutil.disk_usage(PROJECT).free
+    if size > ITEM_SIZE or free < 2 * size + DISK:
+        raise DockerError(f"The item is too large: {size >> 20} MB, {free >> 20} MB free on the disk")
+    listed = workshop_ids(PROJECT / "workshop.txt")
+    listed += [known["id"] for other in servers().values() for known in own_items(other) if known["id"] not in listed]
+    error = None
+    with filter_paused():
+        try:
+            # All of them: steamcmd writes the list of what there is anew.
+            compose("run", "--rm", "--no-deps", "-T", "workshop", *dict.fromkeys(listed), item)
+        except DockerError as failure:
+            error = failure
+    folder = steamapps(containers()) or volume()
+    # The trouble may be with another item.
+    if not folder or not any(item_folder(folder, item).glob("*")):
+        raise error or DockerError("Steam gave no files")
+    maps = item_maps(folder, item)
+    if not maps:
+        raise DockerError(f"There are no maps in {title}")
+    with FILES:
+        change_items(server, [*own_items(server), dict(id=item, title=title, maps=maps)])
+    logging.info("%s: Workshop item %s added", server.service, item)
+
+
+def volume():
+    """The folder of the downloads if no container of a game server tells it."""
+    filters = {"label": [f"com.docker.compose.project.working_dir={PROJECT}"]}
+    found = docker("GET", "/containers/json?all=1&filters=" + quote(json.dumps(filters)), timeout=10)
+    names = {container["Labels"].get("com.docker.compose.project") for container in found}
+    for name in filter(None, names):
+        try:
+            return docker("GET", f"/volumes/{quote(name)}_steamapps", timeout=10)["Mountpoint"]
+        except DockerError:
+            pass
+    return None
+
+
+def change_items(server, items):
+    path = own_folder(server) / "workshop.txt"
+    data = (json.dumps(items, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    write_file(path.with_suffix(".json"), data, PROJECT / "workshop.txt")
+    if not path.exists():
+        write_file(path, (PROJECT / "workshop.txt").read_bytes(), PROJECT / "workshop.txt")
+    write_compose()
+
+
+def remove_item(port, item):
+    """The files stay on the disk, the players do not download them any more."""
+    server = servers()[port]
+    with FILES:
+        items, values = own_items(server), current(server)
+        gone = next((known for known in items if known["id"] == item), None)
+        if not gone:
+            raise DockerError("The server does not have this item")
+        others = {name for known in items if known is not gone for name in known["maps"]}
+        used = ({*values["maps"], values["start"]} & set(gone["maps"])) - others if values else set()
+        if used:
+            raise DockerError(f"First save the settings without these maps: {', '.join(sorted(used))}")
+        change_items(server, [known for known in items if known is not gone])
+    logging.info("%s: Workshop item %s removed", server.service, item)
 
 
 def new_settings(target, form, database):
@@ -563,18 +780,21 @@ def delete_server(port, container):
         write_compose()
 
 
+def image():
+    # The tag is changed there, for all the servers.
+    return re.search(r"^x-ql-image: &ql-image (\S+)$", (PROJECT / "compose.yml").read_text(encoding="utf-8"), re.M)[1]
+
+
 def compose_services():
     """The servers made in the panel as services of Docker Compose, like those in compose.yml."""
-    # The tag is changed there, for all the servers.
-    image = re.search(r"^x-ql-image: &ql-image (\S+)$", (PROJECT / "compose.yml").read_text(encoding="utf-8"), re.M)[1]
     services = {}
     for port, server in instances().items():
         mode = PROJECT / FOLDER / server.mode
         files = {"access.txt": PROJECT / "access.txt", "autoexec.cfg": mode / "autoexec.cfg", "secret.cfg": settings(server),
-                 "server.cfg": mode / "server.cfg", "mappool.txt": pool_file(server), "workshop.txt": PROJECT / "workshop.txt",
+                 "server.cfg": mode / "server.cfg", "mappool.txt": pool_file(server), "workshop.txt": workshop_file(server),
                  **{f"scripts/{path.name}": path for path in sorted(mode.glob("*.factories"))}}
         services[server.service] = dict(
-            image=image, profiles=["instances", "all"], restart="unless-stopped",
+            image=image(), profiles=["instances", "all"], restart="unless-stopped",
             # Rcon is for the host itself unless .env says otherwise: a client that leaves
             # at a wrong moment can hang the game.
             ports=[f"{port}:{port}/udp", f"{port}:{port}/tcp", f"${{RCON_BIND:-127.0.0.1}}:{port + 1000}:{port + 1000}"],
@@ -585,8 +805,11 @@ def compose_services():
             depends_on=dict(workshop=dict(condition="service_completed_successfully"), redis=dict(condition="service_started")))
     # A server of compose.yml takes from here only what it has of its own.
     for port, server in servers().items():
-        if server.database is None and own_pool(server).is_file():
-            services[server.service] = dict(volumes=[f"./{own_pool(server).relative_to(PROJECT).as_posix()}:{GAME}/mappool.txt:ro"])
+        own = [path for path in (own_pool(server), own_workshop(server)) if path.is_file()]
+        if server.database is None and own:
+            services[server.service] = dict(volumes=[f"./{path.relative_to(PROJECT).as_posix()}:{GAME}/{path.name}:ro" for path in own])
+    if (PROJECT / INSTANCES / "workshop.txt").is_file():
+        services["workshop"] = dict(volumes=[f"./{INSTANCES}/workshop.txt:/workshop.txt:ro"])
     return services
 
 
@@ -596,7 +819,7 @@ def write_compose():
         path = PROJECT / INSTANCES / COMPOSE
         if not path.parent.is_dir():
             return
-        follow_modes()
+        follow_project()
         text = json.dumps(dict(services=compose_services()), indent=2) + "\n"
         if read_settings(path) == text:
             return
@@ -631,9 +854,9 @@ def compose(*arguments):
 
 
 def outdated(container, server):
-    """Whether the container has another list of maps mounted than it should: only a new one helps."""
-    wanted = os.path.realpath(pool_file(server))
-    return any(mount.get("Destination") == f"{GAME}/mappool.txt" and os.path.realpath(mount["Source"]) != wanted
+    """Whether the container has other lists mounted than it should: only a new one helps."""
+    wanted = {f"{GAME}/mappool.txt": pool_file(server), f"{GAME}/workshop.txt": workshop_file(server)}
+    return any(mount.get("Destination") in wanted and os.path.realpath(mount["Source"]) != os.path.realpath(wanted[mount["Destination"]])
                for mount in container.get("Mounts") or ())
 
 
@@ -654,7 +877,7 @@ def changed(container, server):
         return False
     if outdated(container, server):
         return True
-    latest = max(saved_at(settings(server)), saved_at(pool_file(server)))
+    latest = max(map(saved_at, (settings(server), pool_file(server), workshop_file(server))))
     if latest > STARTED.get(container["Id"], 0):
         text = docker("GET", f"/containers/{container['Id']}/json", timeout=10)["State"]["StartedAt"]
         # Whole seconds: a file saved in the second of the start counts as read.
@@ -670,7 +893,20 @@ def compose_up(server, recreate=False):
         if not (PROJECT / name).is_file():
             raise DockerError(f"{name} is missing, copy it from {name}.example")
     write_compose()
-    compose("up", "-d", *(("--no-deps", "--force-recreate") if recreate else ("--no-recreate",)), server.service)
+    with filter_paused() if downloads() else nullcontext():
+        compose("up", "-d", *(("--no-deps", "--force-recreate") if recreate else ("--no-recreate",)), server.service)
+
+
+def downloads():
+    """Whether the start of a new container has much to download: the image or the maps."""
+    try:
+        docker("GET", f"/images/{image()}/json", timeout=10)
+        folder = steamapps(containers()) or volume()
+    except (DockerError, OSError, TypeError):
+        return True
+    path = PROJECT / INSTANCES / "workshop.txt"
+    items = workshop_ids(path if path.is_file() else PROJECT / "workshop.txt")
+    return not folder or any(not item_folder(folder, item).is_dir() for item in items)
 
 
 def perform(action, port):
@@ -825,6 +1061,8 @@ class Control:
         self.error = None
         # What became of the last form of a new server and of the last changes: {request, port, error}.
         self.created = self.saved = None
+        # The same of the last Workshop item, and the one that is being downloaded: {port, id, time}.
+        self.loaded = self.loading = None
 
     def request(self, data):
         """Accept one request. Everything unknown and everything about a busy server is ignored."""
@@ -837,14 +1075,14 @@ class Control:
             if isinstance(form, dict):
                 self.create(form)
             return
-        if action == "settings":
+        if action in ("settings", "workshop"):
             port, _, rest = rest.partition(" ")
             try:
                 form = json.loads(rest)
             except ValueError:
                 return
             if isinstance(form, dict) and port in map(str, servers()):
-                self.change(int(port), form)
+                (self.change if action == "settings" else self.workshop)(int(port), form)
             return
         if action not in ACTIONS or rest not in map(str, servers()):
             return
@@ -890,6 +1128,32 @@ class Control:
             if not error:
                 self.log.append(dict(id=time.time_ns(), time=since, end=time.time(), port=port, action="settings", error=None))
 
+    def workshop(self, port, form):
+        """Add or remove a Workshop item. A download takes long, it gets a thread of its own."""
+        request, item = form.get("request"), form.get("add")
+        if form.keys() == {"request", "remove"}:
+            self.finish_item("remove", port, request, form["remove"])
+        elif form.keys() == {"request", "add"}:
+            with self.lock:
+                if self.loading:
+                    self.loaded = dict(request=request, port=port, error="Another download is not over yet")
+                    return
+                self.loading = dict(port=port, id=str(item)[:12], time=time.time())
+            threading.Thread(target=self.finish_item, args=("add", port, request, item), daemon=True).start()
+
+    def finish_item(self, action, port, request, item):
+        since, error = time.time(), None
+        try:
+            {"add": add_item, "remove": remove_item}[action](port, item)
+        except Exception as failure:
+            error = str(failure)[:300] or type(failure).__name__
+            logging.error("workshop %s: %s", port, error)
+        with self.lock:
+            if action == "add":
+                self.loading = None
+            self.loaded = dict(request=request if isinstance(request, str) else None, port=port, error=error)
+            self.log.append(dict(id=time.time_ns(), time=since, end=time.time(), port=port, action="workshop", error=error))
+
     def work(self):
         """One request after another, in a thread of its own."""
         while True:
@@ -914,10 +1178,11 @@ class Control:
                 found = containers()
                 listed = present(found)
                 states = {port: found[port]["State"] if port in found else "missing" for port in listed}
+                folder = steamapps(found)
                 late = [port for port in listed if port in found and settings(listed[port]).is_file() and changed(found[port], listed[port])]
                 self.error = None
             except DockerError as error:
-                states, listed, late = {}, present({}), []
+                states, listed, late, folder = {}, present({}), [], None
                 if self.error != str(error):
                     logging.warning("%s", error)
                 self.error = str(error)
@@ -927,7 +1192,7 @@ class Control:
                             settings={port: settings(server).is_file() for port, server in listed.items()},
                             new=offer(listed), created=self.created, saved=self.saved, changed=late,
                             current={port: values for port, server in listed.items() for values in [current(server)] if values},
-                            maps=known_maps())
+                            maps=known_maps(folder), loading=self.loading, loaded=self.loaded)
             temp = self.directory / "servers.tmp"
             try:
                 temp.write_text(json.dumps(snapshot), encoding="utf-8")

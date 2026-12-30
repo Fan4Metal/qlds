@@ -97,8 +97,7 @@ function openCreate() {
   for (const key of [...CREATE_TEXTS, "owner", "slots", "join"]) createInput(key).value = "";
   for (const key of CREATE_PASSWORDS) createInput(key).value = newPassword();
   // The image and the maps are there after the first server.
-  show("createDownload", latest.servers.some(s => s.control?.state && s.control.state !== "missing") ? "" : tr("Первый запуск может загрузить образ и карты.") +
-    (latest.xdp?.settings && !latest.xdp.paused_until ? tr(" Фильтр XDP забанит источник загрузки, лучше сначала включить паузу в его параметрах.") : ""));
+  show("createDownload", latest.servers.some(s => s.control?.state && s.control.state !== "missing") ? "" : tr("Первый запуск может загрузить образ и карты.") + downloadNote());
   createBase();
   $("launch").close();
   createView.showModal();

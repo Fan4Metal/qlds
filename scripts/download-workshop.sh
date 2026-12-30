@@ -3,7 +3,7 @@
 # `steamapps` volume using steamcmd. Run as a one-shot init service before the
 # Quake Live server starts, because the server's built-in downloader is
 # unreliable (hangs at 0% / "EResult code 2"). steamcmd skips items that are
-# already present, so re-runs are fast.
+# already present, so re-runs are fast. IDs given as arguments replace the list.
 set -euo pipefail
 
 APPID=282440
@@ -22,8 +22,8 @@ else
 fi
 
 # --- Parse workshop item IDs (skip blank lines and '#' comments) -------------
-ids=()
-while IFS= read -r line || [ -n "$line" ]; do
+ids=("$@")
+[ "$#" -gt 0 ] || while IFS= read -r line || [ -n "$line" ]; do
   line="${line%$'\r'}"                             # strip CR (Windows line ends)
   line="${line#"${line%%[![:space:]]*}"}"          # left-trim whitespace
   [ -z "$line" ] && continue

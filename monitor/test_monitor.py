@@ -648,7 +648,7 @@ class MonitorTests(unittest.TestCase):
             offer = dict(modes=[dict(id="ffa", title="FFA", slots=24)], sources={})
             publish(3, servers=made, new=offer, created=None)
             self.assertEqual([(s["port"], s["name"]) for s in self.panel.status["servers"]], [(27960, "FFA"), (27966, "Night FFA")])
-            self.assertEqual(self.panel.status["new"], dict(offer, created=None, saved=None))
+            self.assertEqual(self.panel.status["new"], dict(offer, created=None, saved=None, loading=None, loaded=None))
             self.assertEqual((post(form), sent.pop()), ("204", ("control.sock", form)))
             self.assertEqual((post("delete 27960"), post("start 27961")), ("404", "404"))
             self.assertEqual(post("delete 27966"), "404")    # The service has not told its state.
@@ -669,6 +669,8 @@ class MonitorTests(unittest.TestCase):
             self.assertNotIn("theedge", json.dumps(self.panel.status))
             self.assertEqual((post(change), sent.pop()), ("204", ("control.sock", change)))
             self.assertEqual(post(change.replace("27960", "27966")), "404")
+            item = 'workshop 27960 {"request":"abc","add":"1631154768"}'
+            self.assertEqual((post(item), sent.pop(), post("workshop {}")), ("204", ("control.sock", item), "400"))
             def ask(query):
                 env = dict(PATH_INFO="/settings", QUERY_STRING=query, REQUEST_METHOD="GET",
                            HTTP_AUTHORIZATION="Basic " + base64.b64encode(b"admin:example-password").decode())
