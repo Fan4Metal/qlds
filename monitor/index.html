@@ -52,12 +52,12 @@
           <button value="5m" aria-pressed="true">5 мин</button><button value="30m">30 мин</button><button value="1h">1 ч</button><button value="24h">24 ч</button><button value="7d">7 дн</button><button value="30d">30 дн</button>
         </div>
         <div class="switch" id="window" role="group" aria-label="Масштаб и перемещение по времени">
-          <button value="earlier" title="Раньше" aria-label="Раньше">←</button><button value="out" title="Отдалить" aria-label="Отдалить">−</button><button value="in" title="Приблизить" aria-label="Приблизить">+</button><button value="later" title="Позже" aria-label="Позже">→</button><button value="reset" title="Вернуться к выбранному периоду">Сброс</button>
+          <button value="earlier" title="Раньше" aria-label="Раньше">←</button><input type="range" class="slider" id="span" min="0" max="200" disabled title="Вправо — приблизить, влево — отдалить" aria-label="Масштаб по времени"><button value="later" title="Позже" aria-label="Позже">→</button><button value="reset" title="Вернуться к выбранному периоду">Сброс</button>
         </div>
         <div class="switch" id="units"><button value="mbps" aria-pressed="true">Мбит/с</button><button value="pps">PPS</button></div>
       </div>
       <div class="plot"><canvas id="traffic" aria-label="Трафик интерфейса. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
-      <div class="legend"><span>Пропущено</span><span>Отброшено</span><span>Атака</span><span title="Наведите на метку, чтобы увидеть события, щелчок закрепляет список">Игроки потеряли связь или сервер замолчал</span><div class="switch" id="height" role="group" aria-label="Высота шкалы"><input type="range" id="stretch" min="0" max="200" disabled title="Вправо — растянуть по вертикали, влево — сжать" aria-label="Высота шкалы"><button id="fit" title="Подобрать шкалу по всему трафику">Авто</button><button id="calm" title="Подобрать шкалу по трафику вне атак, пики атак уйдут за верх графика">Без атак</button></div></div>
+      <div class="legend"><span>Пропущено</span><span>Отброшено</span><span>Атака</span><span title="Наведите на метку, чтобы увидеть события, щелчок закрепляет список">Игроки потеряли связь или сервер замолчал</span><div class="switch" id="height" role="group" aria-label="Высота шкалы"><input type="range" class="slider" id="stretch" min="0" max="200" disabled title="Вправо — растянуть по вертикали, влево — сжать" aria-label="Высота шкалы"><button id="fit" title="Подобрать шкалу по всему трафику">Авто</button><button id="calm" title="Подобрать шкалу по трафику вне атак, пики атак уйдут за верх графика">Без атак</button></div></div>
       <div class="plot low"><canvas id="onlineChart" aria-label="Число игроков по серверам. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
       <div class="keys" id="serverKeys" aria-label="Цвета серверов"></div>
     </section>
@@ -250,8 +250,7 @@
         <div class="map-frame">
           <canvas id="map" tabindex="0" aria-label="Карта игроков, те же города есть в списке. Плюс и минус меняют масштаб, стрелки перемещают карту, Home возвращает к игрокам."></canvas>
           <div class="map-tools">
-            <button id="zoomIn" aria-label="Приблизить" title="Приблизить">+</button>
-            <button id="zoomOut" aria-label="Отдалить" title="Отдалить">−</button>
+            <input type="range" class="slider" id="mapZoom" min="0" max="200" title="Вправо — приблизить, влево — отдалить" aria-label="Масштаб карты">
             <button id="zoomReset" aria-label="Показать весь мир" title="Показать весь мир">1×</button>
           </div>
           <div class="tip" id="mapTip" hidden></div>

@@ -69,10 +69,9 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 #map { display: block; width: 100%; aspect-ratio: 1.8; background: var(--bg); border-radius: 6px; cursor: grab; touch-action: none }
 #map:active { cursor: grabbing }
 .map-frame { position: relative; overflow: hidden; border-radius: 6px }
-.map-tools { display: grid; position: absolute; top: 9px; right: 9px; border: 1px solid #536375; border-radius: 6px; background: #0a1018ed }
-.map-tools button { min-width: 38px; min-height: 36px; padding: 3px; font-size: 19px }
-.map-tools button + button { border-top: 1px solid var(--border) }
-.map-tools button:disabled { color: #74808a; cursor: default }
+.map-tools { display: flex; align-items: center; position: absolute; top: 9px; right: 9px; border: 1px solid #536375; border-radius: 6px; background: #0a1018ed }
+.map-tools button { min-height: 32px; padding: 3px; font-size: 15px }
+.map-tools button { min-width: 58px; border-left: 1px solid var(--border) }
 #zoomReset { font-size: 13px }
 #map:focus-visible { outline: 2px solid var(--input); outline-offset: -2px }
 #unique .heading { gap: 12px }
@@ -122,13 +121,13 @@ button[aria-pressed=true] { background: #344f71; box-shadow: inset 0 0 0 1px #72
 #height { margin: -4px 0 -4px auto }
 #height button { min-width: 0; padding: 3px 12px; font-size: 13px }
 /* Drawn here: browsers make the track of their own white. */
-#stretch { appearance: none; width: 170px; min-width: 60px; height: 18px; margin: 0 10px; background: none; cursor: pointer }
-#stretch::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #536375 }
-#stretch::-moz-range-track { height: 4px; border-radius: 2px; background: #536375 }
-#stretch::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: #7294b9 }
-#stretch::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #7294b9 }
-#stretch:disabled { opacity: .5; cursor: default }
-#stretch:focus-visible { outline: 2px solid var(--input); outline-offset: 2px; border-radius: 4px }
+.slider { appearance: none; width: 170px; min-width: 60px; height: 18px; margin: 0 10px; background: none; cursor: pointer }
+.slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #536375 }
+.slider::-moz-range-track { height: 4px; border-radius: 2px; background: #536375 }
+.slider::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: #7294b9 }
+.slider::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #7294b9 }
+.slider:disabled { opacity: .5; cursor: default }
+.slider:focus-visible { outline: 2px solid var(--input); outline-offset: 2px; border-radius: 4px }
 #calm:disabled { color: #74808a; background: none; box-shadow: none; cursor: default }
 .legend span:nth-child(2)::before { background: var(--drop) }
 .legend span:nth-child(3)::before { background: var(--warn); opacity: .35 }

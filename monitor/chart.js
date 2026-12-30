@@ -6,25 +6,29 @@
 // does draw.stretch(factor, top). Without a factor it fits the data again. stretched() is told.
 const TICKS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200,
   86400, 172800, 432000, 864000, 1296000];
-// One press of a button or a key, for the time, the height and the map alike.
+// One press of a key, for the time, the height and the map alike.
 const ZOOM_STEP = 1.1;
-// A small step needs many presses: a button that is held repeats its action.
-function repeats(button, act) {
-  let timer, held = false;
-  const again = () => {
-    if (button.disabled) return;
-    held = true;
-    act();
-    timer = setTimeout(again, 70);
+/* A slider for a scale. Each step changes it by the same share, so it is as fine at one end
+   as at the other. ends() gives {left, right, now}, the scale at both ends and now, or null.
+   act(scale, ends) sets another one. Returns a function that brings the slider up to date. */
+function scaleSlider(input, ends, act) {
+  const steps = +input.max;
+  // As it was taken: new data must not move anything under the hand.
+  let held = null;
+  const release = () => { held = null; };
+  input.onpointerdown = () => { held = ends(); };
+  input.onblur = release;
+  for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, release);
+  input.oninput = () => {
+    const at = held || ends();
+    if (at) act(at.left * (at.right / at.left) ** (input.value / steps), at);
   };
-  button.onpointerdown = ev => {
-    clearTimeout(timer);
-    held = false;
-    if (!ev.button) timer = setTimeout(again, 400);
+  return text => {
+    const at = ends();
+    input.disabled = !at;
+    if (at && !held) input.value = steps * Math.log(at.now / at.left) / Math.log(at.right / at.left);
+    input.setAttribute("aria-valuetext", at ? text(at.now) : "");
   };
-  button.onpointerup = button.onpointerleave = button.onpointercancel = () => clearTimeout(timer);
-  // The click that ends a long press has done its work. One from the keyboard has no detail.
-  button.onclick = ev => { if (!held || !ev.detail) act(); };
 }
 // All charts of the page: the cursor of one shows the same moment on the others.
 const timeCharts = [];

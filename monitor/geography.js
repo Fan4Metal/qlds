@@ -42,14 +42,15 @@
   // How much higher the canvas is than the world of the same width: a phone has a tall one.
   const tall = () => map.clientWidth ? map.clientHeight*ASPECT/map.clientWidth : 1;
 
+  const zoomState = scaleSlider($("mapZoom"), () => ({left:1, right:32, now:zoom}), z => transform(z / zoom));
+
   function view(z, [u, v], name = "") {
     zoom = clamp(z, 1, 32);
     const a = .5/zoom, b = Math.min(.5, tall()/zoom/2);
     center = [clamp(u, a, 1-a), clamp(v, b, 1-b)];
     preset = name;
     show("zoomReset", fmt(zoom, 1) + "×");
-    $("zoomIn").disabled = zoom === 32;
-    $("zoomOut").disabled = zoom === 1;
+    zoomState(zoom => fmt(zoom, 1) + "×");
     for (const button of $("region").children) button.setAttribute("aria-pressed", String(button.value === preset));
     focus = null;
     if (!frame) frame = requestAnimationFrame(() => { frame = null; paint(); });
@@ -359,8 +360,6 @@
     transform(Math.exp(-clamp(delta,-200,200)*.0008),position(ev));
   }, {passive:false});
   map.ondblclick = ev => transform(1.5,position(ev));
-  repeats($("zoomIn"), () => transform(ZOOM_STEP));
-  repeats($("zoomOut"), () => transform(1/ZOOM_STEP));
   $("zoomReset").onclick = () => go("world");
   for (const button of $("region").children) button.onclick = () => go(button.value);
   map.onkeydown = ev => {

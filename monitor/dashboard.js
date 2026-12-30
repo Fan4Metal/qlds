@@ -145,37 +145,34 @@ function move(from, to) {
 function controls() {
   for (const button of $("period").children)
     button.setAttribute("aria-pressed", String(!range && button.value === period));
-  for (const button of $("window").children)
+  for (const button of $("window").querySelectorAll("button"))
     button.disabled = button.value === "reset" ? !range : button.value === "later" && range?.to == null;
   for (const button of $("units").children) button.setAttribute("aria-pressed", String(button.value === metric));
-  heightState();
+  scaleState();
   save("charts", {period, metric, calm});
 }
 
-/* The slider sets the height of the traffic chart: each step changes it by the same share,
-   so it is as fine for a quiet evening as for an attack. */
-const STRETCH_STEPS = +$("stretch").max;
-// The tops at its ends, kept while it is dragged: new data must not move the chart under the hand.
-let stretchEnds = null;
-function heightState() {
-  const byHand = drawTraffic.stretched(), heights = drawTraffic.heights(), slider = $("stretch");
+const spanState = scaleSlider($("span"), () => {
+  if (!latest) return null;
+  const [from, to] = visible();
+  // A window that follows the time keeps its end, another one its middle.
+  return {left:PERIODS["30d"], right:PERIODS["5m"], now:to - from, middle:range?.to == null ? null : (from + to) / 2};
+}, (span, {middle}) => middle == null ? move(latest.time - span, latest.time) : move(middle - span / 2, middle + span / 2));
+
+const stretchState = scaleSlider($("stretch"), () => {
+  const heights = drawTraffic.heights();
+  return heights && {left:heights.most, right:heights.least, now:heights.top};
+}, top => drawTraffic.stretch(1, top));
+function scaleState() {
+  const byHand = drawTraffic.stretched(), loud = !!drawTraffic.heights()?.loud;
   // Without attacks on the chart both ways of fitting are the same.
-  const apart = calm && !!heights?.loud;
-  $("calm").disabled = !heights?.loud;
+  const apart = calm && loud;
+  $("calm").disabled = !loud;
   $("fit").setAttribute("aria-pressed", String(!byHand && !apart));
   $("calm").setAttribute("aria-pressed", String(!byHand && apart));
-  slider.disabled = !heights;
-  if (!heights) return;
-  const {top, least, most} = stretchEnds ? {...stretchEnds, top:heights.top} : heights;
-  if (!stretchEnds) slider.value = STRETCH_STEPS * Math.log(most / top) / Math.log(most / least);
-  slider.setAttribute("aria-valuetext", tr("до ") + fmt(top, 2, metric === "pps" ? " PPS" : tr(" Мбит/с")));
+  spanState(span => span < 172800 ? duration(span) : fmt(span / 86400, 1, tr(" дн")));
+  stretchState(top => tr("до ") + fmt(top, 2, metric === "pps" ? " PPS" : tr(" Мбит/с")));
 }
-$("stretch").onpointerdown = () => { stretchEnds = drawTraffic.heights(); };
-$("stretch").onpointerup = $("stretch").onpointercancel = $("stretch").onblur = () => { stretchEnds = null; };
-$("stretch").oninput = () => {
-  const {least, most} = stretchEnds || drawTraffic.heights();
-  drawTraffic.stretch(1, most * (least / most) ** ($("stretch").value / STRETCH_STEPS));
-};
 
 // One line about a yellow mark: when, who, where and why.
 function lostEvent(e) {
@@ -235,7 +232,7 @@ function plot() {
       early: short && early(latest.points), format: n => fmt(n, digits, unit), limit: latest.limits[metric === "pps" ? 1 : 0],
       attacks, reach, calm, lost, event: lostEvent,
       notes: p => [...(p[2] == null ? [] : [tr("Всего ") + fmt(p[1] + p[2], digits, unit)]), ...notes(p[0])]});
-    heightState();
+    scaleState();
   }
   if (stored) {
     // Servers that are not running are left out unless somebody played there at that time.
@@ -888,15 +885,11 @@ for (const id of ["units", "period"]) {
     loadHistory();
   };
 }
-for (const button of $("window").children) (/^(in|out)$/.test(button.value) ? repeats : (b, act) => { b.onclick = act; })(button, () => {
+for (const button of $("window").querySelectorAll("button")) button.onclick = () => {
   if (!latest) return;
   const [from, to] = visible(), span = to - from;
-  // A window that follows the time keeps its end, another one its middle.
-  const zoom = factor => range?.to == null ? move(to - span * factor, to) :
-    move(from - span * (factor - 1) / 2, to + span * (factor - 1) / 2);
-  ({earlier: () => move(from - span / 2, to - span / 2), later: () => move(from + span / 2, to + span / 2),
-    out: () => zoom(ZOOM_STEP), in: () => zoom(1 / ZOOM_STEP), reset: () => move()})[button.value]();
-});
+  ({earlier: () => move(from - span / 2, to - span / 2), later: () => move(from + span / 2, to + span / 2), reset: () => move()})[button.value]();
+};
 controls();
 $("server").onchange = () => latest && players(latest);
 document.onvisibilitychange = () => {
