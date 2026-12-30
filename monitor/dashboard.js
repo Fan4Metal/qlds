@@ -536,6 +536,7 @@ function render(data) {
   banned(data);
   attackNews(data);
   filterState(data);
+  sayState(data);
   playerNow();
   plot();
 }
@@ -672,7 +673,8 @@ function describeEvent(e) {
   if (e.kind === "unban") return e.reason ? tr("Все баны сразу, вручную из панели. Адресов: ") + fmt(+e.reason) : tr("Вручную из панели");
   if (e.kind === "filter") return describeFilter(e);
   if (e.kind === "server") {
-    const [action, error] = JSON.parse(e.reason);
+    const [action, error, ...message] = JSON.parse(e.reason);
+    if (action === "say") return describeMessage(...message);
     return error ? tr("Не удалось ") + commands[action][1] + ": " + error :
       {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен")}[action] + tr(" из панели");
   }

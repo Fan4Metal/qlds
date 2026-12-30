@@ -16,6 +16,7 @@
   <script defer src="/attack.js"></script>
   <script defer src="/telegram.js"></script>
   <script defer src="/create.js"></script>
+  <script defer src="/say.js"></script>
   <script defer src="/geography.js"></script>
 </head>
 <body>
@@ -35,7 +36,7 @@
 <div class="tab" id="tab-overview">
   <div id="news" hidden><span id="newsText" role="status"></span><button id="newsOpen" aria-haspopup="dialog">Отчёт</button><button id="newsClose" aria-label="Скрыть" title="Скрыть">✕</button></div>
   <section class="summary" aria-label="Сводка">
-    <div>Онлайн<strong id="online">—</strong><span id="spec"></span></div>
+    <div>Онлайн<strong id="online">—</strong><span id="spec"></span><button class="say-open" aria-haspopup="dialog">Написать игрокам</button></div>
     <div>Входящий<strong id="input">—</strong><span id="inputPps"></span></div>
     <div>Пропущено<strong id="pass">—</strong><span id="passPps"></span></div>
     <div>Отброшено<strong id="drop">—</strong><span id="dropPps"></span></div>
@@ -127,6 +128,7 @@
     <div class="heading">
       <h2>Игроки</h2>
       <label>Сервер <select id="server"><option value="">Все серверы</option></select></label>
+      <button class="say-open" aria-haspopup="dialog">Написать игрокам</button>
     </div>
     <div class="scroll"><table>
       <thead class="sort" id="playerSort"><tr><th class="index"><button value="" title="Без сортировки, в порядке мест на сервере">#</button></th><th><button value="name">Никнейм</button></th><th><button value="server">Сервер</button></th><th class="mono wide"><button value="ip">IP-адрес</button></th><th class="mono wide"><button value="steam">Steam ID</button></th><th class="wide"><button value="location">Город, страна</button></th><th class="num"><button value="ping">Пинг</button></th><th class="num wide"><button value="kbps">Кбит/с по IP</button></th></tr></thead>
@@ -436,6 +438,24 @@
       <button id="createSave">Создать и запустить</button><button type="button" id="createCancel">Отмена</button>
       <span id="createNote" class="warn" role="status"></span>
     </div>
+  </form>
+</dialog>
+<dialog id="say" class="settings" aria-labelledby="sayTitle">
+  <div class="player-title">
+    <h2 id="sayTitle">Сообщение игрокам</h2>
+    <button id="sayClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <p>Появится в чате игры от имени сервера в течение трёх секунд. Заготовку можно изменить перед отправкой.</p>
+  <form id="sayForm" novalidate>
+    <div class="actions" id="sayReady" role="group" aria-label="Заготовки"></div>
+    <div class="fields">
+      <label class="whole"><span>Текст</span><textarea id="sayText" rows="3" maxlength="200"></textarea><small id="sayHint"></small></label>
+    </div>
+    <div id="sayPreview" aria-label="Как увидят игроки" hidden></div>
+    <div class="checks" id="sayServers" role="group" aria-label="Кому"></div>
+    <div class="checks"><label><input type="checkbox" id="sayCenter"><span>Ещё и крупно по центру экрана</span></label></div>
+    <p id="sayOld" class="warn"></p>
+    <div class="actions"><button id="saySend">Отправить</button><span id="sayNote" role="status"></span></div>
   </form>
 </dialog>
 <dialog id="filter" class="settings" aria-labelledby="filterTitle">

@@ -207,6 +207,15 @@ class Health:
                                     (f"server:{entry['id']}", entry["time"], entry["end"], entry["port"],
                                      json.dumps([entry["action"], entry["error"]])))
 
+    def message(self, sent):
+        """What the administrator wrote to the players."""
+        ports = sent["ports"]
+        with self.db:
+            self.db.execute("""INSERT OR IGNORE INTO events(id,kind,start,end,port,reason)
+                               VALUES (?, 'server', ?, ?, ?, ?)""",
+                            (f"message:{sent['id']}", sent["time"], sent["time"], ports[0] if len(ports) == 1 else None,
+                             json.dumps(["say", None, sent["text"], ports])))
+
     def update(self, now, servers):
         with self.db:
             if now - self.last_time >= 1 or now < self.last_time:

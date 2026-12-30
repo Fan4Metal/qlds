@@ -25,6 +25,8 @@ from zoneinfo import ZoneInfo
 API = "https://api.telegram.org"
 # Waves of one attack closer than this make a single pair of messages.
 QUIET = 120
+# As long as the plugin takes a message to the players, in seconds.
+MESSAGE_AGE = 30
 # Nobody waits for an empty server, give Docker time to bring it back.
 EMPTY_SILENCE = 300
 # Lost connections are counted over a minute, collected a little longer
@@ -179,6 +181,25 @@ class GameNotice:
             if not self.failed:
                 logging.exception("Cannot tell the game servers about an attack")
             self.failed = True
+
+
+class Messages:
+    """Passes what the administrator writes to the chat of the games, through the same folder.
+    The plugin there takes every message with a larger id than the last one it said."""
+    def __init__(self, path):
+        self.path = path
+        self.recent = []
+
+    def send(self, now, text, center, ports):
+        # Several of them may wait: the plugin looks every 3 seconds.
+        recent = [m for m in self.recent if 0 <= now * 1000 - m["id"] < MESSAGE_AGE * 1000]
+        number = max([int(now * 1000), *(m["id"] + 1 for m in recent)])
+        recent.append(dict(id=number, text=text, center=center, ports=ports))
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(recent), encoding="utf-8")
+        tmp.replace(self.path)
+        self.recent = recent
+        return dict(recent[-1], time=now)
 
 
 class Alerts:

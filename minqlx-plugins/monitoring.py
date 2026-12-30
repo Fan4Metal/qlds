@@ -1,8 +1,9 @@
 """Local telemetry for the local monitoring dashboard. In return the dashboard tells about
-an attack on the host, and the players see it in the chat."""
+an attack on the host and brings the messages of the administrator, for the chat of the game."""
 from collections import deque
 import json
 import os
+import textwrap
 import time
 from pathlib import Path
 
@@ -12,6 +13,8 @@ import minqlx
 DIRECTORY = Path("/run/ql-players")
 ATTACK_STARTED = "^3Сервер под DDoS-атакой. ^7Защита работает, возможны кратковременные лаги."
 ATTACK_ENDED = "^2Атака закончилась. ^7Спасибо, что остались!"
+# A message that comes later than this, in seconds, is not worth saying.
+MESSAGE_AGE = 30
 
 
 def network():
@@ -35,6 +38,8 @@ class monitoring(minqlx.Plugin):
             self.departures = deque(maxlen=64)
             # Steam IDs of those who know about the attack, None without one.
             self.told = None
+            # The last message of the administrator. Those from before the start are old.
+            self.heard = int(time.time() * 1000)
             self.add_hook("player_disconnect", self.disconnect)
             self.add_hook("frame", self.sample)
 
@@ -79,6 +84,23 @@ class monitoring(minqlx.Plugin):
             if attack is False and any(player.steam_id in told for player in players):
                 self.msg(ATTACK_ENDED)
 
+    def announce(self):
+        """Say what the administrator wrote in the dashboard, each message once."""
+        try:
+            messages = json.loads((DIRECTORY / "message.state").read_text(encoding="utf-8"))
+            messages = [(m["id"], m["text"], m["center"]) for m in messages
+                        if m["id"] > self.heard and self.port in m["ports"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        for number, text, center in sorted(messages):
+            if time.time() * 1000 - number <= MESSAGE_AGE * 1000:
+                # A quote would end the text in the command for the clients.
+                text = " ".join(text.replace('"', "'").split())
+                self.msg(text)
+                if center:
+                    self.center_print("\n".join(textwrap.wrap(text, 40)))
+            self.heard = number
+
     def sample(self):
         # Only read Player objects on the game thread. No network calls, DNS,
         # Redis or disk writes here. The shared mount is a small tmpfs.
@@ -91,6 +113,7 @@ class monitoring(minqlx.Plugin):
             bots = 0
             present = self.players()
             self.attack_notice([p for p in present if str(p.steam_id) != "0" and not str(p.steam_id).startswith("9")])
+            self.announce()
             for player in present:
                 steam = str(player.steam_id)
                 if steam == "0" or steam.startswith("9"):
@@ -104,7 +127,7 @@ class monitoring(minqlx.Plugin):
                 self.departures.popleft()
             data = dict(time=stamp, players=players, bots=bots, process_cpu=time.process_time(),
                         disconnects=list(self.departures),
-                        map=self.get_cvar("mapname"), rx=rx, tx=tx)
+                        map=self.get_cvar("mapname"), rx=rx, tx=tx, heard=self.heard)
             tmp = DIRECTORY / f"{self.port}.tmp"
             tmp.write_text(json.dumps(data), encoding="utf-8")
             tmp.replace(DIRECTORY / f"{self.port}.json")

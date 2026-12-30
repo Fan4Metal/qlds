@@ -23,7 +23,7 @@ from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
 from health import RETENTION, Health, departures, losses, marks, memory, timeline, troubles, usual_quits
 import history
-from notify import Alerts, Connection, GameNotice
+from notify import Alerts, Connection, GameNotice, Messages
 
 SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM", 27964: "CTF", 27965: "CA"}
 ROOT = Path(__file__).parent
@@ -33,6 +33,8 @@ CONTROL = Path("/run/qlds-control")
 ARCHIVE = Path("/data/incidents.json")
 CONFIG = Path("/config")
 QLSTATS = "https://qlstats.net/elo/"
+# A message to the players, in characters.
+MESSAGE_LENGTH = 200
 # A server loads the maps and joins Steam before its plugin reports for the first time.
 STARTUP = 120
 
@@ -230,6 +232,9 @@ class Monitor:
         self.connection = None
         self.schedule = commands.Schedule(detector.archive.with_name("digest.json"))
         self.notice = GameNotice(PLAYERS / "attack.state")
+        self.messages = Messages(PLAYERS / "message.state")
+        # Sent, but not in the journal yet.
+        self.said = []
         self.notify_through(telegram)
         self.retention = int(os.getenv("HISTORY_DAYS", "730"))
         self.available = False
@@ -342,6 +347,25 @@ class Monitor:
         if not control or control["busy"] or request[3] and not control["form"]:
             return False
         send(CONTROL / "control.sock", text)
+        return True
+
+    def message(self, body):
+        """Write to the chat of the games."""
+        request = json.loads(body)
+        if not isinstance(request, dict) or request.keys() != {"text", "center", "ports"}:
+            raise ValueError("Not a message")
+        text, center, ports = request["text"], request["center"], request["ports"]
+        if (not isinstance(text, str) or not text.strip() or len(text) > MESSAGE_LENGTH
+                or not text.isprintable() or '"' in text or type(center) is not bool):
+            raise ValueError("Wrong text")
+        if not isinstance(ports, list) or not ports or any(type(port) is not int for port in ports):
+            raise ValueError("Wrong servers")
+        with self.lock:
+            # `heard` comes from a plugin that knows the messages.
+            able = {s["port"] for s in self.status.get("servers", ()) if s["online"] and "heard" in s}
+            if not able.issuperset(ports):
+                return False
+            self.said.append(self.messages.send(time.time(), text.strip(), center, sorted(set(ports))))
         return True
 
     def servers(self, now, sources):
@@ -597,6 +621,9 @@ class Monitor:
                     if count and now - at < 60:
                         self.health.unbanned_all(at, count)
                 self.health.server_actions(now, self.actions)
+                while self.said:
+                    self.health.message(self.said[0])
+                    self.said.pop(0)
                 # Record a removal once the filter confirms it.
                 for ip, (asked, names) in list(self.unbans.items()):
                     if sample and sample["time"] > asked and ip not in active:
@@ -738,6 +765,7 @@ def application(monitor, password):
         ("/attack.js", "attack.js", "text/javascript"),
         ("/telegram.js", "telegram.js", "text/javascript"),
         ("/create.js", "create.js", "text/javascript"),
+        ("/say.js", "say.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                ("Referrer-Policy", "no-referrer"),
@@ -759,7 +787,7 @@ def application(monitor, password):
         elif path == "/telegram" and env["REQUEST_METHOD"] == "GET":
             body = json.dumps(monitor.connection.state()).encode()
             mime = "application/json"
-        elif path in ("/unban", "/filter", "/server", "/telegram"):
+        elif path in ("/unban", "/filter", "/server", "/telegram", "/message"):
             # Another site can make the browser send the saved password, but not this
             # header: that needs a permission this server never gives.
             if (env["REQUEST_METHOD"] != "POST" or env.get("HTTP_X_PANEL") != path[1:]
@@ -767,10 +795,10 @@ def application(monitor, password):
                 start("403 Forbidden", headers)
                 return [b""]
             length = env.get("CONTENT_LENGTH") or "0"
-            limit = 4096 if path == "/server" else 512
+            limit = 4096 if path in ("/server", "/message") else 512
             text = env["wsgi.input"].read(min(int(length), limit)).decode("utf-8", "replace") if length.isdecimal() else ""
             try:
-                done = {"/unban": monitor.unban, "/filter": monitor.configure, "/server": monitor.command,
+                done = {"/unban": monitor.unban, "/filter": monitor.configure, "/server": monitor.command, "/message": monitor.message,
                         "/telegram": lambda text: monitor.connection.ask(text)}[path](text)
                 status = "204 No Content" if done else "404 Not Found"
             except ValueError:

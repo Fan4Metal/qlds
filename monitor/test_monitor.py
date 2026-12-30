@@ -1410,6 +1410,68 @@ class MonitorTests(unittest.TestCase):
         quiet = commands.digest(self.NOON, self.ZONE, [], (0, self.NOON), (0, 0)).split("\n")
         self.assertEqual(quiet[3:], ["✅ Атак не было", "", "Игроков не было", "Потерь связи не было"])
 
+    def test_messages_to_the_players(self):
+        path = Path(__file__).resolve().parents[1] / "minqlx-plugins" / "monitoring.py"
+        spec = importlib.util.spec_from_file_location("monitoring", path)
+        mod = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, minqlx=SimpleNamespace(Plugin=type("Plugin", (), dict(add_hook=lambda *args: None)))):
+            spec.loader.exec_module(mod)
+        mod.DIRECTORY, t, chat, plugins = self.root, time.time(), [], {}
+        for port in (27960, 27961):
+            with patch.dict(os.environ, NET_PORT=str(port), MONITORING="1"), patch.object(mod.time, "time", lambda: t - 5):
+                plugins[port] = plugin = mod.monitoring()
+            plugin.msg = lambda text, port=port: chat.append((port, text))
+            plugin.center_print = lambda text, port=port: chat.append((port, "center", text))
+        def publish(now, old=()):
+            for port, plugin in plugins.items():
+                (self.root / f"{port}.json").write_text(json.dumps(dict(
+                    time=now, rx=0, tx=0, players=[], **({} if port in old else dict(heard=plugin.heard)))))
+            self.panel.status = self.panel.collect(now)
+        def hear(now):
+            with patch.object(mod.time, "time", lambda: now):
+                for plugin in plugins.values():
+                    plugin.announce()
+            said = chat[:]
+            chat.clear()
+            return said
+        app, statuses = monitor.application(self.panel, b"example-password"), []
+        def post(now=t, **changes):
+            header = changes.pop("header", "message")
+            body = json.dumps({**dict(text="^3Перезагрузка ^7через 5 минут", center=False, ports=[27960]), **changes}).encode()
+            env = dict(PATH_INFO="/message", QUERY_STRING="", REQUEST_METHOD="POST", HTTP_X_PANEL=header,
+                       CONTENT_LENGTH=str(len(body)), HTTP_AUTHORIZATION="Basic " +
+                       base64.b64encode(b"admin:example-password").decode())
+            env["wsgi.input"] = io.BytesIO(body)
+            with patch.object(monitor.time, "time", lambda: now):
+                app(env, lambda status, headers: statuses.append(status[:3]))
+            return statuses[-1]
+        publish(t, old=[27961])
+        self.assertEqual(hear(t), [])
+        for wrong in (dict(text=" "), dict(text="a\nb"), dict(text='say "hi"'), dict(text="x" * 201), dict(text=5),
+                      dict(center=1), dict(ports=[]), dict(ports=[True]), dict(ports="27960"), dict(extra=1)):
+            self.assertEqual(post(**wrong), "400", wrong)
+        self.assertEqual((post(header="server"), post(ports=[27961]), post(ports=[27960, 27962])), ("403", "404", "404"))
+        self.assertFalse((self.root / "message.state").exists())
+        publish(t + 1)
+        # Two of them in the same moment, each is said once and in its order.
+        long = "^1Сервер перезагрузится через минуту. ^7Возвращайтесь через пару минут!"
+        self.assertEqual((post(), post(text=long, center=True, ports=[27961, 27960])), ("204", "204"))
+        said = hear(t + 2)
+        self.assertEqual([s for s in said if len(s) == 2], [(27960, "^3Перезагрузка ^7через 5 минут"), (27960, long), (27961, long)])
+        self.assertEqual([" ".join(s[2].split()) for s in said if len(s) == 3], [long, long])
+        self.assertLessEqual(max(len(line) for s in said if len(s) == 3 for line in s[2].split("\n")), 40)
+        self.assertEqual(hear(t + 4), [])
+        publish(t + 4)
+        self.assertEqual({s["heard"] for s in self.panel.status["servers"] if s["online"]}, {int(t * 1000) + 1})
+        # A game that was silent for long does not say what is out of date.
+        self.assertEqual(post(t + 5), "204")
+        self.assertEqual(hear(t + 60), [])
+        publish(t + 6)
+        rows = health.timeline(self.panel.health_path, t + 60, 1, "server", 0)["rows"]
+        self.assertEqual([(r["port"], json.loads(r["reason"])[2:]) for r in rows][1:],
+                         [(None, [long, [27960, 27961]]), (27960, ["^3Перезагрузка ^7через 5 минут", [27960]])])
+        self.assertEqual(self.panel.said, [])
+
     def test_commands_are_taken_from_the_chat_only(self):
         t = time.time()
         def ask(text, chat=dict(id=-100, title="Админы"), age=0, bot=notify.Telegram("1:a", -100), **extra):
