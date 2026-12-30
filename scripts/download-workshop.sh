@@ -46,8 +46,13 @@ args+=(+quit)
 
 for attempt in 1 2 3; do
   echo ">>> steamcmd attempt $attempt/3"
-  if "$STEAMCMD" "${args[@]}"; then
-    break
+  code=0
+  "$STEAMCMD" "${args[@]}" || code=$?
+  [ "$code" -eq 0 ] && break
+  # 137: killed, most likely for lack of memory. One more attempt would only repeat that.
+  if [ "$code" -eq 137 ]; then
+    echo "ERROR: steamcmd was killed, is there enough memory?" >&2
+    exit 1
   fi
   echo ">>> steamcmd attempt $attempt failed; retrying in 5s..."
   sleep 5

@@ -17,6 +17,8 @@ services:
     image: steamcmd/steamcmd:latest
     entrypoint: ["bash", "/download-workshop.sh"]
     restart: "no"
+    # On a host without enough memory this one ends, not a game server.
+    oom_score_adj: 1000
     volumes:
       - steamapps:/data/steamapps
       - ./workshop.txt:/workshop.txt:ro

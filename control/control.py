@@ -104,7 +104,8 @@ COMPOSE_TIMEOUT = 3600
 # The logs of crashes, inside the project.
 CRASHES = "crashes"
 # Memory in MB that has to be available before one more server starts. An empty one takes
-# about 90, with players 120. A host with less than that left stopped answering.
+# about 90, with players 120. A host with less than that left stopped answering. The same
+# before steamcmd downloads something, it takes about 170.
 MEMORY = 250
 CRASH_LINES = 5000
 CRASH_FILES = 50
@@ -607,6 +608,7 @@ def add_item(port, item):
         raise DockerError(f"{INSTANCES}/ is missing, install the service again")
     if item in workshop_ids(PROJECT / "workshop.txt") or item in (known["id"] for known in own_items(server)):
         raise DockerError("The server has this item already")
+    enough_memory("a download from Steam")
     title, size = item_details(item)
     free = shutil.disk_usage(PROJECT).free
     if size > ITEM_SIZE or free < 2 * size + DISK:
@@ -719,14 +721,14 @@ def vacant(numbers, used, left):
     return next((number for number in free if number not in left), None) or max(free, key=left.index)
 
 
-def enough_memory():
+def enough_memory(purpose="one more server"):
     try:
         text = Path("/proc/meminfo").read_text(encoding="ascii")
     except OSError:
         return
     available = int(re.search(r"^MemAvailable:\s+(\d+) kB", text, re.M)[1]) // 1024
     if available < MEMORY:
-        raise DockerError(f"Not enough memory for one more server: {available} MB available, {MEMORY} MB needed")
+        raise DockerError(f"Not enough memory for {purpose}: {available} MB available, {MEMORY} MB needed")
 
 
 def create_server(form):

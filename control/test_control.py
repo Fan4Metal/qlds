@@ -53,7 +53,7 @@ class ControlTests(unittest.TestCase):
 
         for change in (patch.object(control, "PROJECT", self.project), patch.object(control, "docker", docker),
                        patch.object(control, "FILTER", Path(tmp.name)), patch.object(control.time, "sleep", lambda seconds: None),
-                       patch.object(control.subprocess, "run", run), patch.object(control, "enough_memory", lambda: None),
+                       patch.object(control.subprocess, "run", run), patch.object(control, "enough_memory", lambda *args: None),
                        patch.object(control.os, "chown", lambda *args: None, create=True), patch.object(control, "STARTED", {})):
             change.start()
             self.addCleanup(change.stop)
@@ -414,6 +414,9 @@ class ControlTests(unittest.TestCase):
             self.assertIn("without these maps: darkgrounds", self.item("1631154768", action="remove"))
             self.assertIn("already", self.item("1631154768"))
             self.assertIn("already", self.item("623436886"))
+            with patch.object(control, "enough_memory", side_effect=control.DockerError("Not enough memory")):
+                del pauses[:]
+                self.assertEqual((self.item("5555555555"), pauses), ("Not enough memory", []))
             for name, reason in (("1111111111", "no such item"), ("2222222222", "no such item"), ("3333333333", "too large"), ("4444444444", "no maps"), ("7777777777", "a collection"),
                                  ("5555555555", "no files"), ("../5", "Wrong ID"), (5, "Wrong ID"), (None, "Wrong ID"), ("0123456789", "Wrong ID")):
                 del pauses[:]
@@ -473,6 +476,7 @@ class ControlTests(unittest.TestCase):
                     ENOUGH_MEMORY()
                 else:
                     self.assertRaisesRegex(control.DockerError, "Not enough memory", ENOUGH_MEMORY)
+            self.assertRaisesRegex(control.DockerError, "for a download: 249 MB available, 250 MB", ENOUGH_MEMORY, "a download")
 
     def test_bad_settings_are_refused(self):
         origin = self.folders()
