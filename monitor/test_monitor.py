@@ -1458,8 +1458,17 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual((post(), post(text=long, center=True, ports=[27961, 27960])), ("204", "204"))
         said = hear(t + 2)
         self.assertEqual([s for s in said if len(s) == 2], [(27960, "^3Перезагрузка ^7через 5 минут"), (27960, long), (27961, long)])
-        self.assertEqual([" ".join(s[2].split()) for s in said if len(s) == 3], [long, long])
-        self.assertLessEqual(max(len(line) for s in said if len(s) == 3 for line in s[2].split("\n")), 40)
+        # The color goes on in the next line, and a Cyrillic letter takes two bytes of the 50.
+        self.assertEqual([s[2] for s in said if len(s) == 3], [
+            "^1Сервер перезагрузится\n^1через минуту.\n^7Возвращайтесь через пару\n^7минут!"] * 2)
+        for text in ("^3На сервере идут технические работы, возможны лаги.", "^2" + "ж" * 90, "x" * 200,
+                     "a " * 100, "^1" * 100, "^" * 200, "я" * 24 + "^5" + "ю" * 30):
+            lines = mod.centered(text).split("\n")
+            self.assertLessEqual(max(len(line.encode()) for line in lines), 50, text)
+            plain = lambda value: re.sub(r"\^[0-7]|\s", "", value)
+            self.assertEqual(plain("".join(lines)), plain(text))
+        self.assertEqual(mod.centered("^3На сервере идут технические работы, возможны лаги."),
+                         "^3На сервере идут\n^3технические работы,\n^3возможны лаги.")
         self.assertEqual(hear(t + 4), [])
         publish(t + 4)
         self.assertEqual({s["heard"] for s in self.panel.status["servers"] if s["online"]}, {int(t * 1000) + 1})

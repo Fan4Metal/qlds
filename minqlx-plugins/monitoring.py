@@ -3,7 +3,7 @@ an attack on the host and brings the messages of the administrator, for the chat
 from collections import deque
 import json
 import os
-import textwrap
+import re
 import time
 from pathlib import Path
 
@@ -15,6 +15,32 @@ ATTACK_STARTED = "^3Сервер под DDoS-атакой. ^7Защита раб
 ATTACK_ENDED = "^2Атака закончилась. ^7Спасибо, что остались!"
 # A message that comes later than this, in seconds, is not worth saying.
 MESSAGE_AGE = 30
+# The game cuts a line in the center of the screen after so many bytes, colors included.
+# A Cyrillic letter takes two of them.
+CENTER_BYTES = 50
+
+
+def centered(text):
+    """The text in lines that fit. A color ends with its line in the game, so it is repeated."""
+    lines, line = [], ""
+
+    def begin(rest):
+        """The start of the next line, in the color in which this one ends."""
+        colors = re.findall(r"\^[0-7]", line)
+        return rest if not colors or re.match(r"\^[0-7]", rest) else colors[-1] + rest
+
+    for word in text.split():
+        longer = f"{line} {word}" if line else word
+        if line and len(longer.encode()) > CENTER_BYTES:
+            lines.append(line)
+            longer = begin(word)
+        line = longer
+        # A word longer than the line, without cutting a letter or a color in two.
+        while len(line.encode()) > CENTER_BYTES:
+            rest, line = line, line.encode()[:CENTER_BYTES].decode(errors="ignore").removesuffix("^")
+            lines.append(line)
+            line = begin(rest[len(line):])
+    return "\n".join([*lines, line])
 
 
 def network():
@@ -98,7 +124,7 @@ class monitoring(minqlx.Plugin):
                 text = " ".join(text.replace('"', "'").split())
                 self.msg(text)
                 if center:
-                    self.center_print("\n".join(textwrap.wrap(text, 40)))
+                    self.center_print(centered(text))
             self.heard = number
 
     def sample(self):
