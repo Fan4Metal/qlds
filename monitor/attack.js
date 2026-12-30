@@ -103,8 +103,62 @@ function attackReport(e) {
   }
 }
 
+/* All attacks of the journal in one table on its tab. The panel keeps the last
+   hundred, a page of the journal has 50. */
+let attacks = [], attacksTimer, attackOn = false, attacksShown = "";
+const sortAttacks = sorting("attackSort", attackTable);
+function attackTable() {
+  const list = attacks.map(e => ({e, seconds:Math.max(1, e.end - e.start), peak:e.peak_mbps, volume:e.megabytes,
+    dropped:e.partial ? null : ratio(e.dropped, e.packets), bans:e.bans, lost:e.lost, left:e.left}));
+  $("attackRows").replaceChildren();
+  for (const {e, ...a} of sortAttacks(list)) {
+    const least = e.partial ? "≥ " : "";
+    const line = row("attackRows", ["", exactTime(Math.round(a.seconds)), least + fmt(a.peak, 0, tr(" Мбит/с")), least + volume(a.volume),
+      percent(a.dropped), fmt(a.bans), fmt(a.lost), fmt(a.left), attackPlaces(e.countries || {}) || "—", ""]);
+    const time = node("button", brief(e.start), "nick"), report = node("button", tr("Отчёт"), "nick");
+    time.title = tr("Показать на графике");
+    time.onclick = () => showMoment(e.start, e.end);
+    report.onclick = () => openAttack(e.start);
+    line.cells[0].append(time);
+    if (e.active) line.cells[0].append(node("span", " " + tr("идёт сейчас"), "warn"));
+    line.cells[6].classList.toggle("warn", a.lost > 0);
+    line.cells[9].append(report);
+  }
+  if (!list.length) row("attackRows", [tr("За 30 дней атак не было")], true);
+}
+async function loadAttacks() {
+  clearTimeout(attacksTimer);
+  if ($("tab-attacks").hidden) return;
+  let delay = 30000;
+  try {
+    const first = await fetchEvents("720&attack&0");
+    const list = [...first.rows, ...(first.more ? (await fetchEvents("720&attack&1")).rows : [])];
+    // Redrawn only after a change, to keep the focus.
+    const shown = JSON.stringify(list);
+    if (shown !== attacksShown) {
+      attacks = list;
+      attacksShown = shown;
+      attackTable();
+    }
+    show("attacksCount", attacks.length || "");
+    show("attacksNote", attacks.length ? tr("За 30 дней. Потерянных соединений: ") + fmt(attacks.reduce((sum, e) => sum + e.lost, 0)) : "");
+    if (attackOn) delay = 3000;
+  } catch {
+    show("attacksNote", tr("Журнал временно недоступен"));
+    delay = 3000;
+  }
+  clearTimeout(attacksTimer);
+  attacksTimer = setTimeout(loadAttacks, document.hidden ? 60000 : delay);
+}
+window.addEventListener("hashchange", loadAttacks);
+loadAttacks();
+
 // One line on the overview after an attack, until it is read or closed.
 function attackNews(data) {
+  if (attackOn !== !!data.alert?.confirmed) {
+    attackOn = !attackOn;
+    loadAttacks();
+  }
   const e = data.last_attack;
   $("news").hidden = !e || data.alert?.confirmed || (saved("attackSeen") || 0) >= e.start;
   if ($("news").hidden) return;

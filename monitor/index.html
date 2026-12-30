@@ -26,63 +26,90 @@
   </svg>
   <h1>Quake Live <span>Мониторинг</span></h1>
   <nav id="tabs" aria-label="Разделы">
-    <a href="#overview">Обзор</a><a href="#players">Игроки</a><a href="#statistics">Статистика</a><a href="#geography">География</a><a href="#events">События</a>
+    <a href="#overview">Обзор</a><a href="#attacks">Атаки</a><a href="#players">Игроки</a><a href="#statistics">Статистика</a><a href="#geography">География</a><a href="#events">События</a>
   </nav>
   <div class="switch" id="language" role="group" aria-label="Язык"><button value="ru" lang="ru" title="Русский" translate="no">RU</button><button value="en" lang="en" title="English" translate="no">EN</button></div>
   <div id="status" role="status">Подключение…</div>
 </header>
-<div id="banner" role="alert" hidden></div>
+<div id="banner" role="alert" hidden><span id="bannerText"></span><a href="#attacks">Подробнее</a></div>
 <main>
 <div class="tab" id="tab-overview">
   <div id="news" hidden><span id="newsText" role="status"></span><button id="newsOpen" aria-haspopup="dialog">Отчёт</button><button id="newsClose" aria-label="Скрыть" title="Скрыть">✕</button></div>
-  <section class="summary" aria-label="Сводка">
-    <div>Онлайн<strong id="online">—</strong><span id="spec"></span><button class="say-open" aria-haspopup="dialog">Написать игрокам</button></div>
+  <section class="summary five" aria-label="Сводка">
+    <div>Онлайн<strong id="online">—</strong><span id="spec"></span></div>
     <div>Входящий<strong id="input">—</strong><span id="inputPps"></span></div>
     <div>Пропущено<strong id="pass">—</strong><span id="passPps"></span></div>
     <div>Отброшено<strong id="drop">—</strong><span id="dropPps"></span></div>
+    <div>CPU хоста<strong id="cpuNow">—</strong><span id="hostNote"></span></div>
   </section>
-  <div id="cards" aria-label="Серверы">
-    <button class="card" id="cardAdd" title="Запустить или создать сервер" aria-haspopup="dialog" hidden><b>+</b><span id="cardAddCount"></span></button>
+  <div class="heading bare">
+    <h2>Серверы</h2><small id="idleCount"></small>
+    <button class="say-open" aria-haspopup="dialog">Написать игрокам</button><button id="cardAdd" title="Запустить или создать сервер" aria-haspopup="dialog" hidden></button>
   </div>
+  <div id="cards" aria-label="Серверы"></div>
   <div class="grid">
     <section class="chart" id="charts">
       <div class="heading">
-        <h2>Трафик и онлайн</h2>
+        <h2>Графики</h2>
         <div class="switch" id="period">
           <button value="5m" aria-pressed="true">5 мин</button><button value="30m">30 мин</button><button value="1h">1 ч</button><button value="24h">24 ч</button><button value="7d">7 дн</button><button value="30d">30 дн</button>
         </div>
         <div class="switch" id="window" role="group" aria-label="Масштаб и перемещение по времени">
           <button value="earlier" title="Раньше" aria-label="Раньше">←</button><input type="range" class="slider" id="span" min="0" max="200" disabled title="Вправо — приблизить, влево — отдалить" aria-label="Масштаб по времени"><button value="later" title="Позже" aria-label="Позже">→</button><button value="reset" title="Вернуться к выбранному периоду">Сброс</button>
         </div>
-        <div class="switch" id="units"><button value="mbps" aria-pressed="true">Мбит/с</button><button value="pps">PPS</button></div>
       </div>
+      <div class="chart" id="flow">
       <div class="plot"><canvas id="traffic" aria-label="Трафик интерфейса. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
-      <div class="legend"><span>Пропущено</span><span>Отброшено</span><span>Атака</span><span title="Наведите на метку, чтобы увидеть события, щелчок закрепляет список">Игроки потеряли связь или сервер замолчал</span><div class="switch" id="height" role="group" aria-label="Высота шкалы"><input type="range" class="slider" id="stretch" min="0" max="200" disabled title="Вправо — растянуть по вертикали, влево — сжать" aria-label="Высота шкалы"><button id="fit" title="Подобрать шкалу по всему трафику">Авто</button><button id="calm" title="Подобрать шкалу по трафику вне атак, пики атак уйдут за верх графика">Без атак</button></div></div>
+      <div class="legend"><span>Пропущено</span><span>Отброшено</span><span>Атака</span><span title="Игроки потеряли связь или сервер замолчал. Наведите на метку, чтобы увидеть события, щелчок закрепляет список">Потеря связи</span><div class="switch" id="height" role="group" aria-label="Высота шкалы"><input type="range" class="slider" id="stretch" min="0" max="200" disabled title="Вправо — растянуть по вертикали, влево — сжать" aria-label="Высота шкалы"><button id="fit" title="Подобрать шкалу по всему трафику">Авто</button><button id="calm" title="Подобрать шкалу по трафику вне атак, пики атак уйдут за верх графика">Без атак</button></div><div class="switch" id="units" role="group" aria-label="Единицы"><button value="mbps" aria-pressed="true">Мбит/с</button><button value="pps">PPS</button></div></div>
       <div class="plot low"><canvas id="onlineChart" aria-label="Число игроков по серверам. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
       <div class="keys" id="serverKeys" aria-label="Цвета серверов"></div>
+      </div>
+      <div class="pair" id="load">
+        <div>
+          <div class="plot low"><canvas id="cpuChart" aria-label="Загрузка CPU в процентах. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
+          <div class="legend"><span>Весь сервер <b id="cpuHost"></b></span><span>Самое занятое ядро <b id="cpuCore"></b></span><small title="Доля времени, когда гипервизор не предоставлял процессор виртуальной машине">Steal <b id="cpuSteal"></b></small></div>
+        </div>
+        <div>
+          <div class="plot low"><canvas id="ramChart" aria-label="Занятая память в процентах. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
+          <div class="legend"><small title="Занятая память без кэша, который система освобождает сама">Занято <b id="ram"></b></small><small id="swapRow" hidden>Swap <b id="swap"></b></small></div>
+        </div>
+      </div>
     </section>
+    <div class="side">
     <section class="protection">
       <h2>Защита XDP <small id="iface"></small></h2>
       <strong id="alarm" role="status"></strong>
       <div id="paused" class="warn" hidden>Защита приостановлена <b id="pausedLeft"></b></div>
       <div>Доля отброшенных пакетов <b id="ratio"></b></div>
       <progress max="100" value="0" aria-label="Доля отброшенных пакетов"></progress>
-      <div><span id="banLabel">Активные баны</span><b id="bans"></b></div>
+      <div><span id="banLabel">Активные баны</span><a href="#attacks" title="Баны и атаки"><b id="bans"></b></a></div>
       <div>Средний размер пакета <b id="size"></b></div>
-      <div>IP, чей трафик пропущен <b id="sources"></b></div>
-      <div>Цикл демона <b id="tick"></b></div>
+      <div title="Адреса, трафик которых пропущен в двух замерах подряд">IP, чей трафик пропущен <b id="sources"></b></div>
+      <div title="Работа фильтра без сна, рекомендуемый интервал 1 с">Цикл демона <b id="tick"></b></div>
       <small id="limits"></small>
-      <button id="filterOpen" hidden>Параметры фильтра</button>
-      <h2>Ресурсы хоста</h2>
-      <div>CPU, весь сервер <b id="cpuHost">—</b></div>
-      <div>CPU, самое занятое ядро <b id="cpuCore">—</b></div>
-      <div title="Доля времени, когда гипервизор не предоставлял процессор виртуальной машине">Steal <b id="cpuSteal">—</b></div>
-      <div title="Занятая память без кэша, который система освобождает сама">Память <b id="ram">—</b></div>
-      <div id="swapRow" hidden>Swap <b id="swap"></b></div>
+      <button id="filterOpen" aria-haspopup="dialog" hidden>Параметры фильтра</button>
     </section>
+    <section id="trouble">
+      <div class="heading"><h2>Проблемы за сутки <span id="troubleCount"></span></h2><a class="more" id="troubleAll" href="#events">Все события</a></div>
+      <div class="fold"><table class="events">
+        <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th></tr></thead>
+        <tbody id="recent"></tbody>
+      </table></div>
+    </section>
+    </div>
   </div>
+</div>
+<div class="tab" id="tab-attacks" hidden>
   <section id="banned" hidden>
     <div class="heading"><h2>Активные баны <span id="bannedCount"></span></h2><small id="bannedNote" role="status"></small></div>
+    <div id="bannedPlayers">
+      <div class="scroll"><table>
+        <thead><tr><th class="mono">IP-адрес</th><th>Игроки с этого адреса</th><th class="wide">Город, страна</th><th class="wide">Причина</th><th class="wide">Трафик при бане</th><th class="num">Осталось</th><th class="num"></th></tr></thead>
+        <tbody id="bannedRows"></tbody>
+      </table></div>
+      <details><summary>Когда снимать бан</summary>
+        Здесь только адреса, с которых играли за последний час. Такой бан часто ошибочный: после обрыва связи клиент отправляет накопленные пакеты разом. Если адрес продолжит превышать пороги, фильтр забанит его снова.</details>
+    </div>
     <div id="origins">
       <div class="panels">
         <div class="scroll"><table class="ranking">
@@ -96,31 +123,15 @@
       </div>
       <small id="originsNote"></small>
     </div>
-    <div id="bannedPlayers">
-    <div class="scroll"><table>
-      <thead><tr><th class="mono">IP-адрес</th><th>Игроки с этого адреса</th><th class="wide">Город, страна</th><th class="wide">Причина</th><th class="wide">Трафик при бане</th><th class="num">Осталось</th><th class="num"></th></tr></thead>
-      <tbody id="bannedRows"></tbody>
-    </table></div>
-    <details><summary>Когда снимать бан</summary>
-      Здесь только адреса, с которых играли за последний час. Такой бан часто ошибочный: после обрыва связи клиент отправляет накопленные пакеты разом. Если адрес продолжит превышать пороги, фильтр забанит его снова.</details>
-    </div>
-  </section>
-  <section class="chart" id="load">
-    <div class="heading"><h2>Нагрузка хоста</h2><small>Период общий с графиком трафика</small></div>
-    <div class="pair">
-      <div>
-        <div class="plot low"><canvas id="cpuChart" aria-label="Загрузка CPU в процентах. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
-        <div class="legend"><span>Весь сервер</span><span>Самое занятое ядро</span></div>
-      </div>
-      <div class="plot low"><canvas id="ramChart" aria-label="Занятая память в процентах. Стрелки влево и вправо показывают значения. Стрелки вверх и вниз меняют высоту шкалы, плюс и минус — масштаб по времени. Shift со стрелками перемещает по времени, Home возвращает к выбранному периоду."></canvas><div class="tip" role="status" hidden></div></div>
-    </div>
   </section>
   <section>
-    <div class="heading"><h2>Проблемы за сутки</h2><a class="more" href="#events">Все события</a></div>
-    <div class="scroll"><table class="events">
-      <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th></tr></thead>
-      <tbody id="recent"></tbody>
+    <div class="heading"><h2>Атаки <span id="attacksCount"></span></h2><small id="attacksNote" role="status">Загрузка…</small></div>
+    <div class="scroll"><table>
+      <thead class="sort" id="attackSort"><tr><th><button value="" title="Сначала новые">Начало</button></th><th class="num wide"><button value="seconds">Длительность</button></th><th class="num"><button value="peak">Пик</button></th><th class="num wide"><button value="volume">Пришло</button></th><th class="num wide"><button value="dropped">Отброшено</button></th><th class="num wide"><button value="bans">Баны</button></th><th class="num"><button value="lost" title="Тайм-ауты и потери соединения за время атаки и минуту после неё">Потеряли связь</button></th><th class="num wide"><button value="left" title="За время атаки и минуту после неё. Часть этих игроков ушла бы и без атаки">Вышли сами</button></th><th class="wide">Откуда</th><th></th></tr></thead>
+      <tbody id="attackRows"></tbody>
     </table></div>
+    <details><summary>Почему у атаки нет стран и банов</summary>
+      Страны определяются по забаненным адресам. Если пакеты отброшены по размеру, баны не нужны, и откуда шла атака, неизвестно.</details>
   </section>
 </div>
 <div class="tab" id="tab-players" hidden>
@@ -300,7 +311,7 @@
     <div id="eventKind" role="group" aria-label="Тип события"><button value="all">Все <b></b></button><button value="problems">Проблемы <b></b></button><button value="attack">Атаки <b></b></button><button value="disconnect">Отключения <b></b></button><button value="cpu">CPU от 95% <b></b></button><button value="gap">Сервер замолчал <b></b></button><button value="unban">Снятые баны <b></b></button><button value="filter">Настройка фильтра <b></b></button><button value="server">Управление <b></b></button></div>
     <div id="eventCounts" role="status"></div>
     <div id="telegram"><span id="telegramState"></span><button id="botOpen"></button></div>
-    <div class="scroll"><table class="events">
+    <div class="scroll fold"><table class="events">
       <thead><tr><th>Начало</th><th>Событие</th><th>Сервер</th><th>Игрок</th><th>Подробности</th><th class="num wide">Пик CPU</th><th class="num wide">Пик ядра</th><th class="num wide">Длительность</th></tr></thead>
       <tbody id="eventRows"></tbody>
     </table></div>

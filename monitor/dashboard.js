@@ -23,7 +23,7 @@ function save(key, value) {
 function row(id, columns, empty = false) {
   const line = $(id).insertRow();
   for (const text of columns) line.insertCell().textContent = text;
-  if (empty) line.cells[0].colSpan = 8;
+  if (empty) line.cells[0].colSpan = $(id).closest("table").tHead.rows[0].cells.length;
   else dress(line, id);
   return line;
 }
@@ -81,8 +81,13 @@ function node(tag, text, className = "") {
 
 // Tabs live in the URL hash, so reload and the back button keep the place.
 const tabs = Array.from(document.querySelectorAll("#tabs a"));
+let tabShown = null;
 function openTab() {
   const current = tabs.find(a => a.hash === location.hash) || tabs[0];
+  // Another tab begins at its top. The first one keeps the place of a reload.
+  if (tabShown && tabShown !== current) scrollTo(0, 0);
+  tabShown = current;
+  $("tabs").scrollLeft = current.offsetLeft - 60;
   for (const a of tabs) {
     if (a === current) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -209,7 +214,7 @@ function plot() {
   const ready = short ? latest.key === key : stored;
   const [from, to] = visible();
   const partial = stored && stored.key !== key && (stored.since > from || stored.until < to - 60);
-  $("charts").classList.toggle("loading", !ready || !stored || partial);
+  $("flow").classList.toggle("loading", !ready || !stored || partial);
   const middle = t => Math.min(latest.time, t + stored.step / 2);
   const date = t => new Date(t * 1000).toLocaleDateString(LOCALE, {day:"2-digit", month:"2-digit"});
   const days = !range ? "" : (date(from) !== date(latest.time) || date(to) !== date(latest.time) ?
@@ -352,7 +357,7 @@ async function controlServer(s, action) {
 
 const recentError = (s, now) => !!s.control?.last?.error && !s.control.busy && now - s.control.last.end < 600;
 
-/* Servers that are not running share one small card. The dialog behind it starts them.
+/* Servers that are not running are only counted. The dialog behind the button starts them.
    A server that has just been asked to start or failed to do so has its own card. */
 const idle = (s, now) => serverState(s, now)[0] === "off" && !serverAsked.has(s.port);
 const unused = (s, now) => idle(s, now) && !recentError(s, now);
@@ -360,7 +365,8 @@ let launchShown = "";
 function launch(data) {
   const list = data.servers.filter(s => idle(s, data.time)), count = list.filter(s => unused(s, data.time)).length;
   $("cardAdd").hidden = !count && !data.new;
-  show("cardAddCount", count || (data.servers.length ? "" : tr("Создать сервер")));
+  show("cardAdd", data.servers.length ? tr("+ Сервер") : tr("Создать сервер"));
+  show("idleCount", count ? tr("Не запущены: ") + count : "");
   if (!$("launch").open) return;
   $("launchNew").hidden = !data.new;
   const lines = list.map(s => ({s, title:serverState(s, data.time)[1], ready:!!s.control?.state, deletable:!!s.control?.deletable}));
@@ -441,13 +447,16 @@ function cards(data) {
       }
       box.append(open, actions, node("div", "", "card-note warn"));
       const next = data.servers.find(other => other.port > s.port && $("card-" + other.port));
-      (next ? $("card-" + next.port) : $("cardAdd")).before(box);
+      if (next) $("card-" + next.port).before(box);
+      else $("cards").append(box);
     }
     const card = box.firstChild, [state, title] = serverState(s, data.time);
     box.className = "card " + state;
     serverControls(box, s, data.time);
     box.hidden = unused(s, data.time);
-    const parts = [node("b", s.name), node("span", title, "state")];
+    const watching = s.online ? s.players.length - playing(s).length : 0;
+    const parts = [node("b", s.name), node("span", title + (watching && watching < s.players.length ? tr(" · зрителей ") + watching : "") +
+      (s.online && s.bots ? tr(" · ботов ") + s.bots : ""), "state")];
     if (s.online) {
       const pings = playing(s).map(p => p.ping).filter(n => n > 0 && n < 999);
       const worst = Math.max(...pings);
@@ -456,8 +465,6 @@ function cards(data) {
           tr(" · макс. ") + fmt(worst, 0, tr(" мс")) : "—", worst >= HIGH_PING],
         [tr("CPU игры"), percent(s.game_cpu), s.game_cpu >= 95],
         [tr("Сеть, Кбит/с"), "↓ " + fmt(s.rx_kbps) + " ↑ " + fmt(s.tx_kbps)]];
-      const watching = s.players.length - playing(s).length;
-      if (watching || s.bots) facts.push([tr("Зрители · боты"), watching + " · " + s.bots]);
       for (const [name, value, high] of facts) {
         const line = node("span", name, "fact");
         line.append(node("i", value, high ? "warn" : ""));
@@ -537,12 +544,14 @@ function render(data) {
   latest = data;
   // The journal may have come before the names of the servers.
   if (first) loadEvents();
-  show("status", tr("Обновлено ") + clock(data.time));
+  $("status").replaceChildren(node("span", tr("Обновлено ")), clock(data.time));
   $("status").className = "";
   const s = data.xdp;
   const total = s?.drop ? s.pass.map((v, i) => v + s.drop[i]) : null;
   for (const [id, rate] of [["input", total], ["pass", s?.pass], ["drop", s?.drop]]) {
-    show(id, fmt(rate?.[0], 2, tr(" Мбит/с")));
+    // Three significant digits: the tile must not jump during an attack.
+    const n = rate?.[0], digits = n >= 100 ? 0 : n >= 10 ? 1 : 2;
+    $(id).replaceChildren(fmt(n, digits), ...(n == null ? [] : [node("small", tr(" Мбит/с"))]));
     show(id + "Pps", fmt(rate?.[1], 0, " PPS"));
   }
   // Nothing arrived, so nothing was dropped. A dash means that there is no data.
@@ -554,7 +563,7 @@ function render(data) {
     data.alert ? tr("⚠ Всплеск трафика") : !total ? tr("Нет счётчика DROP") : tr("В пределах порогов"));
   $("alarm").className = data.alert || !total ? "warn" : "";
   $("banner").hidden = !attack;
-  if (attack) show("banner", tr("⚠ DDoS-атака с ") + clock(data.alert.start) + tr(" · пик ") +
+  if (attack) show("bannerText", tr("⚠ DDoS-атака с ") + clock(data.alert.start) + tr(" · пик ") +
     fmt(data.alert.peak_mbps, 1, tr(" Мбит/с")) + ", " + fmt(data.alert.peak_pps, 0, " PPS"));
   const active = data.servers.filter(s => s.online).reduce((n, s) => n + playing(s).length, 0);
   document.title = (attack ? tr("⚠ Атака · ") : active ? active + tr(" в игре · ") : "") + tr("Quake Live · Мониторинг");
@@ -563,7 +572,9 @@ function render(data) {
   bar.value = share || 0;
   bar.className = share == null ? "empty" : "";
   show("banLabel", s?.dry_run ? tr("Баны в симуляции") : tr("Активные баны"));
-  show("bans", fmt(s?.bans));
+  const people = s?.banned?.length;
+  show("bans", people && people === s.bans ? tr("игроков ") + people : fmt(s?.bans) + (people ? tr(" · игроков ") + people : ""));
+  $("bans").classList.toggle("warn", !!people);
   show("size", fmt(total && packetSize, 0, tr(" Б")));
   show("sources", fmt(s?.active_sources) + (s?.scan_limited ? tr(" (лимит)") : ""));
   show("tick", fmt(s?.tick_ms, 2, tr(" мс")));
@@ -578,6 +589,10 @@ function render(data) {
     $(id).classList.toggle("warn", id === "ram" && share >= 90);
   }
   $("swapRow").hidden = !data.memory?.swap[1];
+  show("cpuNow", fmt(data.cpu?.host, 0, "%"));
+  $("cpuNow").classList.toggle("warn", data.cpu?.host >= 95);
+  const memory = ratio(...(data.memory?.ram || []));
+  $("hostNote").replaceChildren(tr("ядро ") + fmt(data.cpu?.core, 0, "%") + " · ", node("span", tr("память ") + fmt(memory, 0, "%"), memory >= 90 ? "warn" : ""));
   telegramState(data);
   cards(data);
   createState(data);
@@ -618,7 +633,8 @@ function originRows(id, list, total, count, others) {
 let originsShown = "";
 function origins(data) {
   const from = data.xdp?.origins, total = data.xdp?.bans ?? 0;
-  $("origins").hidden = !from?.total;
+  // The table of players tells the cities of their bans already.
+  $("origins").hidden = !from?.total || total <= (data.xdp.banned || []).length;
   const key = JSON.stringify([from, total]);
   if ($("origins").hidden || key === originsShown) return;
   originsShown = key;
@@ -701,17 +717,23 @@ function connection(e) {
     (e.silent >= 6 ? tr(" · без ответа ") + fmt(e.silent, 0, tr(" с")) : "");
 }
 
-function attackOrigins(countries) {
+// "Бразилия 50%, Индия 20%, другие 30%", or nothing.
+function attackPlaces(countries) {
   const list = Object.entries(countries).sort((a, b) => b[1] - a[1]), total = list.reduce((sum, c) => sum + c[1], 0);
-  if (!total) return [];
+  if (!total) return "";
   const rest = list.slice(4).reduce((sum, c) => sum + c[1], 0);
-  return [tr("откуда: ") + [...list.slice(0, 4).map(([cc, n]) => regionName(cc) + " " + fmt(ratio(n, total), 0, "%")),
-    ...(rest ? [tr("другие ") + fmt(ratio(rest, total), 0, "%")] : [])].join(", ")];
+  return [...list.slice(0, 4).map(([cc, n]) => regionName(cc) + " " + fmt(ratio(n, total), 0, "%")),
+    ...(rest ? [tr("другие ") + fmt(ratio(rest, total), 0, "%")] : [])].join(", ");
+}
+function attackOrigins(countries) {
+  const places = attackPlaces(countries);
+  return places ? [tr("откуда: ") + places] : [];
 }
 
-function describeEvent(e) {
+function describeEvent(e, full) {
   if (e.kind === "attack") {
     const least = e.partial ? "≥ " : "";
+    if (!full) return tr("до ") + least + fmt(e.peak_mbps, 0, tr(" Мбит/с")) + (e.active ? " · " + tr("идёт сейчас") : "");
     return [tr("до ") + least + fmt(e.peak_mbps, 1, tr(" Мбит/с")) + tr(" и ") + least + fmt(e.peak_pps, 0, " PPS"),
       tr("вход ") + least + fmt(e.megabytes, 1, tr(" МБ")),
       tr("отброшено ") + (e.partial ? "—" : percent(ratio(e.dropped, e.packets))),
@@ -744,7 +766,7 @@ const dayName = t => new Date(t * 1000).toLocaleDateString(LOCALE, {weekday:"lon
 function eventRow(id, e, full) {
   const server = e.port ? serverName(e.port) : tr("Хост");
   const lasting = e.kind === "attack" || e.kind === "cpu";
-  const cells = ["", kinds[e.kind], server, e.name || "—", describeEvent(e)];
+  const cells = ["", kinds[e.kind], server, e.name || "—", describeEvent(e, full)];
   if (full) cells.push(percent(e.host), percent(e.core), lasting ? fmt(e.end - e.start, 1, tr(" с")) : "—");
   const line = row(id, cells);
   // The journal names the day above its events, which are ordered by their end.
@@ -762,7 +784,7 @@ function eventRow(id, e, full) {
     report.onclick = () => openAttack(e.start);
     const left = node("span", tr("вышли сами ") + fmt(e.left));
     left.title = tr("За время атаки и минуту после неё. Часть этих игроков ушла бы и без атаки");
-    line.cells[4].append(" · ", lost, " · ", left, " · ", report);
+    line.cells[4].append(...(full || e.lost ? [" · ", lost] : []), ...(full ? [" · ", left] : []), " · ", report);
   }
   // What somebody did on purpose is only marked if it failed.
   const done = ["unban", "filter", "server"].includes(e.kind);
@@ -791,7 +813,8 @@ async function loadEvents() {
       fetchEvents([journal.hours, journal.kind, eventPage].join("&"))]);
     if (request !== eventRequest) return;
     $("recent").replaceChildren();
-    recent.rows.slice(0, 6).forEach(e => eventRow("recent", e, false));
+    show("troubleCount", recent.counts.problems || "");
+    recent.rows.slice(0, 8).forEach(e => eventRow("recent", e, false));
     if (!recent.rows.length) row("recent", [tr("За сутки проблем не было")], true);
     const c = data.counts;
     const kindCounts = {all:c.total, problems:c.problems, attack:c.attacks, disconnect:c.disconnects,
@@ -848,6 +871,7 @@ for (const button of $("eventKind").children) button.onclick = () => {
   eventNavigate(0);
 };
 eventFilter();
+$("troubleAll").onclick = () => $("eventKind").querySelector("[value=problems]").click();
 $("eventPrev").onclick = () => eventNavigate(eventPage - 1);
 $("eventNext").onclick = () => eventNavigate(eventPage + 1);
 
