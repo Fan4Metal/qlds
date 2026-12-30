@@ -148,11 +148,34 @@ function controls() {
   for (const button of $("window").children)
     button.disabled = button.value === "reset" ? !range : button.value === "later" && range?.to == null;
   for (const button of $("units").children) button.setAttribute("aria-pressed", String(button.value === metric));
-  const byHand = drawTraffic.stretched();
-  $("fit").setAttribute("aria-pressed", String(!byHand && !calm));
-  $("calm").setAttribute("aria-pressed", String(!byHand && calm));
+  heightState();
   save("charts", {period, metric, calm});
 }
+
+/* The slider sets the height of the traffic chart: each step changes it by the same share,
+   so it is as fine for a quiet evening as for an attack. */
+const STRETCH_STEPS = +$("stretch").max;
+// The tops at its ends, kept while it is dragged: new data must not move the chart under the hand.
+let stretchEnds = null;
+function heightState() {
+  const byHand = drawTraffic.stretched(), heights = drawTraffic.heights(), slider = $("stretch");
+  // Without attacks on the chart both ways of fitting are the same.
+  const apart = calm && !!heights?.loud;
+  $("calm").disabled = !heights?.loud;
+  $("fit").setAttribute("aria-pressed", String(!byHand && !apart));
+  $("calm").setAttribute("aria-pressed", String(!byHand && apart));
+  slider.disabled = !heights;
+  if (!heights) return;
+  const {top, least, most} = stretchEnds ? {...stretchEnds, top:heights.top} : heights;
+  if (!stretchEnds) slider.value = STRETCH_STEPS * Math.log(most / top) / Math.log(most / least);
+  slider.setAttribute("aria-valuetext", tr("до ") + fmt(top, 2, metric === "pps" ? " PPS" : tr(" Мбит/с")));
+}
+$("stretch").onpointerdown = () => { stretchEnds = drawTraffic.heights(); };
+$("stretch").onpointerup = $("stretch").onpointercancel = $("stretch").onblur = () => { stretchEnds = null; };
+$("stretch").oninput = () => {
+  const {least, most} = stretchEnds || drawTraffic.heights();
+  drawTraffic.stretch(1, most * (least / most) ** ($("stretch").value / STRETCH_STEPS));
+};
 
 // One line about a yellow mark: when, who, where and why.
 function lostEvent(e) {
@@ -199,7 +222,6 @@ function plot() {
   const fill = (old, live) => [...old.filter(p => p[0] < since(live)), ...live];
   const early = live => stored && [since(live), stored.step * 1.6];
   const reach = stored && !(short && since(latest.points) <= from + 60) ? stored.step / 2 : 0, attacks = marks?.attacks;
-  $("calm").disabled = !attacks?.some(([a, b]) => b >= from && a <= to);
   const notes = t => (attacks || []).filter(([a, b]) => a - reach <= t && t <= b + reach)
     .map(([a, b, mbps, pps]) => tr("⚠ Атака ") + clock(a) + "–" + clock(b) + tr(", пик ") +
       fmt(metric === "pps" ? pps : mbps, metric === "pps" ? 0 : 1, unit));
@@ -213,6 +235,7 @@ function plot() {
       early: short && early(latest.points), format: n => fmt(n, digits, unit), limit: latest.limits[metric === "pps" ? 1 : 0],
       attacks, reach, calm, lost, event: lostEvent,
       notes: p => [...(p[2] == null ? [] : [tr("Всего ") + fmt(p[1] + p[2], digits, unit)]), ...notes(p[0])]});
+    heightState();
   }
   if (stored) {
     // Servers that are not running are left out unless somebody played there at that time.
@@ -842,9 +865,8 @@ async function refresh() {
   }
 }
 refresh.id = 0;
-for (const button of $("height").children) {
-  if (button.value) repeats(button, () => drawTraffic.stretch(ZOOM_STEP ** +button.value));
-  else button.onclick = () => {
+for (const button of [$("fit"), $("calm")]) {
+  button.onclick = () => {
     calm = button.id === "calm" && (!calm || drawTraffic.stretched());
     drawTraffic.stretch();
     plot();

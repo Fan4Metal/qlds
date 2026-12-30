@@ -3,7 +3,7 @@
 // shows exact values in the .tip element next to it. Dragging, the wheel, a pinch
 // and the keyboard ask for another time window with move(from, to), move() resets it.
 // Dragging the axis on the left or the wheel over it changes the height of the scale, and so
-// does draw.stretch(factor). Without a factor it fits the data again. stretched() is told.
+// does draw.stretch(factor, top). Without a factor it fits the data again. stretched() is told.
 const TICKS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200,
   86400, 172800, 432000, 864000, 1296000];
 // One press of a button or a key, for the time, the height and the map alike.
@@ -96,10 +96,10 @@ function timeChart(canvas, move, stretched = () => {}) {
     const width = w - left - 36, base = h - 26, tall = base - 28;
     const x = t => left + (t - from) * width / (to - from);
     const y = n => base - n * tall / top;
-    scale = {x, left, width, top, peak};
+    const highest = seen.reduce((best, p) => !best || level(p) > level(best) ? p : best, null);
+    scale = {x, left, width, top, peak, highest:Math.max(peak, highest ? level(highest) : 0), loud:seen.some(p => !calm(p))};
 
     ctx.fillStyle = ink;
-    const highest = seen.reduce((best, p) => !best || level(p) > level(best) ? p : best, null);
     const title = view.title + (!highest || level(highest) <= top ? "" :
       height != null ? tr(" · пики выше шкалы") : tr(" · пики атак выше шкалы"));
     ctx.fillText(title, 16, 13);
@@ -315,6 +315,8 @@ function timeChart(canvas, move, stretched = () => {}) {
   }
   draw.stretch = stretch;
   draw.stretched = () => height != null;
+  // The top now, the tops worth choosing and whether there is an attack to leave out.
+  draw.heights = () => scale && {top:scale.top, least:view.floor / 5, most:4 * scale.highest, loud:scale.loud};
   const onAxis = ev => ev.offsetX < scale.left && ev.offsetY > 20;
 
   // One pointer drags the window, two of them stretch it. The mouse also drags the axis.
