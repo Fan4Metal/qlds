@@ -29,7 +29,7 @@ function duration(seconds) {
   return (hours ? hours + tr(" ч ") : "") + Math.floor(seconds % 3600 / 60) + tr(" мин");
 }
 const utcDay = (day, options) => new Date(day * 86400000).toLocaleDateString(LOCALE, {timeZone:"UTC", ...options});
-const serverName = port => latest?.servers.find(s => s.port === port)?.name || port;
+const serverName = port => latest?.names[port] || port;
 
 function openPlayer(id, name) {
   cardId = id;

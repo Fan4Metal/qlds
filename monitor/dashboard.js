@@ -104,6 +104,7 @@ const drawCpu = timeChart($("cpuChart"), move), drawRam = timeChart($("ramChart"
 const color = key => getComputedStyle(document.documentElement).getPropertyValue(key).trim();
 // A server keeps its color whoever else is playing.
 const SERVER_COLORS = ["--server1", "--server2", "--server3", "--server4", "--server5", "--server6"];
+const serverColor = port => SERVER_COLORS[port % SERVER_COLORS.length];
 const chosen = saved("charts") || {};
 let period = Object.hasOwn(PERIODS, chosen.period) ? chosen.period : "5m";
 let metric = chosen.metric === "pps" ? "pps" : "mbps", calm = !!chosen.calm;
@@ -215,8 +216,10 @@ function plot() {
   }
   if (stored) {
     // Servers that are not running are left out unless somebody played there at that time.
-    const shown = latest.servers.map((s, i) => ({...s, color:SERVER_COLORS[i % SERVER_COLORS.length]}))
-      .filter(s => s.online || (s.seen != null && latest.time - s.seen < 300) || stored.online.some(p => p[2][s.port]));
+    const gone = new Set(stored.online.flatMap(p => Object.keys(p[2])));
+    for (const s of latest.servers) gone.delete(String(s.port));
+    const shown = [...latest.servers, ...[...gone].map(port => ({port:+port, name:serverName(+port)}))]
+      .sort((a, b) => a.port - b.port).map(s => ({...s, color:serverColor(s.port)})).filter(s => s.online || (s.seen != null && latest.time - s.seen < 300) || stored.online.some(p => p[2][s.port]));
     serverKeys(shown);
     const split = counts => shown.map(s => counts[s.port] || 0);
     const points = stored.online.map(([t, , counts]) => [middle(t), ...split(counts)]);
@@ -276,7 +279,7 @@ const playing = s => s.players.filter(p => p.team !== "spectator");
 // An empty server gets time to come back, a silent one with players is a failure.
 function serverState(s, now) {
   const control = s.control;
-  if (control?.busy) return ["idle", {start:tr("Запускается…"), stop:tr("Останавливается…"), restart:tr("Перезапускается…")}[control.busy]];
+  if (control?.busy) return ["idle", {start:tr("Запускается…"), stop:tr("Останавливается…"), restart:tr("Перезапускается…"), delete:tr("Удаляется…")}[control.busy]];
   if (s.online) {
     const count = playing(s).length;
     if (count) return ["on", tr("В игре ") + count];
@@ -293,6 +296,8 @@ function serverState(s, now) {
 /* Requests to start, stop or restart a server. The service on the host carries them out,
    its snapshot shows the progress and the result. */
 const commands = {start:[tr("Запустить"), tr("запустить")], restart:[tr("Перезапустить"), tr("перезапустить")], stop:[tr("Остановить"), tr("остановить")]};
+// What the errors call the requests that have no button on the card.
+const verbs = {...Object.fromEntries(Object.entries(commands).map(([action, [, verb]]) => [action, verb])), delete:tr("удалить")};
 const serverAsked = new Map();
 
 async function controlServer(s, action) {
@@ -300,7 +305,11 @@ async function controlServer(s, action) {
   const question = action === "start" ? now.control?.state === "missing" &&
       tr("Первый запуск может загрузить образ и карты.") + (latest.xdp?.settings && !latest.xdp.paused_until ? tr(" Фильтр XDP забанит источник загрузки, лучше сначала включить паузу в его параметрах.") : "") :
     people ? tr("Сейчас на сервере людей: ") + people + tr(". Их отключит сразу, без предупреждения.") : tr("На сервере никого нет.");
-  if (question && !confirm(commands[action][0] + " " + s.name + "? " + question)) return;
+  if (action === "delete") {
+    const typed = prompt(tr("Сервер исчезнет из панели, его настройки останутся на хосте в instances/deleted. Чтобы удалить, введите его название: ") + s.name);
+    if (typed === null) return;
+    if (typed.trim() !== s.name) return alert(tr("Название не совпало, сервер не удалён."));
+  } else if (question && !confirm(commands[action][0] + " " + s.name + "? " + question)) return;
   if ($("launch").open) $("launch").close();
   serverAsked.set(s.port, {time:Date.now(), last:now.control?.last?.id});
   cards(latest);
@@ -323,28 +332,33 @@ const unused = (s, now) => idle(s, now) && !recentError(s, now);
 let launchShown = "";
 function launch(data) {
   const list = data.servers.filter(s => idle(s, data.time)), count = list.filter(s => unused(s, data.time)).length;
-  $("cardAdd").hidden = !count;
-  show("cardAddCount", count);
+  $("cardAdd").hidden = !count && !data.new;
+  show("cardAddCount", count || (data.servers.length ? "" : tr("Создать сервер")));
   if (!$("launch").open) return;
-  // Without settings of its own a server gets them in a form, which an older service does not know.
-  const lines = list.map(s => ({s, title:serverState(s, data.time)[1], bare:s.control?.settings === false,
-    ready:!!s.control?.state && (s.control.settings !== false || !!s.control.form)}));
+  $("launchNew").hidden = !data.new;
+  const lines = list.map(s => ({s, title:serverState(s, data.time)[1], ready:!!s.control?.state, deletable:!!s.control?.deletable}));
   // Redrawn only after a change, to keep the focus.
-  const shown = JSON.stringify(lines.map(({s, ...line}) => [s.port, line]));
+  const shown = JSON.stringify([lines.map(({s, ...line}) => [s.port, s.name, line]), !!data.new]);
   if (shown === launchShown) return;
   launchShown = shown;
-  show("launchNote", !list.length ? tr("Все серверы запущены.") : list.some(s => !s.control || s.control.settings === false && !s.control.form) ?
-    tr("Чтобы запускать серверы отсюда, установите или обновите службу управления на хосте: sudo python3 control/control.py install") :
-    lines.some(line => line.bare) ? tr("У нового сервера ещё нет имени и паролей, панель спросит их перед запуском.") : "");
-  $("launchRows").replaceChildren(...lines.map(({s, title, bare, ready}) => {
-    const line = node("div", ""), name = node("div", ""), start = node("button", bare ? tr("Настроить и запустить") : tr("Запустить"));
-    name.append(node("b", s.name), node("span", s.control && !s.control.state ? tr("Docker недоступен") : title));
+  show("launchNote", !data.new ?
+    tr("Чтобы запускать и создавать серверы отсюда, установите или обновите службу управления на хосте: sudo python3 control/control.py install") :
+    list.length ? "" : data.servers.length ? tr("Все серверы запущены.") : tr("Серверов ещё нет."));
+  $("launchRows").replaceChildren(...lines.map(({s, title, ready, deletable}) => {
+    const line = node("div", ""), name = node("div", ""), start = node("button", tr("Запустить"));
+    name.append(node("b", s.name), node("span", (s.control && !s.control.state ? tr("Docker недоступен") : title) + tr(" · порт ") + s.port));
     line.append(name);
+    if (deletable) {
+      const remove = node("button", tr("Удалить"));
+      remove.disabled = !ready;
+      remove.setAttribute("aria-label", tr("Удалить ") + s.name);
+      remove.onclick = () => controlServer(s, "delete");
+      line.append(remove);
+    }
     start.disabled = !ready;
     start.hidden = !s.control;
-    start.setAttribute("aria-label", (bare ? tr("Настроить и запустить ") : tr("Запустить ")) + s.name);
-    // The latest state: another server may have got settings since.
-    start.onclick = () => bare ? openCreate(latest.servers.find(other => other.port === s.port)) : controlServer(s, "start");
+    start.setAttribute("aria-label", tr("Запустить ") + s.name);
+    start.onclick = () => controlServer(s, "start");
     line.append(start);
     return line;
   }));
@@ -354,7 +368,8 @@ function openLaunch() {
   $("launch").showModal();
   launch(latest);
 }
-$("cardAdd").onclick = openLaunch;
+$("cardAdd").onclick = () => latest.new && !latest.servers.some(s => idle(s, latest.time)) ? openCreate() : openLaunch();
+$("launchNew").onclick = () => openCreate();
 $("launchClose").onclick = () => $("launch").close();
 $("launch").onclick = ev => { if (ev.target === $("launch")) $("launch").close(); };
 
@@ -373,10 +388,13 @@ function serverControls(card, s, now) {
   const last = control?.last;
   note.textContent = serverAsked.get(s.port)?.failed ? tr("Служба управления не ответила") :
     control && !control.state ? tr("Docker недоступен") :
-    recentError(s, now) ? tr("Не удалось ") + commands[last.action][1] + ": " + last.error : "";
+    recentError(s, now) ? tr("Не удалось ") + verbs[last.action] + ": " + last.error : "";
 }
 
 function cards(data) {
+  for (const box of document.querySelectorAll("#cards > [id^=card-]")) {
+    if (!data.servers.some(s => box.id === "card-" + s.port)) box.remove();
+  }
   for (const s of data.servers) {
     let box = $("card-" + s.port);
     if (!box) {
@@ -391,13 +409,12 @@ function cards(data) {
       for (const [action, [title]] of Object.entries(commands)) {
         const button = node("button", title);
         button.value = action;
-        // Without settings of its own the server needs a form.
-        button.onclick = () => action === "start" && latest.servers.find(other => other.port === s.port).control?.settings === false ?
-          openLaunch() : controlServer(s, action);
+        button.onclick = () => controlServer(latest.servers.find(other => other.port === s.port), action);
         actions.append(button);
       }
       box.append(open, actions, node("div", "", "card-note warn"));
-      $("cardAdd").before(box);
+      const next = data.servers.find(other => other.port > s.port && $("card-" + other.port));
+      (next ? $("card-" + next.port) : $("cardAdd")).before(box);
     }
     const card = box.firstChild, [state, title] = serverState(s, data.time);
     box.className = "card " + state;
@@ -433,14 +450,18 @@ let onlineNow = new Set();
 
 function players(data) {
   const select = $("server");
-  if (select.options.length === 1) {
-    for (const s of data.servers) select.add(new Option(s.name, s.port));
+  const names = data.servers.map(s => s.port + s.name).join();
+  if (select.dataset.names !== names) {
+    const chosen = select.value;
+    select.dataset.names = names;
+    select.replaceChildren(select.options[0], ...data.servers.map(s => new Option(s.name, s.port)));
+    select.value = data.servers.some(s => String(s.port) === chosen) ? chosen : "";
   }
   const live = data.servers.filter(s => s.online);
   const active = live.reduce((n, s) => n + playing(s).length, 0);
   const everyone = live.reduce((n, s) => n + s.players.length, 0);
   show("online", live.length ? active : "—");
-  show("spec", live.length ? "+ " + (everyone - active) + tr(" наблюдают") : tr("Серверы недоступны"));
+  show("spec", live.length ? "+ " + (everyone - active) + tr(" наблюдают") : data.servers.length ? tr("Серверы недоступны") : tr("Серверов ещё нет."));
   const chosen = live.filter(s => !select.value || s.port === +select.value);
   const list = chosen.flatMap(s => s.players.map(p => ({...p, server:s.name})));
   playerTable(sortPlayers(list), chosen.length ? tr("Нет игроков") : tr("Нет свежих данных minqlx"));
@@ -532,6 +553,7 @@ function render(data) {
   $("swapRow").hidden = !data.memory?.swap[1];
   telegramState(data);
   cards(data);
+  createState(data);
   players(data);
   banned(data);
   attackNews(data);
@@ -675,8 +697,8 @@ function describeEvent(e) {
   if (e.kind === "server") {
     const [action, error, ...message] = JSON.parse(e.reason);
     if (action === "say") return describeMessage(...message);
-    return error ? tr("Не удалось ") + commands[action][1] + ": " + error :
-      {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен")}[action] + tr(" из панели");
+    return error ? tr("Не удалось ") + verbs[action] + ": " + error :
+      {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён")}[action] + tr(" из панели");
   }
   return (e.kind === "cpu" ? tr("Пик в ") + clock(e.peak_at) : e.kind === "gap" ? tr("Было на сервере ") + e.players :
     (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? tr(" · совпало с атакой") : "");

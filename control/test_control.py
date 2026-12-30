@@ -12,6 +12,7 @@ from unittest.mock import patch
 import control
 
 ROOT = Path(__file__).resolve().parents[1]
+ENOUGH_MEMORY = control.enough_memory
 
 
 class ControlTests(unittest.TestCase):
@@ -36,10 +37,11 @@ class ControlTests(unittest.TestCase):
 
         def run(command, **options):
             self.commands.append((command, options["cwd"]))
+            self.files = options["env"]["COMPOSE_FILE"]
             return self.result
 
         for change in (patch.object(control, "PROJECT", self.project), patch.object(control, "docker", docker),
-                       patch.object(control.subprocess, "run", run),
+                       patch.object(control.subprocess, "run", run), patch.object(control, "enough_memory", lambda: None),
                        patch.object(control.os, "chown", lambda *args: None, create=True)):
             change.start()
             self.addCleanup(change.stop)
@@ -47,11 +49,11 @@ class ControlTests(unittest.TestCase):
 
     def ask(self, *requests):
         """Send requests, carry out the accepted ones and return their results."""
-        for request in requests:
-            self.control.request(request)
         done = len(self.control.log)
         with self.assertLogs(level="INFO"):
             control.logging.info("start")
+            for request in requests:
+                self.control.request(request)
             while not self.control.queue.empty():
                 self.control.carry_out(*self.control.queue.get())
         return [(e["action"], e["port"], e["error"]) for e in list(self.control.log)[done:]]
@@ -94,73 +96,158 @@ class ControlTests(unittest.TestCase):
         self.result = SimpleNamespace(returncode=1, stderr="pulling\nport is already allocated\n")
         self.assertEqual(self.ask(b"start 27963"), [("start", 27963, "port is already allocated")])
 
-    FORM = dict(source=27960, name="[Fan] CTF", top="^7Fan \u2605", bottom="^7Moscow", tags="ru", owner="76561198000000001",
+    FORM = dict(mode="ctf", title="Night CTF", source=27960, name="[Fan] CTF", top="^7Fan \u2605", bottom="^7Moscow", tags="ru", owner="76561198000000001",
                 slots=16, join="")
     NEW = dict(rcon="rcon-password", stats="stats-password", private="private-password")
 
-    def create(self, port, **form):
+    def create(self, **form):
+        """Send the form, carry out the start and return the port and the error."""
         self.control.log.clear()    # It keeps a limited number of entries.
-        (action, _, error), = self.ask(f"create {port} {json.dumps(form)}".encode())
-        self.assertEqual(action, "start")
-        return error
+        results = self.ask(f"create {json.dumps(dict(form, request='abc'))}".encode())
+        answer = self.snapshot()["created"]
+        self.assertEqual(answer.pop("request"), "abc")
+        port, error = answer["port"], answer["error"]
+        self.assertEqual(results, [] if error else [("create", port, None), ("start", port, None)])
+        return port, error
 
     def folders(self):
-        for name in ("ffa", "ctf", "ca"):
+        for name in control.MODES:
             folder = self.project / "servers" / name
             folder.mkdir(parents=True)
+            for path in (ROOT / "servers" / name).iterdir():
+                if path.name != "secret.cfg":
+                    (folder / path.name).write_bytes(path.read_bytes())
             (folder / "autoexec.cfg").write_text('// set sv_maxClients "8"\nset sv_maxClients "16"\n')
-            (folder / "secret.cfg.example").write_bytes((ROOT / "servers" / name / "secret.cfg.example").read_bytes())
-        (self.project / "access.txt").touch()
-        return [self.project / "servers" / name / "secret.cfg" for name in ("ffa", "ctf", "ca")]
+        for name in ("access.txt", "workshop.txt"):
+            (self.project / name).touch()
+        (self.project / "compose.yml").write_bytes((ROOT / "compose.yml").read_bytes())
+        (self.project / "instances").mkdir()
+        return self.project / "servers/ffa/secret.cfg"
 
     def test_settings_from_another_server(self):
-        origin, target, other = self.folders()
-        self.assertIn("servers/ffa/secret.cfg is missing", self.create(27964, **self.FORM))
-        self.assertFalse(target.exists())
+        origin = self.folders()
+        self.assertIn("servers/ffa/secret.cfg is missing", self.create(**self.FORM)[1])
         text = ('// Names\r\nset zmq_rcon_password "ffa"\nset sv_hostname "[Fan] RU Classic FFA 3"\n'
                 'set qlx_serverBrandTopField "^7Fan\'s Server \u2605"\nset sv_tags "ru,ffa,stats"\n'
                 'set qlx_owner "76561198000000001"\nset g_password "closed"\nset my_cvar 5\n// set sv_hostname "FFA"')
         origin.write_bytes(text.encode())
-        forms = self.snapshot()["forms"]
-        self.assertEqual(forms["27964"], dict(slots=16, sources={"27960": dict(
-            name="[Fan] RU Classic CTF 3", top="^7Fan's Server \u2605 CTF", bottom="", tags="ru,stats", owner="76561198000000001")}))
-        self.assertNotIn("27960", forms)
-        self.assertNotIn("closed", json.dumps(forms))
+        offer = self.snapshot()["new"]
+        self.assertEqual(offer["sources"], {"27960": dict(name="[Fan] RU Classic {mode} 3", top="^7Fan's Server \u2605 {mode}",
+                                                          bottom="", tags="ru,stats", owner="76561198000000001")})
+        self.assertEqual(offer["modes"][4], dict(id="ctf", title="CTF", slots=16))
+        self.assertNotIn("closed", json.dumps(offer))
+        # Duel has a container. The other servers of compose.yml were never set up and leave their ports.
+        self.assertEqual(self.create(**self.FORM), (27961, None))
+        target = self.project / "instances/ctf-27961/secret.cfg"
         # Passwords of the other server, the way in is what the form says.
-        self.assertIsNone(self.create(27964, **self.FORM))
         self.assertEqual(target.read_bytes().decode(), text.replace("[Fan] RU Classic FFA 3", "[Fan] CTF")
                          .replace("Fan's Server", "Fan").replace("ru,ffa,stats", "ru").replace("closed", "")
-                         + '\nset qlx_serverBrandBottomField "^7Moscow"\n')
+                         + '\nset qlx_serverBrandBottomField "^7Moscow"\nset qlx_redisDatabase "6"\n')
         self.assertEqual(target.stat().st_mode, origin.stat().st_mode)
         self.assertEqual(origin.read_bytes(), text.encode())
-        self.assertEqual(len(self.commands), 1)
-        # Settings that exist are not replaced.
-        self.assertIn("exists already", self.create(27964, **self.FORM))
-        self.assertIn("[Fan] CTF", target.read_text(encoding="utf-8"))
-        # A failed attempt leaves no file behind.
-        with patch.object(control.os, "chown", side_effect=PermissionError("no"), create=True):
-            self.assertEqual(self.create(27965, **self.FORM), "no")
-        self.assertFalse(other.exists())
-        # New passwords and a different number of slots.
-        self.assertIsNone(self.create(27965, **{**self.FORM, **self.NEW, "slots": 20, "join": "friends"}))
-        made = other.read_bytes().decode()
+        (command, _), = self.commands
+        self.assertEqual((command[-1], self.files), ("ctf-27961", "compose.yml:instances/compose.json"))
+        # The name in the panel is taken now.
+        self.assertIn("already", self.create(**{**self.FORM, "title": "night ctf"})[1])
+        # A failed attempt leaves nothing behind.
+        with patch.object(control.os, "open", side_effect=PermissionError("no")):
+            self.assertEqual(self.create(**{**self.FORM, "title": "CTF 2"}), (None, "no"))
+        self.assertEqual([path.name for path in (self.project / "instances").glob("*-*")], ["ctf-27961"])
+        # New passwords and a different number of slots, the settings of a server made in the panel.
+        self.assertEqual(self.create(**{**self.FORM, **self.NEW, "source": 27961, "mode": "ca", "title": "CA", "slots": 20, "join": "friends"}),
+                         (27963, None))
+        made = (self.project / "instances/ca-27963/secret.cfg").read_bytes().decode()
         for cvar, value in (("zmq_rcon_password", "rcon-password"), ("zmq_stats_password", "stats-password"), ("my_cvar", "5"),
-                            ("sv_privatePassword", "private-password"), ("sv_maxClients", "20"), ("g_password", "friends")):
+                            ("sv_privatePassword", "private-password"), ("sv_maxClients", "20"), ("g_password", "friends"),
+                            ("qlx_redisDatabase", "7")):
             self.assertEqual(control.get(made, cvar), value)
-        self.assertEqual(control.rename("New Year Instagib!", 27961, 27965), "New Year CA!")
+        self.assertEqual(control.unnamed("New Year Instagib!", "instagib_ffa_pql"), "New Year {mode}!")
+        self.assertEqual([(s["port"], s["title"], s["deletable"]) for s in self.snapshot()["servers"]],
+                         [(27960, "FFA", False), (27961, "Night CTF", True), (27962, "Duel", False), (27963, "CA", True)])
 
     def test_settings_from_scratch(self):
-        _, target, _ = self.folders()
+        self.folders()
         form = {**self.FORM, "source": None}
-        self.assertEqual(self.create(27964, **form), "Passwords are missing")
-        self.assertIsNone(self.create(27964, **form, **self.NEW))
-        text = target.read_text(encoding="utf-8")
+        self.assertEqual(self.create(**form), (None, "Passwords are missing"))
+        self.assertEqual(self.create(**form, **self.NEW), (27961, None))
+        text = (self.project / "instances/ctf-27961/secret.cfg").read_text(encoding="utf-8")
         self.assertNotIn("CHANGE_ME", text)
         self.assertEqual([control.get(text, cvar) for cvar in ("sv_hostname", "sv_tags", "qlx_owner", "g_password", "sv_maxClients")],
                          ["[Fan] CTF", "ru", "76561198000000001", None, None])
 
+    def test_services_are_like_those_of_the_project(self):
+        """A server made in the panel differs from the one in compose.yml only where it has to."""
+        self.folders()
+        form = {**self.FORM, **self.NEW, "source": None}
+        self.create(**{**form, "mode": "instagib_ffa_pql", "title": "Insta"})
+        (service, made), = json.loads((self.project / "instances/compose.json").read_text())["services"].items()
+        port = int(service.rpartition("-")[2])
+        block = re.search(r"\n  instagib_ffa_pql:\n(.*?)\n\n", (ROOT / "compose.yml").read_text(encoding="utf-8"), re.S)[1]
+        block = re.sub(r"\s#.*", "", block)
+        listed = lambda key: re.findall(r"^      - (\S+)\s*$", re.search(rf"^    {key}:\n((?:      .*\n|\s*\n)*)", block + "\n", re.M)[1], re.M)
+        renamed = lambda values: sorted(value.replace("2796%d" % (port - 27960), "27961").replace("2896%d" % (port - 27960), "28961")
+                                        .replace(f"instances/{service}", "servers/instagib_ffa_pql") for value in values)
+        self.assertEqual(renamed(made["volumes"]), sorted(listed("volumes")))
+        self.assertEqual(renamed(made["environment"]), sorted(listed("environment")))
+        self.assertEqual(renamed(made["ports"][:2]), sorted(listed("ports"))[:2])
+        self.assertEqual(made["ports"][2], f"${{RCON_BIND:-127.0.0.1}}:{port + 1000}:{port + 1000}")
+        self.assertIn(f"&ql-image {made['image']}\n", (ROOT / "compose.yml").read_text(encoding="utf-8"))
+        # Maps of its own instead of those of the mode.
+        (self.project / "instances" / service / "mappool.txt").touch()
+        control.write_compose()
+        self.assertIn(f"./instances/{service}/mappool.txt:/home/steam/ql/baseq3/mappool.txt:ro",
+                      json.loads((self.project / "instances/compose.json").read_text())["services"][service]["volumes"])
+
+    def test_deleting(self):
+        self.folders()
+        form = {**self.FORM, **self.NEW, "source": None}
+        self.assertEqual(self.create(**form)[0], 27961)
+        self.assertEqual(self.ask(b"delete 27960"), [("delete", 27960, "Only a server made in the panel can be deleted")])
+        self.states["ctf-27961"] = "running"
+        self.assertEqual(self.ask(b"delete 27961"), [("delete", 27961, "Stop the server first")])
+        self.assertTrue((self.project / "instances/ctf-27961/secret.cfg").is_file())
+        self.states["ctf-27961"] = "exited"
+        self.assertEqual(self.ask(b"delete 27961"), [("delete", 27961, None)])
+        self.assertEqual(self.calls, [("/containers/ctf-27961-id", None)])
+        del self.states["ctf-27961"]
+        kept, = (self.project / "instances/deleted").iterdir()
+        self.assertEqual(sorted(path.name for path in kept.iterdir()), ["instance.json", "secret.cfg"])
+        self.assertEqual(json.loads((self.project / "instances/compose.json").read_text()), {"services": {}})
+        self.assertNotIn("27961", self.snapshot()["states"])
+        # The port and the database wait until there are no others.
+        del self.commands[:]
+        for number in range(9):
+            port, error = self.create(**{**form, "title": f"CTF {number}"})
+            self.assertEqual((port == 27961, error), (False, None))
+        self.assertFalse([command for command, _ in self.commands if "redis-cli" in command])
+        port, error = self.create(**{**form, "title": "CTF 9"})
+        self.assertEqual((port == 27961, error), (False, None))
+        self.assertEqual([command[-3:] for command, _ in self.commands if "redis-cli" in command], [["-n", "6", "FLUSHDB"]])
+        self.assertIn("No room", self.create(**{**form, "title": "CTF 10"})[1])
+        self.assertEqual(control.vacant([1, 2, 3], [2], [1, 3, 1]), 3)
+        self.assertEqual(control.vacant([1, 2, 3], [], [1, 3]), 2)
+
+    def test_foreign_folders_are_not_servers(self):
+        self.folders()
+        good = dict(port=27966, mode="ffa", title="A", database=6)
+        for name, data in (("ffa-27966", {**good, "port": 6379}), ("ffa-27967", good), ("ffa-27968", {**good, "mode": "../ffa"}),
+                           ("ffa-27969", {**good, "mode": []}), ("ffa-27970", []), ("ffa-27971", {**good, "port": "27971"})):
+            (self.project / "instances" / name).mkdir()
+            (self.project / "instances" / name / "instance.json").write_text(json.dumps(data))
+        self.assertEqual(control.instances(), {})
+
+    def test_memory(self):
+        folder = self.root / "meminfo"
+        with patch.object(control, "Path", lambda path: folder):
+            for megabytes, enough in ((control.MEMORY, True), (control.MEMORY - 1, False)):
+                folder.write_text(f"MemTotal:  868000 kB\nMemAvailable:   {megabytes * 1024} kB\n")
+                if enough:
+                    ENOUGH_MEMORY()
+                else:
+                    self.assertRaisesRegex(control.DockerError, "Not enough memory", ENOUGH_MEMORY)
+
     def test_bad_settings_are_refused(self):
-        origin, target, _ = self.folders()
+        origin = self.folders()
         origin.write_text('set sv_hostname "FFA"\n')
         good = {**self.FORM, **self.NEW}
         for change in (dict(name=""), dict(name=" "), dict(name='a"; quit'), dict(name="a;b"), dict(name="a\\b"), dict(name="a\nset x 1"),
@@ -169,22 +256,24 @@ class ControlTests(unittest.TestCase):
                        dict(slots=1), dict(slots=65), dict(join=None), dict(join="with space"), dict(join='"'), dict(join="a" * 33),
                        dict(rcon="short"), dict(rcon="a" * 65), dict(stats="quote\"quote"), dict(private="\u043f\u0430\u0440\u043e\u043b\u044c\u043f\u0430\u0440\u043e\u043b\u044c"),
                        dict(private="new\nlines-here"), dict(source=6379), dict(source="27960"), dict(source=[27960]), dict(source="../ffa"),
-                       dict(exec="x")):
-            self.assertTrue(self.create(27964, **{**good, **change}), change)
+                       dict(exec="x"), dict(mode="../ffa"), dict(mode=None), dict(mode=[]), dict(title=""), dict(title=" "), dict(title="a" * 25),
+                       dict(title='"'), dict(title=5), dict(title="a\nb")):
+            self.assertTrue(self.create(**{**good, **change})[1], change)
         partial = dict(good)
         del partial["stats"]
-        self.assertTrue(self.create(27964, **partial))
-        self.assertFalse(target.exists())
+        self.assertTrue(self.create(**partial)[1])
+        self.assertEqual(list((self.project / "instances").glob("*-*")), [])
         self.assertEqual((self.calls, self.commands), ([], []))
         # Passwords stay out of the log and the snapshot.
-        self.control.request(f"create 27964 {json.dumps(good)}".encode())
+        self.assertIsNone(self.create(**good)[1])
         self.assertNotIn("rcon-password", json.dumps(self.snapshot()))
 
     def test_unknown_requests_are_ignored(self):
         self.assertEqual(self.ask(b"", b"\xff", b"stop", b"stop redis", b"stop 6379", b"stop 27960 27961", b"stop  27960",
                                   b"stop 27960\n", b"kill 27960", b"STOP 27960", b"start ../27960", b"restart 027960",
-                                  b"start 27963 27960", b"start 27963 {}", b"start 27963 ", b"create 27963", b"create 27963 ",
-                                  b"create 27963 5", b"create 27963 []", b"create 27963 {", b"create 6379 {}", b"create {}"), [])
+                                  b"start 27963 27960", b"start 27963 {}", b"start 27963 ", b"create", b"create ",
+                                  b"create 5", b"create []", b"create {", b"create 27963 {}", b"delete 27966", b"start 27966"), [])
+        self.assertIsNone(self.control.created)
         self.assertEqual((self.calls, self.commands), ([], []))
 
     def test_busy_server_takes_no_second_request(self):
@@ -198,8 +287,7 @@ class ControlTests(unittest.TestCase):
 
     def test_snapshot(self):
         data = self.snapshot()
-        self.assertEqual(data["states"], {"27960": "running", "27961": "missing", "27962": "exited", "27963": "missing",
-                                          "27964": "missing", "27965": "missing"})
+        self.assertEqual(data["states"], {"27960": "running", "27962": "exited"})
         self.assertEqual(set(data["settings"].values()), {False})
         (self.project / "servers/ffa").mkdir(parents=True)
         (self.project / "servers/ffa/secret.cfg").touch()
@@ -221,14 +309,15 @@ class ControlTests(unittest.TestCase):
             port = re.search(r"NET_PORT=(\d+)", block)
             if port:
                 found[int(port[1])] = re.match(r"  (\w+):", block)[1]
-        self.assertEqual(control.SERVERS, found)
+        self.assertEqual(control.STANDARD, found)
+        self.assertEqual({path.name for path in (ROOT / "servers").iterdir()}, set(control.MODES))
         sys.path.insert(0, str(ROOT / "monitor"))
         self.addCleanup(sys.path.remove, str(ROOT / "monitor"))
         import monitor
-        self.assertEqual(control.MODES, monitor.SERVERS)
+        self.assertEqual({port: control.MODES[name] for port, name in found.items()}, monitor.SERVERS)
         # Every published port is behind the country filter, in both places that name the range.
-        first, last = min(found), max(found)
-        self.assertEqual(sorted(found), list(range(first, last + 1)))
+        first, last = control.PORTS[0], control.PORTS[-1]
+        self.assertLessEqual(found.keys(), set(control.PORTS))
         self.assertIn(f'GEOBLOCK_PORTS="{first}:{last} {first + 1000}:{last + 1000}"',
                       (ROOT / "geoblock/geoblock.conf").read_text(encoding="utf-8"))
         self.assertIn(f"--dport {first}:{last} ", (ROOT / "geoblock/geoblock.sh").read_text(encoding="utf-8"))
@@ -237,6 +326,8 @@ class ControlTests(unittest.TestCase):
             bases.add(re.search(r'qlx_redisDatabase "(\d+)"', (ROOT / "servers" / name / "server.cfg").read_text(encoding="utf-8"))[1])
             self.assertIn(f"\nservers/{name}/secret.cfg\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))
         self.assertEqual(len(bases), len(found))
+        self.assertFalse(set(map(int, bases)) & set(control.DATABASES))
+        self.assertIn("\ninstances/\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))
 
     def test_group_of_the_panel(self):
         self.assertEqual(control.monitor_gid(), 1000)

@@ -25,6 +25,7 @@ from health import RETENTION, Health, departures, losses, marks, memory, timelin
 import history
 from notify import Alerts, Connection, GameNotice, Messages
 
+# The servers of compose.yml, until the control service tells which ones there are.
 SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM", 27964: "CTF", 27965: "CA"}
 ROOT = Path(__file__).parent
 PLAYERS = Path("/run/ql-players")
@@ -218,6 +219,15 @@ class Monitor:
         self.unbans = {}
         self.filter = None
         self.actions = []
+        # {port: name} of the servers there are, and of all there have been, for the history.
+        self.roster_path = detector.archive.with_name("servers.json")
+        try:
+            known = [{int(port): str(name) for port, name in names.items()} for names in read(self.roster_path)]
+            self.listed, self.names = known
+        except (TypeError, ValueError, AttributeError):
+            self.listed, self.names = SERVERS, SERVERS
+        # What the control service offers for a new server and what became of the last one.
+        self.offer = None
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -315,11 +325,15 @@ class Monitor:
         """{port: state, request in progress, last result} from control/control.py, if it runs."""
         data = read(CONTROL / "servers.json")
         if not fresh(data, now, 10):
-            self.actions = []
+            self.actions, self.offer = [], None
             return {}
         self.actions = data["log"]
+        self.offer = dict(data["new"], created=data["created"]) if "new" in data else None
+        known = {server["port"]: server for server in data.get("servers", ())}
+        if "servers" in data:
+            self.enlist({port: server["title"] for port, server in known.items()})
         result = {}
-        for port in SERVERS:
+        for port in self.listed:
             state, busy = data["states"].get(str(port)), data["busy"].get(str(port))
             if data["states"] and not state:
                 # The service is older than the panel and does not know this server.
@@ -331,20 +345,37 @@ class Monitor:
             result[port] = dict(state=state, busy=busy and busy[0], last=last, stopped=stopped, expected=expected,
                                 # Whether it has a secret.cfg, None if the service does not tell.
                                 settings=data.get("settings", {}).get(str(port)),
-                                # What to offer in the form for a server without one.
-                                form=data.get("forms", {}).get(str(port)),
+                                deletable=known.get(port, {}).get("deletable", False),
                                 since=last["end"] if last and not last["error"] else 0)
         return result
 
+    def enlist(self, listed):
+        """Remember the servers: the panel shows them without the control service too."""
+        names = {**self.names, **listed}
+        if (listed, names) == (self.listed, self.names):
+            return
+        self.listed, self.names = listed, names
+        temp = self.roster_path.with_suffix(".tmp")
+        try:
+            temp.write_text(json.dumps([listed, names]), encoding="utf-8")
+            temp.replace(self.roster_path)
+        except OSError:
+            logging.exception("Cannot store the list of servers")
+
     def command(self, text):
-        """Ask the control service to start, stop or restart a server, or to create one with
+        """Ask the control service to start, stop, restart or delete a server, or to create one with
         the settings from the form. The service checks them. They hold passwords, never log them."""
-        request = re.fullmatch(r"(?:start|stop|restart) ([0-9]{5})|create ([0-9]{5}) (\{.*\})", text)
-        port = int(request[1] or request[2]) if request else None
-        if port not in SERVERS or request[3] and not isinstance(json.loads(request[3]), dict):
+        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|create (\{.*\})", text)
+        if not request or request[3] and not isinstance(json.loads(request[3]), dict):
             raise ValueError("Unknown request")
-        control = self.control(time.time()).get(port)
-        if not control or control["busy"] or request[3] and not control["form"]:
+        with self.lock:
+            control = self.control(time.time())
+            if request[3]:
+                able = self.offer
+            else:
+                server = control.get(int(request[2]))
+                able = server and not server["busy"] and (request[1] != "delete" or server["deletable"])
+        if not able:
             return False
         send(CONTROL / "control.sock", text)
         return True
@@ -371,10 +402,14 @@ class Monitor:
     def servers(self, now, sources):
         result = []
         control = self.control(now)
-        for port, name in SERVERS.items():
+        # A game that reports is shown even if nobody has told about it.
+        games = {int(path.stem): read(path) for path in PLAYERS.glob("[0-9]*.json") if path.stem.isdecimal()}
+        others = {port: self.names.get(port, str(port)) for port, data in games.items()
+                  if not control and port not in self.listed and fresh(data, now, 10)}
+        for port, name in sorted({**self.listed, **others}.items()):
             row = dict(name=name, port=port, online=False, control=control.get(port))
             result.append(row)
-            data = read(PLAYERS / f"{port}.json")
+            data = games.get(port)
             # The last snapshot of a stopped or restarted server stays fresh for some seconds.
             if not fresh(data, now, 10) or row["control"] and (
                     row["control"]["stopped"] or data["time"] < row["control"]["since"]):
@@ -664,7 +699,7 @@ class Monitor:
             series = d.current["series"]
             current = [dict(d.current, active=True, series=dict(series, points=list(series["points"])))]
         self.incidents = current + list(d.events)
-        return dict(time=now, servers=servers, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, names=self.names, new=self.offer, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=brief(d.current) if d.current else None,
                     last_attack=brief(d.events[0]) if d.events and 0 <= now - d.events[0]["end"] < 86400 else None,
                     telegram=bool(self.telegram),

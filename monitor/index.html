@@ -42,7 +42,7 @@
     <div>Отброшено<strong id="drop">—</strong><span id="dropPps"></span></div>
   </section>
   <div id="cards" aria-label="Серверы">
-    <button class="card" id="cardAdd" title="Незапущенные серверы" aria-haspopup="dialog" hidden><b>+</b><span id="cardAddCount"></span></button>
+    <button class="card" id="cardAdd" title="Запустить или создать сервер" aria-haspopup="dialog" hidden><b>+</b><span id="cardAddCount"></span></button>
   </div>
   <div class="grid">
     <section class="chart" id="charts">
@@ -403,15 +403,18 @@
   </div>
   <p id="launchNote"></p>
   <div id="launchRows"></div>
+  <div class="actions"><button id="launchNew">Новый сервер</button></div>
 </dialog>
 <dialog id="create" class="settings" aria-labelledby="createTitle">
   <div class="player-title">
-    <h2 id="createTitle"></h2>
+    <h2 id="createTitle">Новый сервер</h2>
     <button id="createClose" aria-label="Закрыть" title="Закрыть">✕</button>
   </div>
   <form id="createForm" novalidate autocomplete="off">
     <div class="fields">
-      <label class="whole"><span>Взять за основу настройки</span><select id="createSource"></select></label>
+      <label><span>Режим</span><select id="createMode"></select></label>
+      <label><span>Взять за основу настройки</span><select id="createSource"></select></label>
+      <label class="whole"><span>Название в панели</span><input id="create-title" maxlength="24"><small>Короткое, видно только вам</small></label>
       <label class="whole"><span>Название в списке серверов</span><input id="create-name" maxlength="64"><small></small></label>
       <label><span>Надпись при загрузке карты</span><input id="create-top" maxlength="64"><small>Первая строка, цвета ^1…^7</small></label>
       <label><span>Вторая строка надписи</span><input id="create-bottom" maxlength="64"><small>Например, город сервера</small></label>

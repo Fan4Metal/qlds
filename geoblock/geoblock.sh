@@ -223,7 +223,7 @@ set_rules() { # family
                 return 0
             }
             for range in $GEOBLOCK_PORTS; do
-                iptables -I "$CHAIN" 1 -p udp --dport 27960:27965 \
+                iptables -I "$CHAIN" 1 -p udp --dport 27960:27975 \
                     -m conntrack --ctdir ORIGINAL --ctorigdstport "$range" \
                     -m set ! --match-set "$set" src \
                     -m limit --limit 4/second --limit-burst 8 \

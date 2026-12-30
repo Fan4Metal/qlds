@@ -8,6 +8,8 @@ servers/ctf/secret.cfg
 servers/ca/secret.cfg
 access.txt
 geoblock/allow.txt
+# Servers made in the panel.
+instances/
 
 # --- Steam Workshop content --------------------------------------------------
 # The server downloads Workshop items (IDs in workshop.txt) at startup into the

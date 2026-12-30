@@ -577,7 +577,7 @@ class MonitorTests(unittest.TestCase):
         folder.mkdir()
         messages = []
         self.panel.alerts = notify.Alerts(messages.append)
-        def publish(offset, state="running", busy=None, log=(), players=2, game=None, service=True, forms=None):
+        def publish(offset, state="running", busy=None, log=(), players=2, game=None, service=True, **more):
             """`game` is the time of the last snapshot of the game, now by default."""
             game = offset if game is None else game
             (self.root / "27960.json").write_text(json.dumps(dict(
@@ -585,7 +585,7 @@ class MonitorTests(unittest.TestCase):
                                                        team="free", ping=9) for i in range(players)])))
             if service:
                 (folder / "servers.json").write_text(json.dumps(dict(
-                    time=t+offset, states={"27960": state, "27961": "missing"}, busy={"27960": busy} if busy else {}, forms=forms or {},
+                    time=t+offset, states={"27960": state, "27961": "missing"}, busy={"27960": busy} if busy else {}, **more,
                     log=[dict(id=i, time=t+at, end=t+at+1, port=27960, action=action, error=error)
                          for i, (at, action, error) in enumerate(log)])))
             self.panel.status = self.panel.collect(t+offset)
@@ -613,26 +613,43 @@ class MonitorTests(unittest.TestCase):
             for refused in (dict(HTTP_AUTHORIZATION=""), dict(REQUEST_METHOD="GET"), dict(HTTP_X_PANEL="filter"),
                             dict(HTTP_SEC_FETCH_SITE="cross-site")):
                 self.assertIn(post("stop 27960", **refused), ("401", "403"), refused)
-            for body in ("", "stop", "stop 6379", "stop 27966", "kill 27960", "stop 27960 27961", "stop 27960\n",
-                         "start 27961 27960", "create 27961", "create 27961 ", "create 27961 []", "create 27961 {", "create 6379 {}",
-                         'create 27961 {"name":"' + "a" * 5000 + '"}'):
+            for body in ("", "stop", "stop 6379", "kill 27960", "stop 27960 27961", "stop 27960\n",
+                         "start 27961 27960", "create", "create ", "create []", "create {", "create 27961 {}", "delete", "delete 27961 {}",
+                         'create {"name":"' + "a" * 5000 + '"}'):
                 self.assertEqual(post(body), "400", body)
             self.assertEqual(sent, [])
             self.assertEqual((post("stop 27960"), post("start 27961")), ("204", "204"))
             self.assertEqual(sent, [("control.sock", "stop 27960"), ("control.sock", "start 27961")])
             # The form of a new server goes to a service that has offered one.
-            form = 'create 27961 {"name":"\u2605 Instagib","rcon":"example-secret"}'
+            form = 'create {"mode":"ffa","name":"\u2605 Instagib","rcon":"example-secret"}'
             self.assertEqual(post(form), "404")
-            offer = dict(slots=24, sources={"27960": dict(name="Instagib")})
-            publish(3, forms={"27961": offer})
-            self.assertEqual({s["port"]: s["control"]["form"] for s in self.panel.status["servers"] if s["control"]},
-                             {27960: None, 27961: offer})
-            self.assertEqual((post(form), sent.pop()), ("204", ("control.sock", form)))
-            publish(3)
             # An older service does not know the new servers and tells nothing about the settings.
-            self.assertEqual(post("start 27965"), "404")
+            self.assertEqual((post("start 27965"), post("start 27966")), ("404", "404"))
             servers = {s["port"]: s["control"] for s in self.panel.status["servers"]}
             self.assertEqual((servers[27965], servers[27961]["settings"]), (None, None))
+            made = [dict(port=27960, title="FFA", mode="ffa", deletable=False), dict(port=27966, title="Night FFA", mode="ffa", deletable=True)]
+            offer = dict(modes=[dict(id="ffa", title="FFA", slots=24)], sources={})
+            publish(3, servers=made, new=offer, created=None)
+            self.assertEqual([(s["port"], s["name"]) for s in self.panel.status["servers"]], [(27960, "FFA"), (27966, "Night FFA")])
+            self.assertEqual(self.panel.status["new"], dict(offer, created=None))
+            self.assertEqual((post(form), sent.pop()), ("204", ("control.sock", form)))
+            self.assertEqual((post("delete 27960"), post("start 27961")), ("404", "404"))
+            self.assertEqual(post("delete 27966"), "404")    # The service has not told its state.
+            data = json.loads((folder / "servers.json").read_text())
+            data["states"]["27966"] = "exited"
+            (folder / "servers.json").write_text(json.dumps(data))
+            self.assertEqual((post("delete 27966"), sent.pop()), ("204", ("control.sock", "delete 27966")))
+            # The list outlives the service and a restart of the panel, the names outlive the servers.
+            publish(3, servers=made[1:], new=offer, created=None)
+            (folder / "servers.json").unlink()
+            again = monitor.Monitor("eth0", monitor.Detector(20, 20000, self.root / "events.json"))
+            self.assertEqual((again.listed, again.names[27960], again.names[27966]), ({27966: "Night FFA"}, "FFA", "Night FFA"))
+            # A game that reports is shown even if nobody has told about it.
+            rows = again.servers(t+3, {})
+            self.assertEqual([(s["port"], s["name"], s["online"]) for s in rows], [(27960, "FFA", True), (27966, "Night FFA", False)])
+            again.roster_path.write_text("[1]")
+            self.assertEqual(monitor.Monitor("eth0", monitor.Detector(20, 20000, self.root / "events.json")).listed, monitor.SERVERS)
+            self.panel.enlist(monitor.SERVERS)
             publish(3, busy=["stop", t+3])
             self.assertEqual(post("restart 27960"), "404")
 

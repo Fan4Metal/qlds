@@ -31,6 +31,7 @@ servers), or `all` (every server). Which ones start by default is set by
   - [Running the servers](#running-the-servers)
 - [Configuration layout](#configuration-layout)
 - [Secrets & personal data](#secrets--personal-data)
+- [Servers made in the panel](#servers-made-in-the-panel)
 - [Ports](#ports)
 - [Geo-blocking (host firewall)](#geo-blocking-host-firewall)
 - [Maps & Steam Workshop](#maps--steam-workshop)
@@ -185,6 +186,24 @@ browser.
 
 Find your SteamID64 at [steamid.io](https://steamid.io/).
 
+## Servers made in the panel
+
+The [monitoring panel](monitor/README.md#управление-серверами) can make servers itself, any
+number of the same mode. Each of them is a folder `instances/<mode>-<port>`, which is
+git-ignored. The mode, the maps and the plugins are shared with `servers/<mode>`, so updates
+of the project reach them too.
+
+The control service describes these servers in `instances/compose.json`. For plain
+`docker compose` to see them, add the file and the profile to `.env` once:
+
+```dotenv
+COMPOSE_FILE=compose.yml:instances/compose.json
+COMPOSE_PROFILES=ffa,instances
+```
+
+The panel works without it, but `docker compose up -d` does not update the image of these
+servers and `docker compose down` does not stop them.
+
 ## Ports
 
 | Server | Port | Proto | Purpose |
@@ -214,7 +233,7 @@ ports.
 ## Geo-blocking (host firewall)
 
 [geoblock/geoblock.sh](geoblock/geoblock.sh) drops traffic to the servers' ports
-(game, stats and rcon: `27960-27965`, `28960-28965`, UDP and TCP) from every
+(game, stats and rcon: `27960-27975`, `28960-28975`, UDP and TCP) from every
 address outside the allowed countries — Europe, Russia included, by default. It
 runs on the Linux host (VPS), not in a container, and needs `ipset`, `iptables`
 and `curl` (`apt install ipset iptables curl`).
@@ -482,7 +501,9 @@ docker compose --profile all rm -f       # drops stopped containers with the old
 ```
 
 With [server control](monitor/README.md) installed, repeat
-`sudo python3 control/control.py install`.
+`sudo python3 control/control.py install`. For
+[servers made in the panel](#servers-made-in-the-panel) do it before `docker compose up -d`:
+the service puts the new tag into their description.
 
 To roll back, put the previous tag back in `x-ql-image` and run the same
 commands: old versions stay in GHCR.
