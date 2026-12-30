@@ -962,6 +962,30 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual([(e["start"], e["interrupted"]) for e in d.events], [(1999, True), (999, False)])
         self.assertEqual(d.current["start"], 2099)
 
+    def test_large_files_are_read_whole(self):
+        # A hundred attacks with the longest course.
+        points = [[i, 1000.12, 1249.99, 130000.0, 130991.0] for i in range(monitor.POINTS)]
+        events = [dict(start=i, end=i + 600, confirmed=True, series=dict(step=4, points=points)) for i in range(100, 0, -1)]
+        self.archive.write_text(json.dumps(events))
+        self.assertGreater(self.archive.stat().st_size, 10**6)
+        self.assertEqual(list(monitor.Detector(20, 20000, self.archive).events), events)
+        # As many bans as the filter names at most.
+        ips = [f"203.100.{100 + i // 250}.{i % 250}" for i in range(10000)]
+        (self.root / "eth0.json").write_text(json.dumps(dict(sample(time.time()), bans=len(ips), banned_ips=ips)))
+        self.assertEqual(self.panel.collect(time.time())["xdp"]["origins"]["total"], 10000)
+
+    def test_unreadable_archive_is_kept(self):
+        for damaged in ('[{"start": 1', '{}'):
+            self.archive.write_text(damaged)
+            with self.assertLogs(level="ERROR"):
+                d = monitor.Detector(20, 20000, self.archive)
+            self.assertEqual(len(d.events), 0)
+            for i in range(3):
+                d.add(sample(1000 + i))
+            d.finish()
+            self.assertEqual(len(json.loads(self.archive.read_text())), 1)
+            self.assertEqual(self.archive.with_suffix(".damaged").read_text(), damaged)
+
     def test_packets_dropped_by_size(self):
         d = monitor.Detector(20, 20000, self.archive)
         for i in range(3):

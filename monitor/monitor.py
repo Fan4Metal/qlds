@@ -37,10 +37,12 @@ QLSTATS = "https://qlstats.net/elo/"
 STARTUP = 120
 
 
-def read(path):
+def read(path, limit=1 << 19):
+    """The content of a JSON file, None if there is none or it is longer than the limit.
+    The largest one of others is the snapshot of the filter with 10000 banned addresses."""
     try:
         with path.open("rb") as f:
-            return json.loads(f.read(131072))
+            return json.loads(f.read(limit))
     except (OSError, ValueError):
         return None
 
@@ -107,7 +109,16 @@ class Detector:
         if not all(math.isfinite(x) and x > 0 for x in (mbps, pps)):
             raise ValueError("Both alert thresholds must be positive")
         self.mbps, self.pps, self.archive = mbps, pps, archive
-        self.events = deque(read(archive) or [], maxlen=100)
+        # A hundred long attacks take a few megabytes.
+        events = read(archive, 1 << 25)
+        if not isinstance(events, list):
+            events = []
+            if archive.exists():
+                # The next attack would overwrite it.
+                kept = archive.with_suffix(".damaged")
+                logging.error("Cannot read the incidents, the file is kept as %s", kept)
+                archive.replace(kept)
+        self.events = deque(events, maxlen=100)
         # An attack that goes on while the panel restarts is still the same one.
         self.draft = archive.with_name("attack.json")
         self.drafted = 0
