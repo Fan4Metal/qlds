@@ -61,18 +61,8 @@
     const middle = side => (side[0]+side.at(-1))/2, size = side => side.at(-1)-side[0];
     view(Math.min(10, .82/size(u), .8*tall()/size(v)), [middle(u),middle(v)], name);
   }
-  // Rare visits from the other end of the world would leave everybody else in one spot.
-  function regulars() {
-    const cities = report?.cities || [], total = cities.reduce((sum,c) => sum+c[5],0);
-    let sum = 0;
-    return cities.filter(c => {
-      const needed = sum < total*.97;
-      sum += c[5];
-      return needed;
-    });
-  }
   function go(name) {
-    if (name === "players") fit(regulars(), name);
+    if (name === "players") fit(report?.cities || [], name);
     else if (name === "europe") view(360/84, project(53,28), name);
     else view(1, [.5,.5], name);
   }
@@ -446,8 +436,8 @@
       uniquePlayers();
       rank();
       lists();
-      // Later updates of the same period leave the map where it is.
-      if (drawn !== period && preset) go(preset);
+      // Later updates of the same period leave the map where it is, but show a new city.
+      if (preset && (drawn !== period || preset === "players")) go(preset);
       else paint();
       drawn = period;
       document.dispatchEvent(new CustomEvent("report", {detail:data}));
