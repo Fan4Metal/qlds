@@ -26,6 +26,7 @@ servers), or `all` (every server). Which ones start by default is set by
 
 ## Contents
 
+- [One-script installation](#one-script-installation)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
   - [Running the servers](#running-the-servers)
@@ -49,6 +50,42 @@ servers), or `all` (every server). Which ones start by default is set by
   - [Building locally](#building-locally)
 - [Monitoring (optional)](#monitoring-optional)
 - [License / credits](#license--credits)
+
+## One-script installation
+
+For a clean VPS with Ubuntu 24.04+ or Debian 12+, x86_64, 1 GB of memory and 6 GB of free
+disk space:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Fan4Metal/qlds/master/install.sh -o install.sh
+sudo bash install.sh
+```
+
+It asks for your SteamID64 and whether you want the filter and the geo-block, then installs:
+
+- Docker, if there is none;
+- the project in `/opt/qlds`, with the images and the maps;
+- the [panel](monitor/README.md) and the service that controls the servers;
+- the [XDP filter](https://github.com/Fan4Metal/xdp-rate-limit-smart) against floods. If the
+  connection breaks with it, it is switched off again.
+
+At the end it prints the command for the SSH tunnel, the address of the panel and the
+password. The servers are made there, with the button "Create a server".
+
+| Command | What it does |
+|---------|--------------|
+| `sudo bash /opt/qlds/install.sh --info` | How to open the panel, once more |
+| `sudo bash /opt/qlds/install.sh --update` | New version. Running games are left alone |
+| `sudo bash /opt/qlds/install.sh --uninstall` | Removes it all, asks about the data separately |
+
+- A second run goes on where the first one stopped and overwrites no settings or passwords.
+- Without questions: `sudo bash install.sh --yes --owner 7656119XXXXXXXXXX`, with `--no-filter`
+  or `--geoblock` if you like. The log is `/var/log/qlds-install.log`.
+- On Ubuntu 22.04 the panel works, but the filter does not: its libbpf is too old.
+- Containers (OpenVZ, LXC) do not fit, a virtual machine (KVM) does.
+- Your address is put on the whitelist of the filter during the installation.
+
+The rest of this page is about the installation by hand and all the settings.
 
 ## Requirements
 
