@@ -17,6 +17,7 @@
   <script defer src="/telegram.js"></script>
   <script defer src="/create.js"></script>
   <script defer src="/edit.js"></script>
+  <script defer src="/rules.js"></script>
   <script defer src="/geoblock.js"></script>
   <script defer src="/say.js"></script>
   <script defer src="/plan.js"></script>
@@ -458,7 +459,7 @@
   </div>
   <form id="editForm" novalidate autocomplete="off">
     <div id="editBody">
-      <div class="switch" id="editTabs" role="group" aria-label="Раздел"><button type="button" value="main">Основное</button><button type="button" value="maps" id="editMapsTab"></button></div>
+      <div class="switch" id="editTabs" role="group" aria-label="Раздел"><button type="button" value="main">Основное</button><button type="button" value="maps" id="editMapsTab"></button><button type="button" value="rules" id="editRulesTab"></button><button type="button" value="plugins" id="editPluginsTab"></button></div>
       <div id="editMain">
         <div class="fields">
           <label class="whole"><span>Название в панели</span><input id="edit-title" maxlength="24"><small>Короткое, видно только вам</small></label>
@@ -498,6 +499,17 @@
         <div class="fields"><label class="whole"><span>Добавить</span><input id="editItem" maxlength="200" spellcheck="false" autocapitalize="off" placeholder="Ссылка на страницу карты или её ID"><small></small></label></div>
         <div class="actions"><button type="button" id="editLoad">Загрузить</button><span id="editLoadNote" role="status"></span></div>
         <p>Игроки скачают карту сами при входе на сервер.</p>
+      </div>
+      <div id="editRules">
+        <p>Пустое поле — как в режиме. Лимиты времени, фрагов и раундов задаёт сам режим игры.</p>
+        <div id="ruleGroups"></div>
+        <h3>За что можно голосовать</h3>
+        <div class="checks" id="ruleVotes"></div>
+      </div>
+      <div id="editPlugins">
+        <div class="small-buttons"><button type="button" id="pluginDefault">Как в режиме</button></div>
+        <div id="pluginRows" role="group" aria-label="Плагины"></div>
+        <p id="pluginNote"></p>
       </div>
     </div>
     <p id="editSaved">Сохранено. Новые настройки вступят в силу после перезапуска. <button type="button" id="editRestart">Перезапустить…</button></p>

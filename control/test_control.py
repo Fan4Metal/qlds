@@ -14,6 +14,7 @@ import zipfile
 
 import control
 import geoblock
+import rules
 
 ROOT = Path(__file__).resolve().parents[1]
 ENOUGH_MEMORY = control.enough_memory
@@ -285,7 +286,7 @@ class ControlTests(unittest.TestCase):
         data = self.snapshot()
         self.assertEqual(data["current"]["27960"], dict(
             name="Old name", top="", bottom="", tags="", title="FFA", mode="ffa", owner="76561198000000001", slots=16, playing=0,
-            locked=True, start="", own_maps=False, items=[], maps=control.current(control.servers()[27960])["maps"]))
+            locked=True, start="", own_maps=False, items=[], **{key: control.current(control.servers()[27960])[key] for key in ("maps", "rules", "plugins")}))
         self.assertIn("campgrounds", data["current"]["27960"]["maps"])
         self.assertNotIn("closed", json.dumps(data))
         self.assertEqual(data["changed"], [27960])
@@ -320,6 +321,59 @@ class ControlTests(unittest.TestCase):
         self.assertIn("missing", self.change(27963, **self.form()))
         self.assertEqual(path.read_bytes(), written)
         self.assertEqual(self.ask(b"settings", b"settings 27960", b"settings 27960 []", b"settings 6379 {}", b"settings 27960 {"), [])
+
+    def test_rules(self):
+        path = self.folders()
+        for mode in ("ffa", "duel"):
+            with (self.project / f"servers/{mode}/autoexec.cfg").open("a") as file:
+                file.write('set sv_warmupReadyPercentage "0.33"\nset g_voteFlags "30568"\n')
+        (self.project / "servers/duel/secret.cfg").touch()
+        (self.project / "minqlx-plugins").mkdir()
+        for plugin in (ROOT / "minqlx-plugins").glob("*.py"):
+            (self.project / "minqlx-plugins" / plugin.name).touch()
+        text = 'set sv_hostname "FFA"\nset qlx_owner "76561198000000001"\nset g_warmupDelay "20" // longer\n'
+        path.write_text(text, newline="")
+        before = self.snapshot()["current"]["27960"]
+        self.assertEqual({key: before["rules"][key] for key in ("warmup", "ready", "weapon", "votes")},
+                         dict(warmup=[20, 15], ready=[None, 33], weapon=[None, 5], votes=[None, 30568]))
+        self.assertNotIn("weapon", self.snapshot()["current"]["27962"]["rules"])
+        self.assertIsNone(before["plugins"]["own"])
+        self.assertEqual(before["plugins"]["default"], before["plugins"]["all"])
+        # As in the mode: no line of its own.
+        self.assertIsNone(self.change(**self.form(rules=dict(warmup=None, ready=50, weapon=5, vote=0))))
+        self.assertEqual(path.read_text(), 'set sv_hostname "FFA"\nset qlx_owner "76561198000000001"\nset sv_warmupReadyPercentage "0.5"\nset g_allowVote "0"\n')
+        self.assertEqual(self.snapshot()["current"]["27960"]["rules"]["ready"], [50, 33])
+        few = ["ban", "essentials", "monitoring", "permission", "plugin_manager"]
+        self.assertIsNone(self.change(**self.form(plugins=few[::-1])))
+        self.assertEqual(control.get(path.read_text(), "qlx_plugins"), ", ".join(few))
+        self.assertEqual(self.snapshot()["current"]["27960"]["plugins"]["own"], few)
+        written = path.read_bytes()
+        for wrong in (dict(rules=[]), dict(rules=dict(fraglimit=5)), dict(rules=dict(timelimit=5)), dict(rules=dict(ready=0)), dict(rules=dict(ready="50")),
+                      dict(rules=dict(vote=True)), dict(plugins="ban"), dict(plugins=few[1:4]), dict(plugins=[*few, "nosuch"]), dict(plugins=[*few, 'a"; quit'])):
+            self.assertTrue(self.change(**self.form(**wrong)), wrong)
+        self.assertEqual(path.read_bytes(), written)
+        self.assertIsNone(self.change(**self.form(plugins=None)))
+        self.assertIsNone(control.get(path.read_text(), "qlx_plugins"))
+        # Another mode takes none of it.
+        path.write_text(text + 'set serverstartup "map asylum ffa"\nset teamsize "18"\nset g_weaponrespawn "2"\n', newline="")
+        self.create(**self.FORM)
+        made = (self.project / "instances/ctf-27961/secret.cfg").read_text(encoding="utf-8")
+        self.assertEqual([control.get(made, cvar) for cvar in ("g_warmupDelay", "serverstartup", "teamsize", "g_weaponrespawn")], [None] * 4)
+
+    def test_rules_match_the_project(self):
+        script = (ROOT / "monitor/rules.js").read_text(encoding="utf-8")
+        for mode in control.MODES:
+            config = (ROOT / "servers" / mode / "autoexec.cfg").read_text(encoding="utf-8")
+            factories = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "servers" / mode).glob("*.factories"))
+            told = rules.current(mode, None, config, ROOT / "minqlx-plugins", control.get)
+            for key, rule in rules.of_mode(mode).items():
+                # The factory would be stronger.
+                self.assertNotIn(f'"{rule.cvar}"'.lower(), factories.lower())
+                self.assertIn(f'["{key}", tr' if key != "votes" else "g_voteFlags", script)
+            self.assertEqual((told["rules"]["ready"], told["rules"]["vote"]), ([None, 33], [None, 1]))
+            self.assertTrue(set(rules.NEEDED) <= set(told["plugins"]["default"]) <= set(told["plugins"]["all"]), mode)
+        self.assertEqual(sorted(re.findall(r"^  (\w+):tr\(", script, re.M)), rules.available(ROOT / "minqlx-plugins"))
+        self.assertIn(f"const NEEDED = {json.dumps(list(rules.NEEDED))};", script)
 
     def test_changed_name_in_the_panel(self):
         self.folders()

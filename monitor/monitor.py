@@ -865,6 +865,7 @@ def application(monitor, password):
         ("/create.js", "create.js", "text/javascript"),
         ("/plan.js", "plan.js", "text/javascript"),
         ("/edit.js", "edit.js", "text/javascript"),
+        ("/rules.js", "rules.js", "text/javascript"),
         ("/geoblock.js", "geoblock.js", "text/javascript"),
         ("/say.js", "say.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}

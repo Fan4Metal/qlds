@@ -46,6 +46,7 @@ from urllib.request import urlopen
 import zipfile
 
 from geoblock import Geoblock
+import rules
 
 # Game port: service in compose.yml, written by hand.
 STANDARD = {27960: "ffa", 27961: "instagib_ffa_pql", 27962: "duel", 27963: "tdm", 27964: "ctf", 27965: "ca"}
@@ -229,6 +230,11 @@ def put(text, cvar, value):
     if not count:
         text += ("" if text.endswith("\n") or not text else "\n") + f'set {cvar} "{value}"\n'
     return text
+
+
+def cut(text, cvar):
+    """The config without a value of its own for this one."""
+    return re.sub(line(cvar).pattern + r"[^\r\n]*(\r?\n|\Z)", "", text, flags=re.M | re.I)
 
 
 def unnamed(name, mode):
@@ -442,7 +448,7 @@ def current(server):
     return dict(shown_texts(text), title=server.title, mode=server.mode, owner=get(text, "qlx_owner") or "",
                 slots=number(texts, "sv_maxClients", 16), playing=number(texts, PLAYING, 0),
                 locked=bool(get(text, "g_password")), start=startup([text])[0], maps=list(pool(maps)), own_maps=own,
-                items=own_items(server))
+                items=own_items(server), **rules.current(server.mode, text, texts[1], PROJECT / "minqlx-plugins", get))
 
 
 def write_file(path, data, like):
@@ -495,7 +501,7 @@ def change_settings(port, form):
     before = current(server)
     if before is None:
         raise DockerError(f"{server.folder}/secret.cfg is missing")
-    if not form.keys() <= {"title", "owner", "slots", "playing", "join", "maps", "start", *TEXTS, *PASSWORDS}:
+    if not form.keys() <= {"title", "owner", "slots", "playing", "join", "maps", "start", "rules", "plugins", *TEXTS, *PASSWORDS}:
         raise DockerError("Unknown settings in the request")
     check_values(form)
     if type(form.get("playing")) is not int or not 0 <= form["playing"] <= 64:
@@ -506,6 +512,7 @@ def change_settings(port, form):
         raise DockerError("g_password is not a text")
     for key in form.keys() & PASSWORDS.keys():
         check_password(form, key, PASSWORDS[key], 8, 64)
+    rules.check(form, before)
     title = form.get("title", server.title)
     if title != server.title:
         check_title(title)
@@ -535,6 +542,7 @@ def change_settings(port, form):
         text = put(text, "g_password", form["join"])
     for key in form.keys() & PASSWORDS.keys():
         text = put(text, PASSWORDS[key], form[key])
+    text = rules.change(text, form, before, put, cut)
     common = read_settings(PROJECT / FOLDER / server.mode / "autoexec.cfg") or ""
     factory = startup([common])[1] or server.mode
     if start != before["start"]:
@@ -705,6 +713,10 @@ def new_settings(target, form, database):
         raise DockerError(f"{origin.relative_to(PROJECT).as_posix()} is missing, there is nothing to copy")
     owner = origin.stat()
     text = origin.read_bytes().decode("utf-8", "surrogateescape")
+    if source and source.mode != form["mode"]:
+        # The first map of another mode names its factory, its rules do not fit either.
+        for cvar in (START, IDLE_MAP, PLAYING, *rules.CVARS):
+            text = cut(text, cvar)
     for key, cvar in TEXTS.items():
         value = form[key].strip()
         # Without a line of its own the server keeps the default.

@@ -1,6 +1,7 @@
 "use strict";
 /* The settings and the maps of a server that exists. The service on the host writes them down,
-   the game reads them at its next start. Uses the checks of create.js. */
+   the game reads them at its next start. Uses the checks of create.js, the rules and the
+   plugins are in rules.js. */
 const editView = $("edit");
 const EDIT_TEXTS = ["name", "top", "bottom", "tags"];
 const editInput = key => $("edit-" + key);
@@ -36,9 +37,11 @@ function editCheck() {
   show("editMapsTab", tr("Карты") + " · " + editMaps.size);
   $("editSave").disabled = wrong || !editMaps.size || !!editAsked;
   editItems();
-  if (wrong || !editMaps.size) return null;
+  const rules = rulesCheck();
+  if (!rules) $("editSave").disabled = true;
+  if (wrong || !editMaps.size || !rules) return null;
   const maps = sameMaps(editMaps, new Set(edited.maps)) ? {} : {maps:sameMaps(editMaps, modeMaps()) ? null : [...editMaps].sort()};
-  return {...Object.fromEntries(EDIT_TEXTS.map(key => [key, typed(key)])), owner:typed("owner"), slots:+typed("slots"), playing, ...maps,
+  return {...Object.fromEntries(EDIT_TEXTS.map(key => [key, typed(key)])), owner:typed("owner"), slots:+typed("slots"), playing, ...maps, ...rules,
     ...(edited.deletable ? {title:typed("title")} : {}), ...($("editStart").value !== edited.start ? {start:$("editStart").value} : {}),
     ...(join === "keep" ? {} : {join:join === "new" ? typed("join") : ""}),
     ...(own ? Object.fromEntries(CREATE_PASSWORDS.map(key => [key, typed(key)])) : {})};
@@ -145,6 +148,8 @@ function editFirst(value = $("editStart").value) {
 function editTab(name) {
   $("editMain").hidden = name !== "main";
   $("editMaps").hidden = name !== "maps";
+  $("editRules").hidden = name !== "rules";
+  $("editPlugins").hidden = name !== "plugins";
   for (const button of $("editTabs").children) button.setAttribute("aria-pressed", String(button.value === name));
 }
 
@@ -172,6 +177,7 @@ async function openEdit(s) {
   for (const key of CREATE_PASSWORDS) editInput(key).value = newPassword();
   $("editSearch").value = "";
   $("editFilter").value = "mode";
+  rulesFill(edited);
   editFirst(edited.start);
   editList();
   editTab("main");
