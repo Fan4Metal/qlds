@@ -15,7 +15,8 @@ and the exceptions, see geoblock.py. "upkeep {...}" makes a backup or puts a new
 project in place, see backup.py and update.py. "log {...}" writes the end of the log of a server
 or a saved one next to the socket, without passwords and addresses. "people {...}" does the same
 with the permissions and bans of the players and changes them, see people.py, and
-"whitelist {...}" with the whitelist of the XDP filter, see whitelist.py.
+"whitelist {...}" with the whitelist of the XDP filter, see whitelist.py. "shield {...}"
+installs that filter, see shield.py.
 
 When a server crashes, the end of its log is saved to crashes/ in the project: the log
 that Docker keeps is lost as soon as the container is created again.
@@ -54,6 +55,7 @@ from geoblock import Geoblock, outside
 import logs
 import people
 import rules
+from shield import Shield
 from update import Upkeep
 import whitelist
 
@@ -1243,6 +1245,7 @@ class Control:
         # The same of the last Workshop item, and the one that is being downloaded: {port, id, time}.
         self.loaded = self.loading = None
         self.geoblock = Geoblock(PROJECT, directory, gid, filter_paused)
+        self.shield = Shield(PROJECT, self.occupied, enough_memory, self.host_action)
         self.reading, self.asking = threading.Lock(), threading.Lock()
         self.upkeep = Upkeep(PROJECT, gid, lambda: dotenv("UPDATE_CHECK") != "0", self.occupied, self.host_action)
 
@@ -1252,7 +1255,7 @@ class Control:
         if action not in ("upkeep", "log") and self.upkeep.updating():
             # This service is about to restart, the work would be cut off.
             return
-        if action in ("create", "geoblock", "upkeep", "log", "people", "whitelist"):
+        if action in ("create", "geoblock", "upkeep", "log", "people", "whitelist", "shield"):
             try:
                 form = json.loads(rest)
             except ValueError:
@@ -1262,6 +1265,8 @@ class Control:
                     self.create(form)
                 elif action == "upkeep":
                     self.upkeep.request(form)
+                elif action == "shield":
+                    self.shield.request(form)
                 elif action in ("people", "whitelist"):
                     threading.Thread(target=getattr(self, action), args=(form,), daemon=True).start()
                 elif action == "log":
@@ -1289,7 +1294,7 @@ class Control:
         with self.lock:
             if self.busy:
                 return f"{next(iter(self.busy.values()))[0]} {next(iter(self.busy))}"
-            return "a download from the Workshop" if self.loading else "the geo-block" if self.geoblock.busy else None
+            return "a download from the Workshop" if self.loading else "the geo-block" if self.geoblock.busy else "the filter" if self.shield.busy else None
 
     def read_log(self, form):
         """The answer is too long for the snapshot, it gets a file of its own."""
@@ -1452,7 +1457,7 @@ class Control:
                             new=offer(listed), created=self.created, saved=self.saved, changed=late,
                             current={port: values for port, server in listed.items() for values in [current(server)] if values},
                             maps=known_maps(folder), loading=self.loading, loaded=self.loaded, geoblock=self.geoblock.state(),
-                            upkeep=self.upkeep.state(), crashes=crash_list(), people=True, whitelist=whitelist.CONFIG.is_file())
+                            upkeep=self.upkeep.state(), crashes=crash_list(), people=True, whitelist=whitelist.CONFIG.is_file(), shield=self.shield.state())
             self.write("servers", snapshot)
 
     def write(self, name, data):
@@ -1554,7 +1559,7 @@ WantedBy=multi-user.target
     subprocess.run(["systemctl", "enable", UNIT], check=True)
     # Also applies a new version of this file.
     subprocess.run(["systemctl", "restart", UNIT], check=True)
-    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers, set the geo-block and the whitelist of the filter, download a backup with the passwords and update the project.")
+    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers, set the geo-block and the whitelist of the filter, install the filter, download a backup with the passwords and update the project.")
 
 
 def uninstall():

@@ -273,7 +273,11 @@ summary { cursor: pointer; width: max-content; max-width: 100% }
 .protection a { color: var(--input); font-size: inherit }
 .side { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
 #trouble { flex: 1 }
-#filterOpen { display: block; width: 100%; margin-top: 12px; border: 1px solid #536375 }
+#shieldNote { margin: 8px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere }
+#shieldNote.warn { color: var(--warn) }
+#shieldInstall { background: #344f71 }
+#shieldInstall[hidden] { display: none }
+#shieldInstall:not([hidden]), #filterOpen:not([hidden]) { display: block; width: 100%; margin-top: 12px; border: 1px solid #536375 }
 .protection b.warn { color: var(--warn) }
 #banner a { color: inherit }
 

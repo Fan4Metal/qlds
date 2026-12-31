@@ -331,7 +331,7 @@ const commands = {start:[tr("Запустить"), tr("запустить")], re
 // What the errors call the requests that have no button on the card.
 const verbs = {...Object.fromEntries(Object.entries(commands).map(([action, [, verb]]) => [action, verb])), delete:tr("удалить"), settings:tr("изменить настройки"), workshop:tr("добавить карту Workshop"),
   "geo-on":tr("включить геоблок"), "geo-off":tr("выключить геоблок"), "geo-change":tr("изменить геоблок"), "geo-lists":tr("обновить списки геоблока"),
-  update:tr("обновить проект"), backup:tr("сделать резервную копию")};
+  "filter-install":tr("установить фильтр XDP"), update:tr("обновить проект"), backup:tr("сделать резервную копию")};
 const serverAsked = new Map();
 // The control service pauses the filter itself, if the filter lets the panel do that.
 const downloadNote = () => !latest.xdp?.settings || latest.xdp.paused_until ? "" : latest.xdp.config ?
@@ -594,7 +594,7 @@ function render(data) {
   if (total?.[1]) packetSize = total[0] * 125000 / total[1];
   show("iface", data.iface + (s?.dry_run ? " · DRY RUN" : ""));
   const attack = data.alert?.confirmed;
-  show("alarm", !s ? tr("Нет свежих данных XDP") : attack ? tr("⚠ DDoS-атака") :
+  show("alarm", !s ? shieldAlarm(data) : attack ? tr("⚠ DDoS-атака") :
     data.alert ? tr("⚠ Всплеск трафика") : !total ? tr("Нет счётчика DROP") : tr("В пределах порогов"));
   $("alarm").className = data.alert || !total ? "warn" : "";
   $("banner").hidden = !attack;
@@ -636,6 +636,7 @@ function render(data) {
   upkeepState(data);
   logState();
   rightsState(data);
+  shieldState(data);
   players(data);
   banned(data);
   attackNews(data);
@@ -816,7 +817,7 @@ function describeEvent(e, full) {
       {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён"), settings:tr("Настройки изменены"), workshop:tr("Карты Workshop изменены"),
         "geo-on":tr("Геоблок включён"), "geo-off":tr("Геоблок выключен"), "geo-change":tr("Геоблок изменён"), "geo-lists":tr("Списки геоблока обновлены"),
         "white-add":tr("Адрес добавлен в белый список фильтра"), "white-remove":tr("Адрес убран из белого списка фильтра"),
-        update:tr("Проект обновлён"), backup:tr("Резервная копия сделана")}[action] + tr(" из панели");
+        "filter-install":tr("Фильтр XDP установлен"), update:tr("Проект обновлён"), backup:tr("Резервная копия сделана")}[action] + tr(" из панели");
   }
   return (e.kind === "cpu" ? tr("Пик в ") + clock(e.peak_at) : e.kind === "gap" ? tr("Было на сервере ") + e.players :
     (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? tr(" · совпало с атакой") : "");

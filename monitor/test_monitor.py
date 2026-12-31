@@ -864,6 +864,19 @@ class MonitorTests(unittest.TestCase):
         self.assertIsNone(self.panel.answer_to("whitelist", "other"))
         self.assertEqual(json.loads(self.panel.answer_to("whitelist", "r"))["entries"], ["192.0.2.1"])
 
+    def test_shield(self):
+        t, folder, sent = time.time(), self.root / "control", []
+        folder.mkdir()
+        self.panel.available = True
+        state = dict(on=False, stopped=False, able=True, busy=None, answer=None)
+        with patch.object(monitor, "send", lambda path, text: sent.append(text)):
+            for shield, able in ((None, False), (state, True), (dict(state, on=True), False), (dict(state, on=None), False), (dict(state, able=False), False), (dict(state, busy=dict(time=t)), False)):
+                (folder / "servers.json").write_text(json.dumps(dict(time=t, states={}, busy={}, log=[], **(dict(shield=shield) if shield else {}))))
+                self.panel.status = self.panel.collect(t)
+                self.assertEqual(self.panel.status["shield"], shield)
+                self.assertEqual(bool(self.panel.command('shield {"install":true}')), able, shield)
+        self.assertEqual(sent, ['shield {"install":true}'])
+
     def test_log(self):
         t = time.time()
         folder = self.root / "control"

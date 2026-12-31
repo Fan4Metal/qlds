@@ -243,6 +243,8 @@ class Monitor:
         self.build = None
         # Whether it can change permissions and bans, and the whitelist of the filter.
         self.rights = self.whitelist = False
+        # Whether the filter is installed and works, None if the control service does not tell.
+        self.shield = None
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -345,7 +347,7 @@ class Monitor:
         """{port: state, request in progress, last result} from control/control.py, if it runs."""
         data = read(CONTROL / "servers.json")
         if not fresh(data, now, 10):
-            self.actions, self.offer, self.geoblock, self.upkeep, self.rights, self.whitelist = [], None, None, None, False, False
+            self.actions, self.offer, self.geoblock, self.upkeep, self.rights, self.whitelist, self.shield = [], None, None, None, False, False, None
             return {}
         self.actions = data["log"]
         self.offer = dict(data["new"], created=data["created"], saved=data.get("saved"),
@@ -353,6 +355,7 @@ class Monitor:
         self.current = {int(port): values for port, values in data.get("current", {}).items()}
         self.maps, self.geoblock, self.upkeep = data.get("maps", {}), data.get("geoblock"), data.get("upkeep")
         self.rights, self.whitelist = bool(data.get("people")), bool(data.get("whitelist"))
+        self.shield = data.get("shield")
         known = {server["port"]: server for server in data.get("servers", ())}
         if "servers" in data:
             self.enlist({port: server["title"] for port, server in known.items()})
@@ -395,7 +398,7 @@ class Monitor:
         """Ask the control service to start, stop, restart or delete a server, to create or change one with
         the settings from a form or a Workshop item, to set the geo-block, to make a backup or to update the
         project. The service checks them. They hold passwords, never log them."""
-        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|log|people|whitelist|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
+        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|log|people|whitelist|shield|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
         if not request or request[4] and not isinstance(json.loads(request[4]), dict):
             raise ValueError("Unknown request")
         with self.lock:
@@ -408,6 +411,8 @@ class Monitor:
                 able = control
             elif text.startswith("whitelist "):
                 able = self.whitelist
+            elif text.startswith("shield "):
+                able = self.shield and self.shield["able"] and self.shield["on"] is False and not self.shield["busy"]
             elif request[3]:
                 able = control.get(int(request[3]), {}).get("editable")
             elif request[4]:
@@ -795,7 +800,7 @@ class Monitor:
             series = d.current["series"]
             current = [dict(d.current, active=True, series=dict(series, points=list(series["points"])))]
         self.incidents = current + list(d.events)
-        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), rights=self.rights, whitelist=self.whitelist, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), rights=self.rights, whitelist=self.whitelist, shield=self.shield, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=brief(d.current) if d.current else None,
                     last_attack=brief(d.events[0]) if d.events and 0 <= now - d.events[0]["end"] < 86400 else None,
                     telegram=bool(self.telegram),

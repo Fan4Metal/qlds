@@ -21,6 +21,7 @@ import control
 import geoblock
 import people
 import rules
+import shield
 import whitelist
 import update
 
@@ -68,7 +69,7 @@ class ControlTests(unittest.TestCase):
                        patch.object(control, "FILTER", Path(tmp.name)), patch.object(control.time, "sleep", lambda seconds: None),
                        patch.object(control.subprocess, "run", run), patch.object(control, "enough_memory", lambda *args: None),
                        patch.object(control.os, "chown", lambda *args: None, create=True), patch.object(control, "STARTED", {}),
-                       patch.object(update, "look", lambda project: dict(available=False))):
+                       patch.object(update, "look", lambda project: dict(available=False)), patch.object(shield, "works", lambda: False)):
             change.start()
             self.addCleanup(change.stop)
         self.control = control.Control(self.root, 1000)
@@ -83,6 +84,16 @@ class ControlTests(unittest.TestCase):
             while not self.control.queue.empty():
                 self.control.carry_out(*self.control.queue.get())
         return [(e["action"], e["port"], e["error"]) for e in list(self.control.log)[done:]]
+
+    def test_shield(self):
+        self.assertEqual(self.snapshot()["shield"], dict(on=False, stopped=False, able=False, busy=None, answer=None))
+        asked = []
+        with patch.object(self.control.shield, "request", asked.append):
+            self.control.request(b'shield {"install":true}')
+            self.control.request(b"shield 5")
+        self.assertEqual(asked, [{"install": True}])
+        self.control.shield.busy = dict(time=1)
+        self.assertEqual(self.control.occupied(), "the filter")
 
     def snapshot(self):
         self.control.publish()
@@ -951,8 +962,68 @@ class SshTests(unittest.TestCase):
         text = "".join(f'0      0      {local} {peer} users:({",".join(f"({chr(34)}{name}{chr(34)},pid={pid},fd=4)" for pid in pids)})   \n' for local, peer, name, pids in rows) + "0 0 192.0.2.1:8 192.0.2.2:9\n"
         with patch.object(whitelist.subprocess, "run", lambda *args, **more: SimpleNamespace(stdout=text)), patch.object(whitelist, "title", titles.get):
             self.assertEqual(whitelist.ssh_clients(), ["198.51.100.1", "198.51.100.3"])
+            # The panel is open through the one of the process 5, then through none.
+            self.assertEqual(whitelist.tunnel(), "198.51.100.3 5000 192.0.2.1 22")
+            text = text.replace("127.0.0.1:8787", "127.0.0.1:8786")
+            self.assertEqual(whitelist.tunnel(), "198.51.100.1 5000 192.0.2.1 22")
         with patch.object(whitelist.subprocess, "run", side_effect=FileNotFoundError):
-            self.assertEqual(whitelist.ssh_clients(), [])
+            self.assertEqual((whitelist.ssh_clients(), whitelist.tunnel()), ([], None))
+
+
+class ShieldTests(unittest.TestCase):
+    def setUp(self):
+        self.commands, self.finished, self.on, self.work, self.error = [], [], False, None, None
+        def outside(command, timeout):
+            self.commands.append(command)
+            if self.error:
+                raise RuntimeError(self.error)
+            self.on = True
+        def memory(purpose):
+            self.commands.append(purpose)
+        for change in (patch.object(shield, "outside", outside), patch.object(shield, "works", lambda: self.on), patch.object(shield, "FOLDER", ROOT),
+                       patch.object(shield, "UNIT_FILE", ROOT / "absent"), patch.object(shield.shutil, "which", lambda name: name),
+                       patch.object(shield.whitelist, "tunnel", lambda: "198.51.100.1 5000 192.0.2.1 22")):
+            change.start()
+            self.addCleanup(change.stop)
+        self.shield = shield.Shield(ROOT, lambda: self.work, memory, lambda *args: self.finished.append((args[0], args[2])))
+
+    def ask(self):
+        self.shield.request({"install": True})
+        end = time.monotonic() + 5
+        while self.shield.busy and time.monotonic() < end:
+            time.sleep(.01)
+        return self.shield.state()
+
+    def test_install(self):
+        self.assertEqual(self.shield.state(), dict(on=False, stopped=False, able=True, busy=None, answer=None))
+        self.shield.request({"install": 1, "more": 2})
+        self.assertEqual(self.commands, [])
+        state = self.ask()
+        self.assertEqual((state["on"], state["answer"]["error"], self.finished), (True, None, [("filter-install", None)]))
+        self.assertEqual(self.commands, ["the filter", ["env", "SSH_CONNECTION=198.51.100.1 5000 192.0.2.1 22", "nice", "bash", str(ROOT / "install.sh"), "--add-filter"]])
+        with self.assertLogs(level="ERROR"):
+            self.assertIn("already", self.ask()["answer"]["error"])
+
+    def test_refusals(self):
+        with self.assertLogs(level="ERROR"):
+            self.work = "start 27960"
+            self.assertIn("busy: start 27960", self.ask()["answer"]["error"])
+            self.work, self.error = None, "No connection"
+            self.assertEqual((self.ask()["answer"]["error"], self.finished[-1]), ("No connection", ("filter-install", "No connection")))
+            self.commands.clear()
+            with patch.object(shield.shutil, "which", lambda name: None), patch.object(shield.shutil, "disk_usage", lambda path: SimpleNamespace(free=1 << 30)):
+                self.assertIn("1024 MB free", self.ask()["answer"]["error"])
+            with patch.object(shield, "FOLDER", Path("/elsewhere")):
+                self.assertFalse(self.shield.state()["able"])
+                self.assertIn("by hand", self.ask()["answer"]["error"])
+        self.assertEqual(self.commands, ["the filter"])
+
+    def test_works(self):
+        works = shield.works
+        self.doCleanups()
+        for text, code, expected in (("", 0, False), ("xdp-rate-limit@eth0.service loaded active running Smart XDP\n", 0, True), ("xdp-rate-limit@eth0.service loaded failed failed Smart XDP\n", 0, False), ("", 1, None)):
+            with patch.object(shield.subprocess, "run", lambda *args, **more: SimpleNamespace(stdout=text, returncode=code)):
+                self.assertEqual(shield.works(), expected)
 
 
 class LogTests(unittest.TestCase):

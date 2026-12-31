@@ -19,6 +19,7 @@ DEFAULT = ["127.0.0.1"]
 # A larger network is a hole in the protection, it is added by hand only.
 WIDEST = 16
 MOST = 200
+PANEL = "8787"
 # How sshd names the process of somebody who has logged in: "sshd: user@pts/0", or "sshd: user" with
 # only a tunnel. Before that it is "sshd: user [net]", half of the Internet tries passwords there.
 LOGGED_IN = re.compile(r"sshd(?:-session)?: [^\s\[\]]+")
@@ -54,23 +55,38 @@ def title(pid):
         return ""
 
 
-def ssh_clients():
-    """IPv4 addresses of those who are logged in over SSH now."""
+def sessions():
+    """(process, local end, remote end) of the connections of those who are logged in over SSH now."""
     try:
         lines = subprocess.run(["ss", "-Htnp", "state", "established"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                timeout=10, check=False, encoding="utf-8", errors="replace").stdout.splitlines()
     except (OSError, subprocess.TimeoutExpired):
         return []
-    found = set()
+    found = []
     for line in lines:
         parts = line.split(None, 4)
-        # The connections of the tunnels themselves go out of sshd to this very host.
-        if len(parts) < 5 or '"sshd' not in parts[4] or not any(LOGGED_IN.fullmatch(title(pid)) for pid in re.findall(r"pid=(\d+)", parts[4])):
-            continue
-        address = network(parts[3].rpartition(":")[0].strip("[]").rpartition("::ffff:")[2])
-        if address and not address.is_loopback:
-            found.add(str(address.network_address))
-    return sorted(found)
+        if len(parts) == 5 and '"sshd' in parts[4]:
+            ends = [(address.strip("[]").rpartition("::ffff:")[2], port) for address, _, port in (end.rpartition(":") for end in parts[2:4])]
+            found += [(pid, *ends) for pid in re.findall(r"pid=(\d+)", parts[4]) if LOGGED_IN.fullmatch(title(pid))]
+    return found
+
+
+def outer(address):
+    """Whether it is not this very host: sshd connects to it for the tunnels."""
+    return not address.startswith("127.") and address != "::1"
+
+
+def ssh_clients():
+    """IPv4 addresses of those who are logged in over SSH now."""
+    return sorted({address for _, _, (address, _) in sessions() if network(address) and outer(address)})
+
+
+def tunnel():
+    """SSH_CONNECTION of the session through which the panel is open, or else of any other. None without one."""
+    found = sessions()
+    panel = {pid for pid, _, there in found if there == ("127.0.0.1", PANEL)}
+    chosen = sorted((pid not in panel, *there, *here) for pid, here, there in found if outer(there[0]))
+    return " ".join(chosen[0][1:]) if chosen else None
 
 
 def listing():

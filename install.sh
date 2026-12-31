@@ -10,6 +10,7 @@
 #
 #   sudo bash /opt/qlds/install.sh --info        how to open the panel
 #   sudo bash /opt/qlds/install.sh --update      new version, running games are left alone
+#   sudo bash /opt/qlds/install.sh --add-filter  the XDP filter, if it was left out at first
 #   sudo bash /opt/qlds/install.sh --uninstall   asks about the data separately
 #
 # Without questions:
@@ -42,7 +43,8 @@ say() { printf '%s\n' "$(t "$1" "$2")"; }
 warn() { printf '  ! %s\n' "$(t "$1" "$2")"; }
 # Repeated at the end, where it is seen.
 note() { warn "$1" "$2"; NOTES+=("$(t "$1" "$2")"); }
-die() { trap - ERR; printf '\n%s %s\n' "$(t 'ОШИБКА:' 'ERROR:')" "$(t "$1" "$2")" >&2; exit 1; }
+# The control service looks for the English word.
+die() { trap - ERR; printf '\n%s %s\n' "$([[ $ACTION == add-filter ]] && echo ERROR: || t 'ОШИБКА:' 'ERROR:')" "$(t "$1" "$2")" >&2; exit 1; }
 step() {
     STEP=$(t "$1" "$2"); STEPS=$((STEPS + 1))
     printf '\n[%d/%d] %s\n' "$STEPS" "$TOTAL" "$STEP"
@@ -58,7 +60,10 @@ fail() {
         tail -n 15 "$LOG" | sed 's/^/    /'
         printf '\n%s %s\n' "$(t 'Весь журнал:' 'The whole log:')" "$LOG"
         printf '%s sudo bash %s\n' "$(t 'Когда причина устранена, продолжить:' 'To go on when it is solved:')" "$(command_again)"
+        [[ $ACTION != add-filter ]] || printf 'ERROR: %s\n' "$(t "Установка прервалась, подробности в $LOG." "The installation stopped, see $LOG.")"
     } >&2
+    # An update must not take it for installed.
+    if [[ $ACTION == add-filter ]]; then FILTER=0; save_state; fi
     exit 1
 }
 command_again() {
@@ -419,7 +424,7 @@ install_geoblock() {
 
 # Whether this SSH session, or without one the way out, still works.
 link_works() {
-    local client port info try
+    local client port info='' try
     read -r client port _ <<<"$(ssh_connection)"
     for try in {1..15}; do
         # Something for the client to acknowledge.
@@ -427,7 +432,11 @@ link_works() {
         sleep 2
         if [[ -n $client ]]; then
             info=$(ss -Htni state established "dst [${client}] and dport = :$port" 2>/dev/null || true)
-            [[ -z $info || $info == *unacked:* ]] || { printf '\n'; return 0; }
+            # The client has confirmed something since the filter came, not long before.
+            if [[ $info != *unacked:* && $info =~ lastack:([0-9]+) ]] && (( BASH_REMATCH[1] < try * 2000 )); then
+                printf '\n'
+                return 0
+            fi
             [[ -n $info ]] || client=''
         elif curl -fsS --max-time 10 -o /dev/null https://github.com 2>>"$LOG"; then
             printf '\n'
@@ -435,7 +444,8 @@ link_works() {
         fi
     done
     printf '\n'
-    return 1
+    # Nothing was sent to the client, so it could not confirm anything.
+    [[ -n $info && $info != *unacked:* ]] && curl -fsS --max-time 10 -o /dev/null https://github.com 2>>"$LOG"
 }
 
 no_filter() {
@@ -577,6 +587,18 @@ install_all() {
     show_info
 }
 
+# The button of the panel. What is a note during the installation of the whole is an error here.
+add_filter() {
+    installed
+    TOTAL=1 FILTER=1
+    step 'Фильтр XDP' 'The XDP filter'
+    run guarded apt_get update
+    install_filter
+    (( FILTER )) || die "${NOTES[-1]}" "${NOTES[-1]}"
+    save_state
+    finish
+}
+
 installed() { [[ -d $DIR/.git && -f $DIR/.env ]] || die "В $DIR ничего не установлено." "Nothing is installed in $DIR."; }
 
 update() {
@@ -653,7 +675,7 @@ uninstall() {
 }
 
 usage() {
-    say 'Использование: sudo bash install.sh [--update | --uninstall | --info]' 'Usage: sudo bash install.sh [--update | --uninstall | --info]'
+    say 'Использование: sudo bash install.sh [--update | --add-filter | --uninstall | --info]' 'Usage: sudo bash install.sh [--update | --add-filter | --uninstall | --info]'
     cat <<'EOF'
   --owner STEAMID64            the admin of the servers
   --filter | --no-filter       the XDP filter, on by default
@@ -673,7 +695,7 @@ main() {
             --geoblock) GEOBLOCK=1 ;;
             --no-geoblock) GEOBLOCK=0 ;;
             --yes|-y) YES=1 ;;
-            --update|--uninstall|--info|--update-continue) ACTION=${1#--} ;;
+            --update|--uninstall|--info|--add-filter|--update-continue) ACTION=${1#--} ;;
             --help|-h) usage; exit ;;
             *) usage >&2; exit 2 ;;
         esac
@@ -698,6 +720,7 @@ main() {
         install) install_all ;;
         update) update ;;
         update-continue) update_continue ;;
+        add-filter) add_filter ;;
         uninstall) uninstall ;;
     esac
 }

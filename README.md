@@ -76,6 +76,7 @@ password. The servers are made there, with the button "Create a server".
 |---------|--------------|
 | `sudo bash /opt/qlds/install.sh --info` | How to open the panel, once more |
 | `sudo bash /opt/qlds/install.sh --update` | New version. Running games are left alone. The panel has a button for it, except for the filter |
+| `sudo bash /opt/qlds/install.sh --add-filter` | Installs the XDP filter, if it was left out at first. The panel has a button for it too |
 | `sudo bash /opt/qlds/install.sh --uninstall` | Removes it all, asks about the data separately |
 
 - A second run goes on where the first one stopped and overwrites no settings or passwords.

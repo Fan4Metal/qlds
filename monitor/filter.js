@@ -178,6 +178,42 @@ $("clearBans").onclick = () => {
   filterSend("unban", "all", {clear:true, before:latest.xdp?.cleared?.[0]}, "clearNote");
 };
 
+// The filter itself, if the project was installed without it. When it was asked for, until the service starts.
+let shieldAsked = 0;
+
+const shieldAlarm = ({shield}) => shield?.busy ? tr("Фильтр устанавливается…") : shield?.on !== false ? tr("Нет свежих данных XDP") :
+  shield.stopped ? tr("Фильтр остановлен") : tr("Фильтр не установлен");
+
+function shieldState(data) {
+  const {shield} = data, able = !data.xdp && shield?.able && shield.on === false;
+  if (shield?.busy || shield?.answer?.time * 1000 > shieldAsked) shieldAsked = 0;
+  const lost = shieldAsked && Date.now() - shieldAsked > 15000, busy = shield?.busy || shieldAsked && !lost;
+  $("shieldInstall").hidden = !able || !!busy;
+  show("shieldInstall", shield?.stopped ? tr("Включить фильтр") : tr("Установить фильтр"));
+  const error = able && !busy && (lost ? tr("Служба управления не ответила") : shield.answer?.error);
+  show("shieldNote", data.xdp || !shield ? "" : shield.busy ? tr("Обычно это занимает несколько минут, прошло ") + timeLeft(Math.max(0, data.time - shield.busy.time)) :
+    busy ? tr("Загрузка…") : error ? tr("Не получилось: ") + error : able ? tr("Без него атаки не отсекаются, а трафик не виден.") : "");
+  $("shieldNote").hidden = !$("shieldNote").textContent;
+  $("shieldNote").className = error ? "warn" : "";
+}
+
+$("shieldInstall").onclick = async () => {
+  const people = latest.servers.reduce((sum, s) => sum + (s.online ? s.players.length : 0), 0);
+  if (!confirm(tr("Установить фильтр XDP? Он считает входящий трафик и банит источники флуда. На сервер загрузятся программы для его сборки.") + "\n\n" +
+    tr("При включении связь может ненадолго прерваться. Если она не вернётся, фильтр отключится сам. Адрес, с которого вы подключены по SSH, попадёт в белый список.") +
+    (people ? "\n\n" + tr("Сейчас на серверах людей: ") + people : ""))) return;
+  shieldAsked = Date.now();
+  shieldState(latest);
+  try {
+    const res = await command("server", 'shield {"install":true}');
+    if (!res.ok) throw Error(res.status);
+  } catch {
+    shieldAsked = 1;
+    shieldState(latest);
+  }
+  refresh();
+};
+
 // A line of the journal about one change, whoever made it.
 function describeFilter(e) {
   const changes = JSON.parse(e.reason);
