@@ -208,7 +208,9 @@ check_system() {
     (( memory >= 1500 )) || warn "Памяти $memory МБ: хватит на один игровой сервер." "There are $memory MB of memory: enough for one game server."
     space=$(df -Pm /var | awk 'NR == 2 {print $4}')
     if have docker && [[ -n $(docker image ls -q ghcr.io/fan4metal/qlds 2>/dev/null) ]]; then
-        (( space >= 1500 )) || die "На диске свободно $space МБ, нужно 1,5 ГБ." "There are $space MB free on the disk, 1.5 GB are needed."
+        # The second run of an installation has most of it already.
+        [[ -d $DIR/.git ]] || (( space >= 1500 )) || die "На диске свободно $space МБ, нужно 1,5 ГБ." "There are $space MB free on the disk, 1.5 GB are needed."
+        (( space >= 300 )) || die "На диске свободно всего $space МБ." "There are only $space MB free on the disk."
     else
         (( space >= 6000 )) || die "На диске свободно $space МБ, нужно 6 ГБ: только образ игры занимает 2,3 ГБ." "There are $space MB free on the disk, 6 GB are needed: the image of the game alone takes 2.3 GB."
     fi
@@ -331,11 +333,25 @@ download() {
     say '    Панель' '    The panel'
     # .env names a second file that is there only after the control service has run.
     run in_project guarded env COMPOSE_FILE=compose.yml docker compose build monitor
+    maps_missing || return 0
     say '    Карты из Steam Workshop' '    Maps of the Steam Workshop'
+    # Next to a running game steamcmd can take the last memory of a small host.
+    if (( $(awk '/^MemAvailable:/{print int($2 / 1024)}' /proc/meminfo) < 250 )); then
+        note 'Для загрузки карт мало свободной памяти. Остановите в панели один из серверов и повторите.' 'There is not enough free memory to download the maps. Stop one of the servers in the panel and try again.'
+        return 0
+    fi
     # This container stays: steamcmd updates itself in it, and the first server starts sooner.
     if ! run in_project guarded env COMPOSE_FILE=compose.yml docker compose up --no-deps --exit-code-from workshop workshop; then
         note 'Карты Workshop не загрузились. Их ещё раз загрузит первый запуск сервера.' 'The Workshop maps did not load. The first start of a server tries again.'
     fi
+}
+maps_missing() {
+    local folder item _
+    folder=$(docker volume inspect -f '{{.Mountpoint}}' qlds_steamapps 2>/dev/null) || return 0
+    while read -r item _; do
+        [[ ! $item =~ ^[0-9]+$ || -d $folder/workshop/content/282440/$item ]] || return 0
+    done <"$DIR/workshop.txt"
+    return 1
 }
 in_project() { (cd "$DIR" && "$@"); }
 
@@ -523,7 +539,7 @@ pull() {
 }
 update() {
     installed
-    TOTAL=2
+    TOTAL=$((3 + (${FILTER:-0} ? 1 : 0)))
     step 'Новая версия' 'The new version'
     if ! run pull "$DIR" "$REF"; then
         git -C "$DIR" status --short | sed 's/^/    /'
@@ -535,7 +551,7 @@ update() {
 update_continue() {
     local before
     installed
-    TOTAL=$((2 + (${FILTER:-0} ? 1 : 0)))
+    TOTAL=$((3 + (${FILTER:-0} ? 1 : 0))) STEPS=1
     step 'Загрузка образов и карт' 'Images and maps'
     download
     step 'Служба управления и панель' 'The control service and the panel'
