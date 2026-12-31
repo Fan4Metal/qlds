@@ -11,6 +11,8 @@ servers/*/secret.cfg.previous
 servers/*/*.tmp
 access.txt
 geoblock/allow.txt
+# Settings of this host. Copy .env.example.
+.env
 # Servers made in the panel.
 instances/
 

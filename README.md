@@ -21,7 +21,7 @@ volume:
 All servers are defined in [compose.yml](compose.yml) and gated by Compose
 profiles: `ffa`, `instagib`, `duel`, `tdm`, `ctf`, `ca` (one server each), `ffa_all` (both FFA
 servers), or `all` (every server). Which ones start by default is set by
-`COMPOSE_PROFILES` in [.env](.env) — shipped as `ffa` (see
+`COMPOSE_PROFILES` in `.env` — `ffa` in the template (see
 [Running the servers](#running-the-servers)).
 
 ## Contents
@@ -66,6 +66,7 @@ cp servers/tdm/secret.cfg.example servers/tdm/secret.cfg
 cp servers/ctf/secret.cfg.example servers/ctf/secret.cfg
 cp servers/ca/secret.cfg.example servers/ca/secret.cfg
 cp access.txt.example access.txt
+cp .env.example .env
 
 # 2. Edit the secret.cfg files -> set passwords, your SteamID64 (qlx_owner) and hostname
 # 3. Edit access.txt           -> set your SteamID64 as admin
@@ -99,7 +100,7 @@ docker compose --profile all up -d          # every server
 ```
 
 The default for a plain `docker compose up -d` (no `--profile`) comes from
-`COMPOSE_PROFILES` in [.env](.env), shipped as `ffa`. Change it to start
+`COMPOSE_PROFILES` in `.env`, `ffa` in the template. Change it to start
 something else by default:
 
 ```dotenv
@@ -129,7 +130,7 @@ the FFA server; the other servers mirror it.
 | File | Purpose |
 |------|---------|
 | [compose.yml](compose.yml) | All game-server services (each behind a Compose profile), shared `workshop`/`redis`, volumes |
-| [.env](.env) | Default Compose profiles — which servers a plain `docker compose up` starts |
+| `.env` | Settings of this host (git-ignored; template [.env.example](.env.example)). Default Compose profiles — which servers a plain `docker compose up` starts |
 | [servers/ffa/server.cfg](servers/ffa/server.cfg) | QLDS standards base config (Redis, floodprotect, master) |
 | [servers/ffa/autoexec.cfg](servers/ffa/autoexec.cfg) | Gameplay: map cycle, voting, warmup, branding, minqlx |
 | `servers/ffa/secret.cfg` | **Secrets & personal data** (git-ignored) — passwords, `qlx_owner`, hostname, branding |
@@ -486,6 +487,17 @@ git pull                     # brings the new tag in compose.yml
 docker compose pull
 docker compose up -d
 docker image prune -f        # drop the previous image (matters on small disks)
+```
+
+**Once, if `.env` is still in Git** (`git ls-files .env` shows it): it belongs to the host
+now, the repository keeps only the template `.env.example`. A changed file stops
+`git pull`, an unchanged one gets deleted. Save it and put it back:
+
+```bash
+cd ~/qlds
+cp .env ~/qlds.env && git checkout -- .env
+git pull
+mv ~/qlds.env .env
 ```
 
 **Once, if your checkout still has `ffa/`, `duel/` and the others in the root:**

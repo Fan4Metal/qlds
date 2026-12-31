@@ -21,7 +21,7 @@ Redis. Работают на собственном образе репозит�
 Все серверы описаны в [compose.yml](compose.yml) и закрыты профилями Compose:
 `ffa`, `instagib`, `duel`, `tdm`, `ctf`, `ca` (по одному серверу), `ffa_all` (оба FFA-сервера) либо
 `all` (все сразу). Какие из них стартуют по умолчанию, задаётся через
-`COMPOSE_PROFILES` в [.env](.env) — по умолчанию `ffa` (см.
+`COMPOSE_PROFILES` в `.env` — в шаблоне `ffa` (см.
 [Запуск серверов](#запуск-серверов)).
 
 ## Содержание
@@ -66,6 +66,7 @@ cp servers/tdm/secret.cfg.example servers/tdm/secret.cfg
 cp servers/ctf/secret.cfg.example servers/ctf/secret.cfg
 cp servers/ca/secret.cfg.example servers/ca/secret.cfg
 cp access.txt.example access.txt
+cp .env.example .env
 
 # 2. Отредактировать файлы secret.cfg -> пароли, SteamID64 (qlx_owner), имя сервера
 # 3. Отредактировать access.txt        -> SteamID64 как admin
@@ -99,7 +100,7 @@ docker compose --profile all up -d          # все серверы
 ```
 
 Что поднимает обычный `docker compose up -d` (без `--profile`), задаётся через
-`COMPOSE_PROFILES` в [.env](.env) — по умолчанию `ffa`. Значение меняется, чтобы
+`COMPOSE_PROFILES` в `.env` — в шаблоне `ffa`. Значение меняется, чтобы
 стартовало другое:
 
 ```dotenv
@@ -128,7 +129,7 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 | Файл | Назначение |
 |------|-----------|
 | [compose.yml](compose.yml) | Все сервисы-серверы (каждый под своим профилем Compose), общие `workshop`/`redis`, volume'ы |
-| [.env](.env) | Профили Compose по умолчанию — какие серверы поднимает обычный `docker compose up` |
+| `.env` | Настройки этого хоста (не в git, шаблон [.env.example](.env.example)). Профили Compose по умолчанию — какие серверы поднимает обычный `docker compose up` |
 | [servers/ffa/server.cfg](servers/ffa/server.cfg) | Базовый конфиг QLDS (Redis, floodprotect, master) |
 | [servers/ffa/autoexec.cfg](servers/ffa/autoexec.cfg) | Геймплей: ротация карт, голосования, warmup, брендинг, minqlx |
 | `servers/ffa/secret.cfg` | **Секреты и личные данные** (не в git) — пароли, `qlx_owner`, имя сервера, брендинг |
@@ -487,6 +488,17 @@ git pull                     # приносит новый тег в compose.yml
 docker compose pull
 docker compose up -d
 docker image prune -f        # удалить предыдущий образ (важно на маленьких дисках)
+```
+
+**Один раз, если `.env` ещё хранится в Git** (его показывает `git ls-files .env`): теперь это
+файл хоста, в репозитории остался только шаблон `.env.example`. Изменённый файл остановит
+`git pull`, а неизменённый Git удалит. Сохраните его и верните на место:
+
+```bash
+cd ~/qlds
+cp .env ~/qlds.env && git checkout -- .env
+git pull
+mv ~/qlds.env .env
 ```
 
 **Один раз, если папки `ffa/`, `duel/` и другие ещё лежат в корне:** теперь они
