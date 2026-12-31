@@ -30,6 +30,8 @@ class ControlTests(unittest.TestCase):
         self.states = {"ffa": "running", "duel": "exited", "redis": "running"}
         # {path in the container: what is mounted there} and more labels of the FFA server, and when they all were started.
         self.mounts, self.labels, self.started = {}, {}, "2001-01-01T00:00:00.123456789Z"
+        (self.project / "compose.yml").write_bytes((ROOT / "compose.yml").read_bytes())
+        self.image = control.image()
         self.failure = None
         self.result = SimpleNamespace(returncode=0, stderr="")
 
@@ -41,7 +43,7 @@ class ControlTests(unittest.TestCase):
             if method == "GET" and not path.startswith("/containers/json"):
                 return {}
             if method == "GET":
-                return [{"Id": name + "-id", "State": state, "Labels": {"com.docker.compose.service": name, **(self.labels if name == "ffa" else {})},
+                return [{"Id": name + "-id", "State": state, "Image": self.image, "Labels": {"com.docker.compose.service": name, **(self.labels if name == "ffa" else {})},
                          "Mounts": [{"Source": str(source), "Destination": target} for target, source in self.mounts.items()] if name == "ffa" else []}
                         for name, state in self.states.items()]
             self.calls.append((path, body))
@@ -132,7 +134,6 @@ class ControlTests(unittest.TestCase):
             (folder / "autoexec.cfg").write_text('// set sv_maxClients "8"\nset sv_maxClients "16"\n')
         for name in ("access.txt", "workshop.txt"):
             (self.project / name).touch()
-        (self.project / "compose.yml").write_bytes((ROOT / "compose.yml").read_bytes())
         (self.project / "instances").mkdir()
         return self.project / "servers/ffa/secret.cfg"
 
@@ -370,6 +371,18 @@ class ControlTests(unittest.TestCase):
         mode.write_text("asylum|ffa\n")
         self.ask(b"restart 27960")
         self.assertEqual((self.snapshot()["current"]["27960"]["maps"], len(self.commands)), (["asylum"], 2))
+
+    def test_new_image(self):
+        path = self.folders()
+        path.write_text('set sv_hostname "FFA"\n')
+        self.started = "2100-01-01T00:00:00Z"
+        self.assertEqual(self.snapshot()["changed"], [])
+        self.ask(b"restart 27960")
+        self.assertEqual((len(self.calls), self.commands), (1, []))
+        self.image = "ghcr.io/fan4metal/qlds:0.9.0"
+        self.assertEqual(self.snapshot()["changed"], [27960])
+        self.ask(b"restart 27960")
+        self.assertEqual((len(self.calls), self.commands[0][0][-1]), (1, "ffa"))
 
     def test_first_map(self):
         path = self.folders()

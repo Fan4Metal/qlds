@@ -884,9 +884,9 @@ def compose(*arguments):
 
 
 def outdated(container, server):
-    """Whether the container has another first map or other lists than it should: only a new
-    one helps."""
-    if container["Labels"].get(START_LABEL) != first_map(server):
+    """Whether the container has another image, first map or other lists than it should: only
+    a new one helps."""
+    if container["Labels"].get(START_LABEL) != first_map(server) or container["Image"] != image():
         return True
     wanted = {f"{GAME}/mappool.txt": pool_file(server), f"{GAME}/workshop.txt": workshop_file(server)}
     return any(mount.get("Destination") in wanted and os.path.realpath(mount["Source"]) != os.path.realpath(wanted[mount["Destination"]])
