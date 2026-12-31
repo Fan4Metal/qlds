@@ -21,6 +21,7 @@ import control
 import geoblock
 import people
 import rules
+import whitelist
 import update
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -883,6 +884,75 @@ class PeopleTests(unittest.TestCase):
                     self.assertIn("Unknown", ask(do="drop")["error"])
                     self.assertIn("role", ask(do="rights", steam=self.OTHER, ports=[], role="ban")["error"])
                 self.assertEqual((len(panel.log), copied), (3, ["cp", "cp"]))
+
+
+class WhitelistTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root, self.commands = Path(tmp.name), []
+        self.config = self.root / "config.json"
+        self.config.write_text(json.dumps({"ban_seconds": 300, "whitelist": ["127.0.0.1", "192.0.2.0/24", "wrong"], "unknown": [1]}))
+        def outside(command, timeout):
+            self.commands.append(command[0])
+            if command[0] == "install":
+                Path(command[-1]).write_bytes(Path(command[-2]).read_bytes())
+            else:
+                os.replace(command[-2], command[-1])
+        for change in (patch.object(whitelist, "CONFIG", self.config), patch.object(whitelist, "outside", outside),
+                       patch.object(whitelist, "ssh_clients", lambda: ["192.0.2.7", "198.51.100.7"])):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def test_change(self):
+        change = lambda action, address: whitelist.change(self.root, dict(do=action, address=address))
+        self.assertTrue(change("add", " 198.51.100.7 "))
+        self.assertTrue(change("add", "203.0.113.9/24"))
+        self.assertTrue(change("remove", "wrong"))
+        # Everything else in the file stays.
+        self.assertEqual(json.loads(self.config.read_text()), {"ban_seconds": 300, "whitelist": ["127.0.0.1", "192.0.2.0/24", "198.51.100.7", "203.0.113.0/24"], "unknown": [1]})
+        self.assertEqual(whitelist.listing()["ssh"], {"192.0.2.7": ["192.0.2.0/24"], "198.51.100.7": ["198.51.100.7"]})
+        self.assertEqual((self.commands, [path.name for path in self.root.iterdir()]), (["install", "mv"] * 3, ["config.json"]))
+        before = self.config.read_text()
+        for action, address, error in (("add", "192.0.2.5", "Already in the list: 192.0.2.0/24"), ("add", "10.0.0.0/15", "too large"), ("add", "::1", "Not an IPv4"), ("add", "1.2.3", "Not an IPv4"),
+                                       ("add", "", "Not an IPv4"), ("remove", "192.0.2.1", "no such entry"), ("add", 7, "Unknown"), ("drop", "192.0.2.1", "Unknown")):
+            self.assertRaisesRegex(whitelist.WhitelistError, error, change, action, address)
+        with patch.object(whitelist, "MOST", 4):
+            self.assertRaisesRegex(whitelist.WhitelistError, "full", change, "add", "10.0.0.1")
+        self.assertEqual(self.config.read_text(), before)
+        self.config.write_text("{")
+        self.assertRaisesRegex(whitelist.WhitelistError, "Cannot read", change, "list", None)
+        self.config.write_text("{}")
+        self.assertEqual(whitelist.read()[1], ["127.0.0.1"])
+
+    def test_requests(self):
+        with patch.object(control, "PROJECT", self.root), patch.object(control.os, "chown", lambda *args: None, create=True):
+            panel = control.Control(self.root, 1000)
+            def ask(**form):
+                panel.whitelist(dict(form, request="r"))
+                return json.loads((self.root / "whitelist.json").read_text(encoding="utf-8"))
+            self.assertEqual(ask(do="list")["ssh"], {"192.0.2.7": ["192.0.2.0/24"], "198.51.100.7": []})
+            self.assertEqual(list(panel.log), [])
+            with self.assertLogs(level="INFO") as logged:
+                self.assertIn("198.51.100.7", ask(do="add", address="198.51.100.7")["entries"])
+                self.assertIn("Already", ask(do="add", address="198.51.100.7")["error"])
+            self.assertIn("INFO:root:whitelist: add 198.51.100.7", logged.output)
+            self.assertEqual([entry["action"] for entry in panel.log], ["white-add"])
+            self.assertNotIn("198.51.100.7", json.dumps(list(panel.log)))
+
+
+class SshTests(unittest.TestCase):
+    def test_only_those_who_logged_in(self):
+        titles = {"1": "sshd-session: me [priv]", "2": "sshd-session: me@pts/0", "3": "sshd-session: root [priv]", "4": "sshd-auth: root [net]", "5": "sshd: tunnel", "6": "sshd: root [net]",
+                  "7": "sshd: /usr/sbin/sshd -D [listener] 1 of 10-100 startups", "8": "sshd: v6@notty", "9": "curl"}
+        rows = [("192.0.2.1:22", "198.51.100.1:5000", "sshd-session", (2, 1)), ("192.0.2.1:22", "198.51.100.2:5000", "sshd-auth", (4, 3)),
+                ("[::ffff:192.0.2.1]:22", "[::ffff:198.51.100.3]:5000", "sshd", (5,)), ("192.0.2.1:22", "198.51.100.4:5000", "sshd", (6, 7)),
+                ("[2001:db8::1]:22", "[2001:db8::2]:5000", "sshd", (8,)), ("127.0.0.1:5000", "127.0.0.1:8787", "sshd", (5,)), ("192.0.2.1:5000", "198.51.100.5:443", "curl", (9,))]
+        text = "".join(f'0      0      {local} {peer} users:({",".join(f"({chr(34)}{name}{chr(34)},pid={pid},fd=4)" for pid in pids)})   \n' for local, peer, name, pids in rows) + "0 0 192.0.2.1:8 192.0.2.2:9\n"
+        with patch.object(whitelist.subprocess, "run", lambda *args, **more: SimpleNamespace(stdout=text)), patch.object(whitelist, "title", titles.get):
+            self.assertEqual(whitelist.ssh_clients(), ["198.51.100.1", "198.51.100.3"])
+        with patch.object(whitelist.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertEqual(whitelist.ssh_clients(), [])
 
 
 class LogTests(unittest.TestCase):

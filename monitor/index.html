@@ -22,6 +22,7 @@
   <script defer src="/upkeep.js"></script>
   <script defer src="/log.js"></script>
   <script defer src="/people.js"></script>
+  <script defer src="/whitelist.js"></script>
   <script defer src="/say.js"></script>
   <script defer src="/plan.js"></script>
   <script defer src="/geography.js"></script>
@@ -687,6 +688,15 @@
   <p id="clearMode" class="warn"></p>
   <p id="clearCount"></p>
   <div class="actions"><button id="clearBans">Снять все баны</button><span id="clearNote" role="status"></span></div>
+  <div id="white">
+    <h3>Белый список</h3>
+    <p>Эти адреса фильтр не считает и не банит, даже во время атаки. Добавьте свой, чтобы не потерять доступ к серверу. Лишних не добавляйте: адрес отправителя можно подделать.</p>
+    <div id="whiteRows"></div>
+    <form id="whiteForm" novalidate autocomplete="off">
+      <div class="fields"><label class="whole"><span>Адрес или сеть IPv4</span><input id="whiteAddress" maxlength="18" spellcheck="false"><small id="whiteHint"></small></label></div>
+      <div class="actions"><button id="whiteAdd">Добавить</button><span id="whiteNote" role="status"></span></div>
+    </form>
+  </div>
 </dialog>
 <dialog id="bot" class="settings" aria-labelledby="botTitle">
   <div class="player-title">

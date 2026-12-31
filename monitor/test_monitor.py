@@ -845,6 +845,25 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual([(row["name"], row["steam"], json.loads(row["reason"])) for row in rows if row["steam"]][-1],
                          ("Rude", "76561198000000002", ["ban", None, [27960, 27962], 3600, "Грубость"]))
 
+    def test_whitelist(self):
+        t, folder, sent = time.time(), self.root / "control", []
+        folder.mkdir()
+        self.panel.available = True
+        def publish(**more):
+            (folder / "servers.json").write_text(json.dumps(dict(time=t, states={"27960": "running"}, busy={}, log=[dict(id=1, time=t, end=t, port=None, action="white-add", error=None)], **more)))
+            self.panel.status = self.panel.collect(t)
+        with patch.object(monitor, "send", lambda path, text: sent.append(text)):
+            # No filter on the host, or an older service.
+            publish()
+            self.assertFalse(self.panel.status["whitelist"] or self.panel.command('whitelist {"do":"list"}'))
+            publish(whitelist=True)
+            self.assertTrue(self.panel.status["whitelist"] and self.panel.command('whitelist {"do":"list"}'))
+            self.assertRaises(ValueError, self.panel.command, "whitelist 5")
+        self.assertEqual(sent, ['whitelist {"do":"list"}'])
+        (folder / "whitelist.json").write_text(json.dumps(dict(request="r", entries=["192.0.2.1"])))
+        self.assertIsNone(self.panel.answer_to("whitelist", "other"))
+        self.assertEqual(json.loads(self.panel.answer_to("whitelist", "r"))["entries"], ["192.0.2.1"])
+
     def test_log(self):
         t = time.time()
         folder = self.root / "control"

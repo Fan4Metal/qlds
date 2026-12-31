@@ -14,7 +14,8 @@ Workshop with maps for a server, with the bans of the XDP filter paused meanwhil
 and the exceptions, see geoblock.py. "upkeep {...}" makes a backup or puts a new version of the
 project in place, see backup.py and update.py. "log {...}" writes the end of the log of a server
 or a saved one next to the socket, without passwords and addresses. "people {...}" does the same
-with the permissions and bans of the players and changes them, see people.py.
+with the permissions and bans of the players and changes them, see people.py, and
+"whitelist {...}" with the whitelist of the XDP filter, see whitelist.py.
 
 When a server crashes, the end of its log is saved to crashes/ in the project: the log
 that Docker keeps is lost as soon as the container is created again.
@@ -54,6 +55,7 @@ import logs
 import people
 import rules
 from update import Upkeep
+import whitelist
 
 # Game port: service in compose.yml, written by hand.
 STANDARD = {27960: "ffa", 27961: "instagib_ffa_pql", 27962: "duel", 27963: "tdm", 27964: "ctf", 27965: "ca"}
@@ -1250,7 +1252,7 @@ class Control:
         if action not in ("upkeep", "log") and self.upkeep.updating():
             # This service is about to restart, the work would be cut off.
             return
-        if action in ("create", "geoblock", "upkeep", "log", "people"):
+        if action in ("create", "geoblock", "upkeep", "log", "people", "whitelist"):
             try:
                 form = json.loads(rest)
             except ValueError:
@@ -1260,8 +1262,8 @@ class Control:
                     self.create(form)
                 elif action == "upkeep":
                     self.upkeep.request(form)
-                elif action == "people":
-                    threading.Thread(target=self.people, args=(form,), daemon=True).start()
+                elif action in ("people", "whitelist"):
+                    threading.Thread(target=getattr(self, action), args=(form,), daemon=True).start()
                 elif action == "log":
                     # Docker may take a while. One at a time, the panel asks again.
                     if self.reading.acquire(blocking=False):
@@ -1319,6 +1321,22 @@ class Control:
                                          error=None, steam=steam, name=answer["people"].get(steam, {}).get("name") or people.clean(str(form.get("name") or "")) or steam,
                                          ports=ports, details=done))
             self.write("people", dict(answer, request=form.get("request"), time=time.time(), error=error))
+
+    def whitelist(self, form):
+        """The same for the whitelist of the filter."""
+        with self.asking:
+            since, done, answer, error = time.time(), False, {}, None
+            try:
+                done = whitelist.change(self.directory, form)
+                answer = whitelist.listing()
+            except Exception as failure:
+                error = str(failure)[:300] or type(failure).__name__
+                logging.error("whitelist: %s", error)
+            if done:
+                # The journal of the panel keeps no addresses.
+                logging.info("whitelist: %s %s", form["do"], form["address"])
+                self.host_action(f"white-{form['do']}", since, None)
+            self.write("whitelist", dict(answer, request=form.get("request"), time=time.time(), error=error))
 
     def crashed(self, port, moment):
         with self.lock:
@@ -1434,7 +1452,7 @@ class Control:
                             new=offer(listed), created=self.created, saved=self.saved, changed=late,
                             current={port: values for port, server in listed.items() for values in [current(server)] if values},
                             maps=known_maps(folder), loading=self.loading, loaded=self.loaded, geoblock=self.geoblock.state(),
-                            upkeep=self.upkeep.state(), crashes=crash_list(), people=True)
+                            upkeep=self.upkeep.state(), crashes=crash_list(), people=True, whitelist=whitelist.CONFIG.is_file())
             self.write("servers", snapshot)
 
     def write(self, name, data):
@@ -1470,7 +1488,7 @@ class Control:
             finally:
                 # The panel hides the buttons.
                 path.unlink(missing_ok=True)
-                for name in ("servers.json", "log.json", "people.json"):
+                for name in ("servers.json", "log.json", "people.json", "whitelist.json"):
                     (self.directory / name).unlink(missing_ok=True)
 
 
@@ -1536,7 +1554,7 @@ WantedBy=multi-user.target
     subprocess.run(["systemctl", "enable", UNIT], check=True)
     # Also applies a new version of this file.
     subprocess.run(["systemctl", "restart", UNIT], check=True)
-    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers, set the geo-block, download a backup with the passwords and update the project.")
+    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers, set the geo-block and the whitelist of the filter, download a backup with the passwords and update the project.")
 
 
 def uninstall():

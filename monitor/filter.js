@@ -154,6 +154,7 @@ $("filterOpen").onclick = () => {
   for (const field of filterInputs.values()) field.input.value = field.shown;
   filterView.showModal();
   filterState(latest);
+  openWhite();
 };
 $("filterClose").onclick = () => filterView.close();
 $("filterReset").onclick = () => {

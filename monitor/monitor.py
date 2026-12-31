@@ -241,8 +241,8 @@ class Monitor:
         # The version of the project and the backups, from there too.
         self.upkeep = None
         self.build = None
-        # Whether it can change permissions and bans.
-        self.rights = False
+        # Whether it can change permissions and bans, and the whitelist of the filter.
+        self.rights = self.whitelist = False
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -345,14 +345,14 @@ class Monitor:
         """{port: state, request in progress, last result} from control/control.py, if it runs."""
         data = read(CONTROL / "servers.json")
         if not fresh(data, now, 10):
-            self.actions, self.offer, self.geoblock, self.upkeep, self.rights = [], None, None, None, False
+            self.actions, self.offer, self.geoblock, self.upkeep, self.rights, self.whitelist = [], None, None, None, False, False
             return {}
         self.actions = data["log"]
         self.offer = dict(data["new"], created=data["created"], saved=data.get("saved"),
                           loading=data.get("loading"), loaded=data.get("loaded")) if "new" in data else None
         self.current = {int(port): values for port, values in data.get("current", {}).items()}
         self.maps, self.geoblock, self.upkeep = data.get("maps", {}), data.get("geoblock"), data.get("upkeep")
-        self.rights = bool(data.get("people"))
+        self.rights, self.whitelist = bool(data.get("people")), bool(data.get("whitelist"))
         known = {server["port"]: server for server in data.get("servers", ())}
         if "servers" in data:
             self.enlist({port: server["title"] for port, server in known.items()})
@@ -395,7 +395,7 @@ class Monitor:
         """Ask the control service to start, stop, restart or delete a server, to create or change one with
         the settings from a form or a Workshop item, to set the geo-block, to make a backup or to update the
         project. The service checks them. They hold passwords, never log them."""
-        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|log|people|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
+        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|log|people|whitelist|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
         if not request or request[4] and not isinstance(json.loads(request[4]), dict):
             raise ValueError("Unknown request")
         with self.lock:
@@ -406,6 +406,8 @@ class Monitor:
                 able = self.upkeep
             elif text.startswith(("log ", "people ")):
                 able = control
+            elif text.startswith("whitelist "):
+                able = self.whitelist
             elif request[3]:
                 able = control.get(int(request[3]), {}).get("editable")
             elif request[4]:
@@ -793,7 +795,7 @@ class Monitor:
             series = d.current["series"]
             current = [dict(d.current, active=True, series=dict(series, points=list(series["points"])))]
         self.incidents = current + list(d.events)
-        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), rights=self.rights, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), rights=self.rights, whitelist=self.whitelist, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=brief(d.current) if d.current else None,
                     last_attack=brief(d.events[0]) if d.events and 0 <= now - d.events[0]["end"] < 86400 else None,
                     telegram=bool(self.telegram),
@@ -901,6 +903,7 @@ def application(monitor, password):
         ("/upkeep.js", "upkeep.js", "text/javascript"),
         ("/log.js", "log.js", "text/javascript"),
         ("/people.js", "people.js", "text/javascript"),
+        ("/whitelist.js", "whitelist.js", "text/javascript"),
         ("/say.js", "say.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     # An open page loads itself again after an update.
@@ -967,7 +970,7 @@ def application(monitor, password):
             start("200 OK", headers + [("Content-Type", "application/gzip"), ("Content-Length", str(os.fstat(file.fileno()).st_size)),
                                       ("Content-Disposition", f'attachment; filename="{name}"')])
             return env.get("wsgi.file_wrapper", FileWrapper)(file, 65536)
-        elif path in ("/log", "/people"):
+        elif path in ("/log", "/people", "/whitelist"):
             # The page asks again until the service has written it.
             body = monitor.answer_to(path[1:], env["QUERY_STRING"]) or b"null"
             mime = "application/json"

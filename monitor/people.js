@@ -109,19 +109,10 @@ function rightsServers() {
 
 // Asked once, a change must not be made twice. True if it is done.
 async function rightsAsk(form) {
-  const request = rightsAsked = newPassword(), end = Date.now() + 15000;
+  const request = rightsAsked = newPassword();
   rightsNote(tr("Загрузка…"), false);
   rightsDraw();
-  let answer = null;
-  try {
-    const res = await command("server", "people " + JSON.stringify({...form, request}));
-    if (!res.ok) throw Error(res.status);
-    while (!answer && Date.now() < end) {
-      await new Promise(done => setTimeout(done, 250));
-      const got = await fetch("/people?" + request, {signal:AbortSignal.timeout(5000)});
-      if (got.ok) answer = await got.json();
-    }
-  } catch { /* Told below. */ }
+  const answer = await askService("people", form, request);
   if (request !== rightsAsked) return false;
   rightsAsked = null;
   if (answer && !answer.error) {

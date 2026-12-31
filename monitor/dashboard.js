@@ -730,6 +730,23 @@ function banned(data) {
 const command = (path, body) => fetch("/" + path, {method:"POST", headers:{"X-Panel":path}, body,
   signal: AbortSignal.timeout(5000)});
 
+// The control service answers with a file of its own, null if it does not. The name of the file is that
+// of the request. Asked once: a change must not be made twice.
+async function askService(kind, form, request) {
+  const end = Date.now() + 15000;
+  try {
+    const res = await command("server", kind + " " + JSON.stringify({...form, request}));
+    if (!res.ok) return null;
+    while (Date.now() < end) {
+      await new Promise(done => setTimeout(done, 250));
+      const got = await fetch("/" + kind + "?" + request, {signal:AbortSignal.timeout(5000)});
+      const answer = got.ok && await got.json();
+      if (answer) return answer;
+    }
+  } catch { /* As if it had not answered. */ }
+  return null;
+}
+
 async function unban(ip, names) {
   if (!confirm(tr("Снять бан с ") + ip + " (" + names + ")?")) return;
   unbanning.set(ip, Date.now());
@@ -798,6 +815,7 @@ function describeEvent(e, full) {
     return error ? tr("Не удалось ") + verbs[action] + ": " + error :
       {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён"), settings:tr("Настройки изменены"), workshop:tr("Карты Workshop изменены"),
         "geo-on":tr("Геоблок включён"), "geo-off":tr("Геоблок выключен"), "geo-change":tr("Геоблок изменён"), "geo-lists":tr("Списки геоблока обновлены"),
+        "white-add":tr("Адрес добавлен в белый список фильтра"), "white-remove":tr("Адрес убран из белого списка фильтра"),
         update:tr("Проект обновлён"), backup:tr("Резервная копия сделана")}[action] + tr(" из панели");
   }
   return (e.kind === "cpu" ? tr("Пик в ") + clock(e.peak_at) : e.kind === "gap" ? tr("Было на сервере ") + e.players :
