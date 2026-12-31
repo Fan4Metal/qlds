@@ -149,7 +149,17 @@ filter_unit() { printf 'xdp-rate-limit@%s.service' "$IFACE"; }
 filter_runs() { [[ -n $(systemctl list-units --plain --no-legend --state=active 'xdp-rate-limit@*.service') ]]; }
 # A running filter would ban the source of a big download.
 guarded() {
-    if filter_runs && [[ -f $DIR/control/control.py ]]; then python3 -B "$DIR/control/control.py" paused "$@"; else "$@"; fi
+    if filter_runs && [[ -f $DIR/control/control.py ]]; then
+        if [[ $(type -t "$1") == function ]]; then
+            # For the shell that Python starts.
+            export LOG
+            export -f "${1?}"
+            set -- bash -c '"$@"' bash "$@"
+        fi
+        python3 -B "$DIR/control/control.py" paused "$@"
+    else
+        "$@"
+    fi
 }
 
 load_state() {
@@ -270,7 +280,7 @@ install_docker() {
         # Whatever package fits the Docker that is here.
         for packages in docker-compose-plugin docker-compose-v2 docker-compose; do
             newer "$(candidate "$packages")" 2.20 || continue
-            run apt_get install -y "$packages"
+            run guarded apt_get install -y "$packages"
             return
         done
         die 'Docker уже есть, но Docker Compose старше 2.20. Обновите его: https://docs.docker.com/engine/install/' 'Docker is here, but Docker Compose is older than 2.20. Update it: https://docs.docker.com/engine/install/'
@@ -288,7 +298,7 @@ install_docker() {
         packages='docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin'
     fi
     # shellcheck disable=SC2086
-    run apt_get install -y $packages
+    run guarded apt_get install -y $packages
     run systemctl enable --now docker
 }
 add_docker_repository() {
@@ -371,7 +381,7 @@ start_panel() {
 }
 
 install_geoblock() {
-    run apt_get install -y ipset iptables curl
+    run guarded apt_get install -y ipset iptables curl
     if ! run guarded bash "$DIR/geoblock/geoblock.sh" install; then
         note "Геоблок не включился. Повторить: sudo bash $DIR/geoblock/geoblock.sh install" "The geo-block is not on. Try again: sudo bash $DIR/geoblock/geoblock.sh install"
     fi
@@ -417,6 +427,11 @@ install_filter() {
         no_filter "на $IFACE уже работает другая программа XDP." "another XDP program already works on $IFACE."; return
     fi
     save_state
+    # New versions come with --update.
+    if systemctl is-active --quiet "$(filter_unit)" && filter_reports; then
+        say '    Уже работает' '    Works already'
+        return
+    fi
     if ! run guarded apt_get install -y clang llvm gcc make libbpf-dev libelf-dev zlib1g-dev iproute2 procps; then
         no_filter 'не установились пакеты для сборки.' 'the packages to build it did not install.'; return
     fi
@@ -514,8 +529,8 @@ install_all() {
     TOTAL=$((4 + GEOBLOCK + FILTER))
     save_state
     step 'Пакеты и Docker' 'Packages and Docker'
-    run apt_get update
-    run apt_get install -y ca-certificates curl git python3 iproute2
+    run guarded apt_get update
+    run guarded apt_get install -y ca-certificates curl git python3 iproute2
     install_docker
     run wait_for docker info
     step 'Файлы проекта' 'Files of the project'
@@ -570,7 +585,7 @@ update_continue() {
 }
 
 uninstall() {
-    local wipe=0
+    local wipe=0 unit
     [[ -d $DIR ]] || die "В $DIR ничего не установлено." "Nothing is installed in $DIR."
     if (( ! YES )); then
         has_terminal || die 'Добавьте --yes, чтобы удалить без вопросов. Данные останутся.' 'Add --yes to remove it without questions. The data stays.'
@@ -580,9 +595,12 @@ uninstall() {
     TOTAL=1
     step 'Удаление' 'Removing'
     [[ ! -f /etc/systemd/system/qlds-control.service ]] || run python3 -B "$DIR/control/control.py" uninstall
-    if [[ -f /etc/systemd/system/qlds-geoblock.service ]]; then run bash "$DIR/geoblock/geoblock.sh" uninstall; fi
-    if (( ${FILTER:-0} )) && [[ -n $IFACE ]]; then
-        drop_filter
+    # A geo-block set up from another copy of the project is not ours.
+    if grep -qsF "$DIR/" /etc/systemd/system/qlds-geoblock.service; then run bash "$DIR/geoblock/geoblock.sh" uninstall; fi
+    if [[ -d $FILTER_DIR/.git ]]; then
+        for unit in /etc/systemd/system/multi-user.target.wants/xdp-rate-limit@*.service; do
+            [[ ! -L $unit ]] || run systemctl disable --now "${unit##*/}"
+        done
         rm -rf /usr/local/lib/xdp-rate-limit /etc/systemd/system/xdp-rate-limit@.service \
             /usr/local/sbin/{xdp-rate-loader,xdp-rate-daemon,xdp-bans,xdp-rate-limit-wrapper}
         systemctl daemon-reload
