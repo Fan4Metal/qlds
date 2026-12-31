@@ -68,9 +68,14 @@ command_again() {
     printf '%s%s' "$file" "$([[ $ACTION == install ]] || printf ' --%s' "${ACTION%-continue}")"
 }
 
+stop_tree() {
+    local child
+    for child in $(pgrep -P "$1"); do stop_tree "$child"; done
+    kill "$1" 2>/dev/null || true
+}
 interrupted() {
     trap - ERR INT TERM
-    [[ -z $CHILD ]] || kill "$CHILD" 2>/dev/null || true
+    [[ -z $CHILD ]] || stop_tree "$CHILD"
     printf '\n%s\n' "$(t 'Прервано. Повторный запуск продолжит с этого места.' 'Interrupted. Another run goes on from here.')" >&2
     exit 130
 }
@@ -78,9 +83,9 @@ interrupted() {
 # Runs a command with its output in the log, and the time on the screen.
 run() {
     printf '+ %s\n' "$*" >>"$LOG"
-    if (( ! TTY )); then "$@" >>"$LOG" 2>&1 </dev/null; return; fi
+    if (( ! TTY )); then quiet "$@"; return; fi
     local start=$SECONDS code=0 passed
-    "$@" >>"$LOG" 2>&1 </dev/null & CHILD=$!
+    quiet "$@" & CHILD=$!
     while kill -0 "$CHILD" 2>/dev/null; do
         passed=$((SECONDS - start))
         (( passed < 2 )) || printf '\r    %d:%02d ' $((passed / 60)) $((passed % 60))
@@ -90,6 +95,19 @@ run() {
     CHILD=''
     printf '\r\033[K'
     return "$code"
+}
+
+# Only the script itself reports a failure, not every shell below it.
+quiet() { (trap - ERR INT TERM; "$@") >>"$LOG" 2>&1 </dev/null; }
+# The same for a download: a server that does not answer once is no reason to stop.
+fetch() {
+    local try
+    for try in 1 2 3; do
+        if run "$@"; then return 0; fi
+        (( try < 3 )) || return 1
+        printf '    %s\n' "$(t 'Не загрузилось, пробую ещё раз' 'The download failed, trying again')"
+        sleep $((try * 10))
+    done
 }
 
 has_terminal() { { : </dev/tty; } 2>/dev/null; }
@@ -119,7 +137,7 @@ newer() { [[ -n $1 ]] && dpkg --compare-versions "$1" ge "$2"; }
 apt_get() {
     local try
     for try in {1..30}; do
-        if DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -o DPkg::Lock::Timeout=600 "$@" 2>&1 | tee "$LOG.apt"; then
+        if DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 "$@" 2>&1 | tee "$LOG.apt"; then
             rm -f "$LOG.apt"
             return 0
         fi
@@ -298,7 +316,7 @@ install_docker() {
         packages="docker.io $compose"
         for extra in docker-cli docker-buildx; do [[ -z $(candidate "$extra") ]] || packages+=" $extra"; done
     else
-        run add_docker_repository
+        fetch add_docker_repository
         packages='docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin'
     fi
     # shellcheck disable=SC2086
@@ -310,7 +328,7 @@ add_docker_repository() {
     # shellcheck source=/dev/null
     id=$(. /etc/os-release && echo "$ID") codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
     install -m 0755 -d /etc/apt/keyrings
-    curl -fsSL --retry 3 "https://download.docker.com/linux/$id/gpg" -o /etc/apt/keyrings/docker.asc
+    curl -fsSL "https://download.docker.com/linux/$id/gpg" -o /etc/apt/keyrings/docker.asc || return 1
     chmod a+r /etc/apt/keyrings/docker.asc
     echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$id $codename stable" >/etc/apt/sources.list.d/docker.list
     apt_get update
@@ -318,7 +336,7 @@ add_docker_repository() {
 
 put_files() {
     if [[ ! -d $DIR/.git ]]; then
-        run git clone --branch "$REF" "$REPO" "$DIR"
+        fetch git clone --branch "$REF" "$REPO" "$DIR"
     fi
     if [[ ! -f $DIR/.env ]]; then
         cat >"$DIR/.env" <<'EOF'
@@ -341,12 +359,12 @@ download() {
     image=$(game_image)
     if ! docker image inspect "$image" >/dev/null 2>&1; then
         say '    Образ игры, 2,3 ГБ' '    The image of the game, 2.3 GB'
-        run guarded docker pull "$image"
+        fetch guarded docker pull "$image"
     fi
-    run in_project guarded env COMPOSE_FILE=compose.yml docker compose pull redis
+    fetch in_project guarded env COMPOSE_FILE=compose.yml docker compose pull redis
     say '    Панель' '    The panel'
     # .env names a second file that is there only after the control service has run.
-    run in_project guarded env COMPOSE_FILE=compose.yml docker compose build monitor
+    fetch in_project guarded env COMPOSE_FILE=compose.yml docker compose build monitor
     maps_missing || return 0
     say '    Карты из Steam Workshop' '    Maps of the Steam Workshop'
     # Next to a running game steamcmd can take the last memory of a small host.
@@ -439,7 +457,7 @@ install_filter() {
     if ! run guarded apt_get install -y clang llvm gcc make libbpf-dev libelf-dev zlib1g-dev iproute2 procps; then
         no_filter 'не установились пакеты для сборки.' 'the packages to build it did not install.'; return
     fi
-    [[ -d $FILTER_DIR/.git ]] || run guarded git clone --branch "$FILTER_REF" "$FILTER_REPO" "$FILTER_DIR"
+    [[ -d $FILTER_DIR/.git ]] || fetch guarded git clone --branch "$FILTER_REF" "$FILTER_REPO" "$FILTER_DIR"
     client=$(ssh_connection); client=${client%% *}
     if [[ ! -f /etc/xdp-rate-limit/config.json ]]; then
         run write_filter_settings "$client"
@@ -552,15 +570,13 @@ install_all() {
 
 installed() { [[ -d $DIR/.git && -f $DIR/.env ]] || die "В $DIR ничего не установлено." "Nothing is installed in $DIR."; }
 
-# git merges only what needs no decision, so nothing of the owner gets lost.
-pull() {
-    guarded git -C "$1" fetch origin "$2" && git -C "$1" merge --ff-only FETCH_HEAD
-}
 update() {
     installed
     TOTAL=$((3 + (${FILTER:-0} ? 1 : 0)))
     step 'Новая версия' 'The new version'
-    if ! run pull "$DIR" "$REF"; then
+    fetch guarded git -C "$DIR" fetch origin "$REF"
+    # Only what needs no decision, so nothing of the owner gets lost.
+    if ! run git -C "$DIR" merge --ff-only FETCH_HEAD; then
         git -C "$DIR" status --short | sed 's/^/    /'
         die "Файлы проекта в $DIR изменены и мешают обновлению. Свои настройки храните в .env, instances/ и geoblock/allow.txt. Журнал: $LOG" "Files of the project in $DIR were changed and are in the way. Keep your settings in .env, instances/ and geoblock/allow.txt. The log: $LOG"
     fi
@@ -578,7 +594,8 @@ update_continue() {
     if (( ${FILTER:-0} )) && [[ -d $FILTER_DIR/.git ]]; then
         step 'Фильтр XDP' 'The XDP filter'
         before=$(git -C "$FILTER_DIR" rev-parse HEAD)
-        if ! run pull "$FILTER_DIR" "$FILTER_REF"; then
+        fetch guarded git -C "$FILTER_DIR" fetch origin "$FILTER_REF"
+        if ! run git -C "$FILTER_DIR" merge --ff-only FETCH_HEAD; then
             note "Файлы в $FILTER_DIR изменены, фильтр остался прежним." "Files in $FILTER_DIR were changed, the filter stays as it is."
         elif [[ $before != "$(git -C "$FILTER_DIR" rev-parse HEAD)" ]]; then
             build_filter
