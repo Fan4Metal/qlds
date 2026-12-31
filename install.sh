@@ -327,11 +327,13 @@ download() {
         say '    Образ игры, 2,3 ГБ' '    The image of the game, 2.3 GB'
         run guarded docker pull "$image"
     fi
+    run in_project guarded env COMPOSE_FILE=compose.yml docker compose pull redis
     say '    Панель' '    The panel'
     # .env names a second file that is there only after the control service has run.
     run in_project guarded env COMPOSE_FILE=compose.yml docker compose build monitor
     say '    Карты из Steam Workshop' '    Maps of the Steam Workshop'
-    if ! run in_project guarded env COMPOSE_FILE=compose.yml docker compose run --rm -T workshop; then
+    # This container stays: steamcmd updates itself in it, and the first server starts sooner.
+    if ! run in_project guarded env COMPOSE_FILE=compose.yml docker compose up --no-deps --exit-code-from workshop workshop; then
         note 'Карты Workshop не загрузились. Их ещё раз загрузит первый запуск сервера.' 'The Workshop maps did not load. The first start of a server tries again.'
     fi
 }

@@ -926,20 +926,17 @@ def compose_up(server, recreate=False):
         if not (PROJECT / name).is_file():
             raise DockerError(f"{name} is missing, copy it from {name}.example")
     write_compose()
-    with filter_paused() if downloads() else nullcontext():
+    # A first start runs steamcmd too, whose own update alone looks like a flood.
+    with nullcontext() if recreate and has_image() else filter_paused():
         compose("up", "-d", *(("--no-deps", "--force-recreate") if recreate else ("--no-recreate",)), server.service)
 
 
-def downloads():
-    """Whether the start of a new container has much to download: the image or the maps."""
+def has_image():
     try:
         docker("GET", f"/images/{image()}/json", timeout=10)
-        folder = steamapps(containers()) or volume()
-    except (DockerError, OSError, TypeError):
         return True
-    path = PROJECT / INSTANCES / "workshop.txt"
-    items = workshop_ids(path if path.is_file() else PROJECT / "workshop.txt")
-    return not folder or any(not item_folder(folder, item).is_dir() for item in items)
+    except (DockerError, OSError):
+        return False
 
 
 def perform(action, port):

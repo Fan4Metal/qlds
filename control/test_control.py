@@ -384,6 +384,21 @@ class ControlTests(unittest.TestCase):
         self.ask(b"restart 27960")
         self.assertEqual((len(self.calls), self.commands[0][0][-1]), (1, "ffa"))
 
+    def test_pause_of_the_filter(self):
+        self.folders()
+        paused = []
+        def pause():
+            paused.append(1)
+            return control.nullcontext()
+        server = control.servers()[27960]
+        with patch.object(control, "filter_paused", pause):
+            for recreate, there, wanted in ((False, True, 1), (True, True, 0), (True, False, 1)):
+                del paused[:]
+                (self.project / "servers/ffa/secret.cfg").touch()
+                with patch.object(control, "has_image", lambda: there):
+                    control.compose_up(server, recreate)
+                self.assertEqual(len(paused), wanted)
+
     def test_first_map(self):
         path = self.folders()
         self.create(**{**self.FORM, **self.NEW, "source": None})
