@@ -424,19 +424,22 @@ install_geoblock() {
 
 # Whether this SSH session, or without one the way out, still works.
 link_works() {
-    local client port info='' try
-    read -r client port _ <<<"$(ssh_connection)"
+    local client port server='' info='' line try
+    read -r client port _ server <<<"$(ssh_connection)"
     for try in {1..15}; do
         # Something for the client to acknowledge.
         printf '.'
         sleep 2
         if [[ -n $client ]]; then
             info=$(ss -Htni state established "dst [${client}] and dport = :$port" 2>/dev/null || true)
-            # The client has confirmed something since the filter came, not long before.
-            if [[ $info != *unacked:* && $info =~ lastack:([0-9]+) ]] && (( BASH_REMATCH[1] < try * 2000 )); then
-                printf '\n'
-                return 0
-            fi
+            # Somebody has confirmed something since the filter came. Any client of sshd will do:
+            # the driver would lose them all, and this session may be an old one that broke before.
+            while IFS= read -r line; do
+                if [[ $line != *unacked:* && $line =~ lastack:([0-9]+) ]] && (( BASH_REMATCH[1] < try * 2000 )); then
+                    printf '\n'
+                    return 0
+                fi
+            done < <(ss -HtniO state established "sport = :${server:-22}" 2>/dev/null || true)
             [[ -n $info ]] || client=''
         elif curl -fsS --max-time 10 -o /dev/null https://github.com 2>>"$LOG"; then
             printf '\n'

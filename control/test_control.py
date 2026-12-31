@@ -966,6 +966,11 @@ class SshTests(unittest.TestCase):
             self.assertEqual(whitelist.tunnel(), "198.51.100.3 5000 192.0.2.1 22")
             text = text.replace("127.0.0.1:8787", "127.0.0.1:8786")
             self.assertEqual(whitelist.tunnel(), "198.51.100.1 5000 192.0.2.1 22")
+            # Broken an hour ago, but the system does not know yet.
+            text = text.split("\n")
+            text[0] += " cubic rto:204 lastsnd:3600000 lastrcv:3600000 lastack:3600000"
+            text = "\n".join(text)
+            self.assertEqual(whitelist.tunnel(), "198.51.100.3 5000 192.0.2.1 22")
         with patch.object(whitelist.subprocess, "run", side_effect=FileNotFoundError):
             self.assertEqual((whitelist.ssh_clients(), whitelist.tunnel()), ([], None))
 

@@ -56,9 +56,10 @@ def title(pid):
 
 
 def sessions():
-    """(process, local end, remote end) of the connections of those who are logged in over SSH now."""
+    """(process, local end, remote end, milliseconds without data from there) of the connections of
+    those who are logged in over SSH now."""
     try:
-        lines = subprocess.run(["ss", "-Htnp", "state", "established"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        lines = subprocess.run(["ss", "-HtnpiO", "state", "established"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                timeout=10, check=False, encoding="utf-8", errors="replace").stdout.splitlines()
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -67,7 +68,8 @@ def sessions():
         parts = line.split(None, 4)
         if len(parts) == 5 and '"sshd' in parts[4]:
             ends = [(address.strip("[]").rpartition("::ffff:")[2], port) for address, _, port in (end.rpartition(":") for end in parts[2:4])]
-            found += [(pid, *ends) for pid in re.findall(r"pid=(\d+)", parts[4]) if LOGGED_IN.fullmatch(title(pid))]
+            silent = re.search(r"\blastrcv:(\d+)", parts[4])
+            found += [(pid, *ends, int(silent[1]) if silent else 0) for pid in re.findall(r"pid=(\d+)", parts[4]) if LOGGED_IN.fullmatch(title(pid))]
     return found
 
 
@@ -78,15 +80,16 @@ def outer(address):
 
 def ssh_clients():
     """IPv4 addresses of those who are logged in over SSH now."""
-    return sorted({address for _, _, (address, _) in sessions() if network(address) and outer(address)})
+    return sorted({address for _, _, (address, _), _ in sessions() if network(address) and outer(address)})
 
 
 def tunnel():
-    """SSH_CONNECTION of the session through which the panel is open, or else of any other. None without one."""
+    """SSH_CONNECTION of the session through which the panel is open, or else of any other. None without one.
+    A connection that broke long ago may still be there, so the latest one to say something is taken."""
     found = sessions()
-    panel = {pid for pid, _, there in found if there == ("127.0.0.1", PANEL)}
-    chosen = sorted((pid not in panel, *there, *here) for pid, here, there in found if outer(there[0]))
-    return " ".join(chosen[0][1:]) if chosen else None
+    panel = {pid for pid, _, there, _ in found if there == ("127.0.0.1", PANEL)}
+    chosen = sorted((pid not in panel, silent, *there, *here) for pid, here, there, silent in found if outer(there[0]))
+    return " ".join(chosen[0][2:]) if chosen else None
 
 
 def listing():
