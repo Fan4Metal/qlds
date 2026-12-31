@@ -134,8 +134,8 @@ def folder(project, gid):
     return path
 
 
-def create(project, gid):
-    """Make a backup, return its name. Only the last ones stay."""
+def create(project, gid, needed=None):
+    """Make a backup, return its name. Only the last ones stay, and the one that is needed."""
     place = folder(project, gid)
     name = time.strftime("qlds-%Y%m%d-%H%M%S.tar.gz")
     temp = place / (name + ".tmp")
@@ -179,7 +179,8 @@ def create(project, gid):
         temp.unlink(missing_ok=True)
         raise
     for old in saved(project)[KEEP:]:
-        (place / old["name"]).unlink(missing_ok=True)
+        if place / old["name"] != needed:
+            (place / old["name"]).unlink(missing_ok=True)
     logging.info("Backup: %s", name)
     return name
 
@@ -243,7 +244,7 @@ def restore(project, gid, path, agreed):
         print("All the servers and the panel stop, their present settings and data are replaced.")
         if input("Go on? [y/N] ").strip().lower() not in ("y", "yes", "д", "да"):
             raise BackupError("Nothing was changed")
-    print(f"The present state is saved first: {FOLDER}/{create(project, gid)}")
+    print(f"The present state is saved first: {FOLDER}/{create(project, gid, path)}")
     # It would write to the same files.
     subprocess.run(["systemctl", "stop", control.UNIT], check=False)
     try:
@@ -259,6 +260,8 @@ def restore(project, gid, path, agreed):
         subprocess.run([sys.executable, "-B", str(project / "control/control.py"), "install"], check=True)
         control.compose("up", "-d", "--no-deps", "redis", "monitor")
     print("Restored. Start the servers in the panel, its password is that of the backup.")
+    if any(name.startswith("project/geoblock/") for name in files):
+        print("If the geo-block is on, save it once in the panel: the rules are still those of before.")
     for name, text in (("changes.patch", "edits of files of the project"), ("host/xdp-rate-limit.json", "settings of the XDP filter")):
         if name in files:
             print(f"Not applied, look at it yourself: {name} in the backup, {text}.")

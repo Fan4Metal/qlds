@@ -933,6 +933,11 @@ class UpkeepTests(unittest.TestCase):
         backup.create(self.project, 1000)
         self.assertEqual(len(backup.saved(self.project)), backup.KEEP)
         self.assertTrue((path.parent / "redis-1.rdb").is_file())
+        # The one that is about to be restored is not lost either.
+        needed = path.parent / "qlds-20250101-000000.tar.gz"
+        needed.write_bytes(b"")
+        backup.create(self.project, 1000, needed)
+        self.assertTrue(needed.is_file())
 
     def test_failed_backup_leaves_nothing(self):
         def broken(*arguments, **options):
