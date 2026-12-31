@@ -374,10 +374,13 @@ Use minqlx commands in-game (default prefix `!`). A few common ones:
 - `!help` — list commands
 - `!map <name> <factory>` — change map (e.g. `!map campgrounds ffa`)
 - `!ban <id>` / `!kick <id>` — moderation
+- `!setperm <id> <level>` — the permission level of a player, from 0 to 5
 - `!reload_access` — reload `access.txt` after editing it
 
-The server may rewrite `access.txt` on map exit/shutdown, so prefer managing
-access via in-game commands once it's running.
+The monitoring panel does the same with the button «Права и баны» (Permissions
+and bans) on the tab with the players: minqlx levels and bans for chosen servers,
+and the roles in `access.txt`. The file is mounted read-only and shared by all
+servers. The game reads it again at every change of the map.
 
 ### Steam connection
 

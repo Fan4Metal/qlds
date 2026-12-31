@@ -1,5 +1,6 @@
 """Local telemetry for the local monitoring dashboard. In return the dashboard tells about
-an attack on the host and brings the messages of the administrator, for the chat of the game."""
+an attack on the host and brings the messages of the administrator, for the chat of the game,
+and the bans, for those who are playing."""
 from collections import deque
 import json
 import os
@@ -65,7 +66,7 @@ class monitoring(minqlx.Plugin):
             # Steam IDs of those who know about the attack, None without one.
             self.told = None
             # The last message of the administrator. Those from before the start are old.
-            self.heard = int(time.time() * 1000)
+            self.heard = self.kicked = int(time.time() * 1000)
             # The scores are shown after a match, the game still calls it in progress.
             self.over = False
             self.add_hook("player_disconnect", self.disconnect)
@@ -138,6 +139,19 @@ class monitoring(minqlx.Plugin):
                     self.center_print(centered(text))
             self.heard = number
 
+    def expel(self, players):
+        """Kick those who have just been banned in the dashboard, the ban itself is in Redis."""
+        try:
+            bans = [(b["id"], str(b["steam"]), str(b["reason"])) for b in json.loads((DIRECTORY / "kick.state").read_text(encoding="utf-8"))
+                    if b["id"] > self.kicked and self.port in b["ports"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        for number, steam, reason in sorted(bans):
+            self.kicked = number
+            for player in players if time.time() * 1000 - number <= MESSAGE_AGE * 1000 else ():
+                if str(player.steam_id) == steam:
+                    player.kick("has been banned" + (f": {reason}" if reason else "."))
+
     def sample(self):
         # Only read Player objects on the game thread. No network calls, DNS,
         # Redis or disk writes here. The shared mount is a small tmpfs.
@@ -151,6 +165,7 @@ class monitoring(minqlx.Plugin):
             present = self.players()
             self.attack_notice([p for p in present if str(p.steam_id) != "0" and not str(p.steam_id).startswith("9")])
             self.announce()
+            self.expel(present)
             for player in present:
                 steam = str(player.steam_id)
                 if steam == "0" or steam.startswith("9"):
@@ -164,7 +179,7 @@ class monitoring(minqlx.Plugin):
                 self.departures.popleft()
             data = dict(time=stamp, players=players, bots=bots, process_cpu=time.process_time(),
                         disconnects=list(self.departures),
-                        map=self.get_cvar("mapname"), rx=rx, tx=tx, heard=self.heard,
+                        map=self.get_cvar("mapname"), rx=rx, tx=tx, heard=self.heard, kicks=True,
                         match=bool(self.game and self.game.state == "in_progress" and not self.over))
             tmp = DIRECTORY / f"{self.port}.tmp"
             tmp.write_text(json.dumps(data), encoding="utf-8")

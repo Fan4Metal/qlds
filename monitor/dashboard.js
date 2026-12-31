@@ -635,6 +635,7 @@ function render(data) {
   geoState(data);
   upkeepState(data);
   logState();
+  rightsState(data);
   players(data);
   banned(data);
   attackNews(data);
@@ -770,6 +771,12 @@ function attackOrigins(countries) {
   return places ? [tr("откуда: ") + places] : [];
 }
 
+function describeRights(action, ports, first, second) {
+  const facts = action === "ban" ? [tr("Забанен: ") + rightsTerm(first), ...(second ? [second] : [])] : action === "unban" ? [tr("Бан снят")] :
+    [...(first == null ? [] : [tr("Права minqlx: уровень ") + first]), ...(second == null ? [] : [tr("в самой игре: ") + RIGHTS_ROLES[second]])];
+  return [...facts, ...(ports.length > 1 ? [ports.map(serverName).join(", ")] : [])].join(" · ");
+}
+
 function describeEvent(e, full) {
   if (e.kind === "attack") {
     const least = e.partial ? "≥ " : "";
@@ -786,6 +793,7 @@ function describeEvent(e, full) {
   if (e.kind === "server") {
     const [action, error, ...message] = JSON.parse(e.reason);
     if (action === "say") return describeMessage(...message);
+    if (["ban", "unban", "rights"].includes(action)) return describeRights(action, ...message);
     if (action === "crash") return tr("Завершился с ошибкой, Docker запускает его снова");
     return error ? tr("Не удалось ") + verbs[action] + ": " + error :
       {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён"), settings:tr("Настройки изменены"), workshop:tr("Карты Workshop изменены"),

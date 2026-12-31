@@ -804,6 +804,47 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("./backups:/backups:ro", compose)
         self.assertIn(f'NAME = re.compile(r"{monitor.BACKUP.pattern}")', (monitor.ROOT.parent / "control/backup.py").read_text(encoding="utf-8"))
 
+    def test_people(self):
+        path = Path(__file__).resolve().parents[1] / "minqlx-plugins" / "monitoring.py"
+        spec = importlib.util.spec_from_file_location("monitoring", path)
+        mod = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, minqlx=SimpleNamespace(Plugin=type("Plugin", (), dict(add_hook=lambda *args: None)))):
+            spec.loader.exec_module(mod)
+        t, folder, kicked, plugins = time.time(), self.root / "control", [], {}
+        mod.DIRECTORY = self.root
+        folder.mkdir()
+        for port in (27960, 27961):
+            with patch.dict(os.environ, NET_PORT=str(port), MONITORING="1"), patch.object(mod.time, "time", lambda: t - 5):
+                plugins[port] = mod.monitoring()
+        players = [SimpleNamespace(steam_id=76561198000000001 + n, kick=lambda text, n=n: kicked.append((n, text))) for n in range(2)]
+        def entry(number, moment, reason, **more):
+            return dict(dict(id=int(moment * 1e9) + number, time=moment, end=moment, port=None, action="ban", error=None, steam="76561198000000002", name="Rude",
+                             ports=[27960, 27962], details=[3600, reason]), **more)
+        def publish(now, *log, **more):
+            (folder / "servers.json").write_text(json.dumps(dict(time=now, states={"27960": "running"}, busy={}, log=log, **more)))
+            self.panel.status = self.panel.collect(now)
+            with patch.object(mod.time, "time", lambda: now):
+                for port, plugin in plugins.items():
+                    plugin.expel(players)
+        publish(t)
+        self.assertFalse(self.panel.status["rights"])
+        started = dict(id=1, time=t - 20, end=t - 10, port=27960, action="start", error=None)
+        ban = entry(0, t, "Грубость", port=27960)
+        publish(t + 1, started, ban, people=True)
+        publish(t + 2, started, ban, people=True)
+        self.assertEqual(kicked, [(1, "has been banned: Грубость")])
+        self.assertTrue(self.panel.status["rights"])
+        # It is no request about the server itself.
+        self.assertEqual(self.panel.status["servers"][0]["control"]["last"]["action"], "start")
+        publish(t + 9, ban, entry(1, t + 8, ""), entry(2, t + 8.5, "", ports=[27962]))
+        self.assertEqual(kicked[1:], [(1, "has been banned.")])
+        # A panel that starts later finds old entries.
+        monitor.Kicks(self.root / "old.state").check(t + 100, [ban])
+        self.assertFalse((self.root / "old.state").exists())
+        rows = health.timeline(self.panel.health_path, t + 10, 1, "server", 0)["rows"]
+        self.assertEqual([(row["name"], row["steam"], json.loads(row["reason"])) for row in rows if row["steam"]][-1],
+                         ("Rude", "76561198000000002", ["ban", None, [27960, 27962], 3600, "Грубость"]))
+
     def test_log(self):
         t = time.time()
         folder = self.root / "control"

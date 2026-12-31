@@ -202,6 +202,29 @@ class Messages:
         return dict(recent[-1], time=now)
 
 
+class Kicks:
+    """Tells the plugin whom to kick after a ban in the panel: minqlx itself looks at the bans only
+    when somebody connects."""
+    def __init__(self, path):
+        self.path = path
+        self.last = None
+
+    def check(self, now, actions):
+        """`actions` are those that the control service has finished lately."""
+        bans = [dict(id=a["id"] // 10**6, steam=a["steam"], ports=a["ports"], reason=a["details"][1]) for a in actions
+                if a["action"] == "ban" and 0 <= now - a["end"] < MESSAGE_AGE]
+        number = max((ban["id"] for ban in bans), default=None)
+        if number is None or number == self.last:
+            return
+        tmp = self.path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(bans), encoding="utf-8")
+            tmp.replace(self.path)
+            self.last = number
+        except OSError:
+            logging.exception("Cannot tell the game servers about a ban")
+
+
 class Alerts:
     """Turn collected state into messages. One call of `send` per check at most."""
     def __init__(self, send, lost=3, show=partial(clock, timezone.utc), gone=None):

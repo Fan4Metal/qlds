@@ -21,6 +21,7 @@
   <script defer src="/geoblock.js"></script>
   <script defer src="/upkeep.js"></script>
   <script defer src="/log.js"></script>
+  <script defer src="/people.js"></script>
   <script defer src="/say.js"></script>
   <script defer src="/plan.js"></script>
   <script defer src="/geography.js"></script>
@@ -146,6 +147,7 @@
     <div class="heading">
       <h2>Сейчас на серверах <span id="hereCount"></span></h2>
       <label>Сервер <select id="server"><option value="">Все серверы</option></select></label>
+      <button id="rightsOpen" aria-haspopup="dialog" hidden>Права и баны</button>
       <button class="say-open" aria-haspopup="dialog">Написать игрокам</button>
     </div>
     <div class="scroll"><table>
@@ -342,7 +344,7 @@
       <h2 id="playerName"></h2>
       <button id="playerClose" aria-label="Закрыть" title="Закрыть">✕</button>
     </div>
-    <div class="player-links"><span id="playerId"></span><a id="playerSteam" target="_blank" rel="noreferrer">Профиль Steam</a><a id="playerRating" target="_blank" rel="noreferrer">Страница на QLStats</a></div>
+    <div class="player-links"><span id="playerId"></span><a id="playerSteam" target="_blank" rel="noreferrer">Профиль Steam</a><a id="playerRating" target="_blank" rel="noreferrer">Страница на QLStats</a><button id="playerRights" class="nick" aria-haspopup="dialog" hidden>Права и бан</button></div>
     <div id="playerNow" hidden></div>
     <div id="playerElo"><span id="playerModes" role="status"></span><button id="playerAsk">Запросить Elo</button></div>
     <div id="playerNote" role="status"></div>
@@ -453,6 +455,31 @@
       <button id="geoSave">Сохранить</button><button type="button" id="geoCancel">Отмена</button>
       <span id="geoNote" class="warn" role="status"></span>
     </div>
+  </form>
+</dialog>
+<dialog id="rights" class="settings" aria-labelledby="rightsTitle">
+  <div class="player-title">
+    <h2 id="rightsTitle">Права и баны</h2>
+    <button id="rightsClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <div class="switch" id="rightsTabs" role="group" aria-label="Раздел"><button value="levels" aria-pressed="true"></button><button value="bans"></button></div>
+  <div id="rightsRows"></div>
+  <form id="rightsForm" novalidate autocomplete="off">
+    <h3 id="rightsWhat"></h3>
+    <div class="fields">
+      <label class="whole"><span>SteamID64</span><input id="rightsSteam" maxlength="100" spellcheck="false" autocapitalize="off"><small id="rightsWho"></small></label>
+    </div>
+    <div class="fields" id="rightsLevels">
+      <label><span>Уровень minqlx</span><select id="rightsLevel"></select><small>Команды с «!», действует сразу</small></label>
+      <label><span>Роль в самой игре</span><select id="rightsRole"></select><small>access.txt, со следующей карты, на всех серверах</small></label>
+    </div>
+    <div class="fields" id="rightsBans">
+      <label><span>Срок</span><select id="rightsTerm"></select><small>Заменит прежний бан, если он есть</small></label>
+      <label><span>Причина</span><input id="rightsReason" maxlength="100"><small id="rightsReasonHint"></small></label>
+    </div>
+    <div class="checks" id="rightsServers" role="group" aria-label="Серверы"></div>
+    <p>На неотмеченных серверах уровни и баны не меняются. Владельца задают настройки сервера.</p>
+    <div class="actions"><button id="rightsSave"></button><span id="rightsNote" role="status"></span></div>
   </form>
 </dialog>
 <dialog id="log" class="settings" aria-labelledby="logTitle">

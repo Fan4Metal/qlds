@@ -45,6 +45,7 @@ function openPlayer(id, name) {
   $("playerElo").hidden = !known;
   playerRating(id);
   playerNow();
+  rightsState(latest);
   if (!cardView.open) cardView.showModal();
   cardView.scrollTop = 0;
   loadPlayer();

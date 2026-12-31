@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import zipfile
 import backup
 import control
 import geoblock
+import people
 import rules
 import update
 
@@ -731,6 +733,156 @@ class ControlTests(unittest.TestCase):
 def event(action, second, container="ffa-id", service="ffa", **details):
     return {"Action": action, "timeNano": second * 10**9 + 5,
             "Actor": {"ID": container, "Attributes": {"com.docker.compose.service": service, **details}}}
+
+
+class FakeRedis:
+    """The few commands that people.py needs."""
+    def __init__(self, data):
+        self.data, self.number, self.log = data, 0, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    keys, together = people.Redis.keys, people.Redis.together
+
+    def __call__(self, name, *args):
+        base = self.data.setdefault(self.number, {})
+        self.log.append(name)
+        if name == "SELECT":
+            self.number = args[0]
+        elif name == "SCAN":
+            pattern = re.compile(re.escape(args[2]).replace(re.escape("*"), ".*"))
+            return ["0", [key for key in base if pattern.fullmatch(key)]]
+        elif name == "GET":
+            return base.get(args[0])
+        elif name == "SET":
+            base[args[0]] = str(args[1])
+        elif name == "TYPE":
+            return {list: "list", dict: "hash", str: "string"}.get(type(base.get(args[0])), "none")
+        elif name == "LINDEX":
+            return base[args[0]][args[1]]
+        elif name == "ZCARD":
+            return len(base.get(args[0], {}))
+        elif name == "ZADD":
+            base.setdefault(args[0], {})[str(args[2])] = args[1]
+        elif name == "ZRANGEBYSCORE":
+            rows = sorted((score, member) for member, score in base.get(args[0], {}).items() if score >= args[1])
+            return [str(value) for score, member in rows for value in (member, score)]
+        elif name == "HSET":
+            base.setdefault(args[0], {}).update(zip(args[1::2], args[2::2]))
+        elif name == "HGET":
+            return base.get(args[0], {}).get(args[1])
+        elif name == "EXEC":
+            return []
+
+
+class PeopleTests(unittest.TestCase):
+    OWNER, ADMIN, OTHER = "76561198000000001", "76561198000000002", "76561198000000003"
+
+    def setUp(self):
+        self.data = {0: {f"minqlx:players:{self.ADMIN}": ["^1Ad^7min", "old"], f"minqlx:players:{self.ADMIN}:permission": "3",
+                         f"minqlx:players:{self.OTHER}:permission": "0", "minqlx:players:1:permission": "5"}}
+        self.redis = FakeRedis(self.data)
+        self.bases, self.owners = {0: [27960], 6: [27961, 27966]}, {27960: self.OWNER, 27961: "", 27966: self.OTHER}
+
+    def list(self, access=""):
+        return people.listing(self.redis, self.bases, self.owners, access)
+
+    def test_listing(self):
+        access = f"# {self.OTHER}|admin\n{self.ADMIN}|mod\n 76561198000000009 | BAN  # rude\n0|admin\n"
+        found = self.list(access)
+        self.assertEqual({steam: (p["name"], p["levels"], p["owner"], p["role"]) for steam, p in found.items()},
+                         {self.ADMIN: ("Admin", {27960: 3}, [], "mod"), self.OWNER: ("", {}, [27960], ""), self.OTHER: ("", {}, [27966], ""),
+                          "76561198000000009": ("", {}, [], "ban")})
+
+    def test_ban(self):
+        form = dict(steam=self.ADMIN, ports=[27960, 27966], seconds=3600, reason="Грубость ")
+        people.ban(self.redis, form, self.bases, self.owners)
+        bans = self.list()[self.ADMIN]["bans"]
+        # Two servers with one database are banned together.
+        self.assertEqual(({port: ban["reason"] for port, ban in bans.items()}), {27960: "Грубость", 27961: "Грубость", 27966: "Грубость"})
+        self.assertAlmostEqual(bans[27960]["end"], time.time() + 3600, delta=5)
+        base = f"minqlx:players:{self.ADMIN}:bans"
+        # As minqlx-plugins/ban.py reads it.
+        record = self.data[0][base + ":0"]
+        self.assertEqual(set(record), {"expires", "reason", "issued", "issued_by"})
+        plugin = (ROOT / "minqlx-plugins/ban.py").read_text(encoding="utf-8")
+        self.assertIn(f'TIME_FORMAT = "{people.TIME_FORMAT}"', plugin)
+        self.assertIn(f'PLAYER_KEY = "{people.KEY}"', plugin)
+        # A shorter one takes the place of the longer one.
+        people.ban(self.redis, dict(form, seconds=60, ports=[27960]), self.bases, self.owners)
+        self.assertEqual([number for number, _ in people.active(self.redis, self.ADMIN, time.time())], ["1"])
+        people.unban(self.redis, dict(steam=self.ADMIN, ports=[27960, 27961]), self.bases)
+        self.assertEqual(self.list()[self.ADMIN]["bans"], {})
+        self.assertEqual(len(self.data[0][base]), 2)
+
+    def test_not_everybody(self):
+        good = dict(steam=self.ADMIN, ports=[27960], seconds=3600, reason="")
+        for change in (dict(steam="7"), dict(steam=5), dict(ports=[1]), dict(ports=[]), dict(ports="27960"), dict(ports=[True]), dict(seconds=1), dict(seconds=1e4),
+                       dict(seconds=10 ** 10), dict(reason='a"b'), dict(reason="a;b"), dict(reason="a\nb"), dict(reason="x" * 101), dict(reason=None),
+                       dict(steam=self.OWNER), dict(steam=self.OTHER, ports=[27960, 27966])):
+            with self.assertRaises(people.PeopleError, msg=str(change)):
+                people.ban(self.redis, {**good, **change}, self.bases, self.owners)
+        people.set_level(self.redis, dict(steam=self.ADMIN, ports=[27960], level=5), self.bases)
+        self.assertRaisesRegex(people.PeopleError, "all the permissions", people.ban, self.redis, good, self.bases, self.owners)
+        self.assertNotIn("ZADD", self.redis.log)
+        for level in (6, -1, "2", None, True, 2.0):
+            with self.assertRaises(people.PeopleError, msg=str(level)):
+                people.set_level(self.redis, dict(steam=self.ADMIN, ports=[27960], level=level), self.bases)
+
+    def test_access(self):
+        text = f"# The list\r\n{self.ADMIN}|mod\r\n{self.OTHER}|ban\n{self.ADMIN}|admin\n"
+        self.assertEqual(people.with_role(text, self.ADMIN, "mod"), f"# The list\r\n{self.ADMIN}|mod\r\n{self.OTHER}|ban\n")
+        self.assertEqual(people.with_role(text, self.OTHER, ""), f"# The list\r\n{self.ADMIN}|mod\r\n{self.ADMIN}|admin\n")
+        self.assertEqual(people.with_role("# end", self.OWNER, "admin"), f"# end\n{self.OWNER}|admin\n")
+        self.assertEqual(people.with_role(text, self.OWNER, ""), text)
+
+    def test_protocol(self):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+        with patch.object(people.socket, "create_connection", lambda *args: ours), people.Redis("192.0.2.1") as redis:
+            theirs.sendall("+OK\r\n:7\r\n$-1\r\n$4\r\nя\r\n\r\n*2\r\n$1\r\na\r\n*0\r\n-ERR no\r\n".encode())
+            self.assertEqual([redis("SET", "ключ", 5), redis("A"), redis("A"), redis("A"), redis("A")], ["OK", 7, None, "я\r\n", ["a", []]])
+            self.assertRaisesRegex(people.PeopleError, "ERR no", redis, "A")
+            self.assertTrue(theirs.recv(200).startswith("*3\r\n$3\r\nSET\r\n$8\r\nключ\r\n$1\r\n5\r\n".encode()))
+            theirs.shutdown(socket.SHUT_WR)
+            self.assertRaisesRegex(people.PeopleError, "does not answer", redis, "A")
+
+    def test_requests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project, copied = Path(tmp), []
+            for mode, text in (("ffa", f'set qlx_owner "{self.OWNER}"\n'), ("duel", 'set qlx_redisDatabase "9"\n'), ("ca", 'set qlx_redisAddress "elsewhere"\n'), ("tdm", 'set qlx_redisDatabase "9"\n')):
+                (project / "servers" / mode).mkdir(parents=True)
+                (project / "servers" / mode / "secret.cfg").write_text(text)
+                (project / "servers" / mode / "server.cfg").write_bytes((ROOT / "servers" / mode / "server.cfg").read_bytes())
+            (project / "access.txt").write_text(f"{self.OTHER}|ban\n")
+            def outside(command, timeout):
+                copied.append(command[0])
+                Path(command[-1]).write_bytes(Path(command[-2]).read_bytes())
+            with patch.object(control, "PROJECT", project), patch.object(control, "containers", dict), patch.object(control, "outside", outside), \
+                    patch.object(control, "redis_address", lambda: "192.0.2.1"), patch.object(control.people, "Redis", lambda address: self.redis), \
+                    patch.object(control.os, "chown", lambda *args: None, create=True):
+                panel = control.Control(project, 1000)
+                def ask(**form):
+                    panel.people(dict(form, request="r"))
+                    return json.loads((project / "people.json").read_text(encoding="utf-8"))
+                answer = ask(do="list")
+                self.assertEqual((answer["ports"], answer["error"], answer["people"][self.OTHER]["role"]), ([27960, 27962, 27963], None, "ban"))
+                self.assertEqual(list(panel.log), [])
+                answer = ask(do="rights", steam=self.ADMIN, ports=[27960, 27962], level=2, role="admin")
+                self.assertEqual((answer["people"][self.ADMIN]["levels"], answer["people"][self.ADMIN]["role"]), ({"27960": 2, "27962": 2, "27963": 2}, "admin"))
+                ask(do="unban", steam=self.OTHER, ports=[], role="")
+                self.assertEqual((project / "access.txt").read_text(), f"{self.ADMIN}|admin\n")
+                ask(do="ban", steam=self.OTHER, ports=[27962], seconds=60, reason="x", name="^1Some\none")
+                self.assertEqual([(e["action"], e["port"], e["name"], e["ports"], e["details"]) for e in panel.log],
+                                 [("rights", None, "Admin", [27960, 27962, 27963], [2, "admin"]), ("unban", None, self.OTHER, [], []), ("ban", None, "Someone", [27962, 27963], [60, "x"])])
+                with self.assertLogs(level="ERROR"):
+                    self.assertIn("Unknown", ask(do="drop")["error"])
+                    self.assertIn("role", ask(do="rights", steam=self.OTHER, ports=[], role="ban")["error"])
+                self.assertEqual((len(panel.log), copied), (3, ["cp", "cp"]))
 
 
 class LogTests(unittest.TestCase):

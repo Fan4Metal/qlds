@@ -13,7 +13,8 @@ Workshop with maps for a server, with the bans of the XDP filter paused meanwhil
 "geoblock {...}" turns the geo-block of the game ports on or off and sets the open countries
 and the exceptions, see geoblock.py. "upkeep {...}" makes a backup or puts a new version of the
 project in place, see backup.py and update.py. "log {...}" writes the end of the log of a server
-or a saved one next to the socket, without passwords and addresses.
+or a saved one next to the socket, without passwords and addresses. "people {...}" does the same
+with the permissions and bans of the players and changes them, see people.py.
 
 When a server crashes, the end of its log is saved to crashes/ in the project: the log
 that Docker keeps is lost as soon as the container is created again.
@@ -48,8 +49,9 @@ from urllib.request import urlopen
 import zipfile
 
 import backup
-from geoblock import Geoblock
+from geoblock import Geoblock, outside
 import logs
+import people
 import rules
 from update import Upkeep
 
@@ -1087,6 +1089,72 @@ def crash_list():
     return sorted(result, key=lambda crash: -crash["time"])
 
 
+def databases(listed):
+    """{number of the Redis database: ports of the servers that use it}. secret.cfg is stronger."""
+    result = {}
+    for port, server in listed.items():
+        texts = read_settings(settings(server)), read_settings(PROJECT / FOLDER / server.mode / "server.cfg")
+        # Another Redis is out of reach.
+        if next(filter(None, (get(text or "", "qlx_redisAddress") for text in texts)), "redis") == "redis":
+            result.setdefault(number(texts, "qlx_redisDatabase", 0), []).append(port)
+    return result
+
+
+def redis_address():
+    """The address of the container: its port is open to the other containers and the host only."""
+    labels = [f"com.docker.compose.project.working_dir={PROJECT}", "com.docker.compose.service=redis", "com.docker.compose.oneoff=False"]
+    found = docker("GET", "/containers/json?filters=" + quote(json.dumps({"label": labels})), timeout=10)
+    networks = [network for container in found for network in container["NetworkSettings"]["Networks"].values()]
+    address = next((network["IPAddress"] for network in networks if network.get("IPAddress")), None)
+    if not address:
+        raise DockerError("Redis is not running, start a server first")
+    return address
+
+
+def write_access(directory, text):
+    """In place: the containers have this very file mounted, another one with its name would not reach them."""
+    temp = directory / "access.new"
+    temp.unlink(missing_ok=True)
+    with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+        file.write(text.encode("utf-8", "surrogateescape"))
+    try:
+        outside(["cp", "--no-preserve=all", str(temp), str(PROJECT / "access.txt")], timeout=30)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def change_people(directory, form):
+    """Carry out a request about a player. Returns what the journal has to tell, None for a mere look,
+    and the present list."""
+    listed = present(containers())
+    bases, access = databases(listed), read_settings(PROJECT / "access.txt") or ""
+    owners = {port: get(read_settings(settings(server)) or "", "qlx_owner") or "" for port, server in listed.items()}
+    action, done = form.get("do"), None
+    with people.Redis(redis_address()) as redis:
+        if action == "ban":
+            people.ban(redis, form, bases, owners)
+            done = [form["seconds"], form["reason"].strip()]
+        elif action == "unban":
+            people.unban(redis, form, bases)
+            # The game has a ban of its own.
+            if form.get("role") == "" and people.roles(access).get(form["steam"]) == "ban":
+                write_access(directory, people.with_role(access, form["steam"], ""))
+            done = []
+        elif action == "rights":
+            if form.get("role") is not None and form["role"] not in people.ROLES:
+                raise people.PeopleError("Unknown role")
+            people.check(form, bases)
+            if form.get("level") is not None:
+                people.set_level(redis, form, bases)
+            if form.get("role") is not None and people.roles(access).get(form["steam"], "") != form["role"]:
+                write_access(directory, people.with_role(access, form["steam"], form["role"]))
+            done = [form.get("level"), form.get("role")]
+        elif action != "list":
+            raise people.PeopleError("Unknown request")
+        found = people.listing(redis, bases, owners, read_settings(PROJECT / "access.txt") or "")
+    return done, dict(people=found, ports=sorted(port for ports in bases.values() for port in ports), shared=[ports for ports in bases.values() if len(ports) > 1])
+
+
 def log_for_panel(form):
     """(text, refused logins) of the present log of a server or of a saved one."""
     if "crash" in form:
@@ -1173,7 +1241,7 @@ class Control:
         # The same of the last Workshop item, and the one that is being downloaded: {port, id, time}.
         self.loaded = self.loading = None
         self.geoblock = Geoblock(PROJECT, directory, gid, filter_paused)
-        self.reading = threading.Lock()
+        self.reading, self.asking = threading.Lock(), threading.Lock()
         self.upkeep = Upkeep(PROJECT, gid, lambda: dotenv("UPDATE_CHECK") != "0", self.occupied, self.host_action)
 
     def request(self, data):
@@ -1182,7 +1250,7 @@ class Control:
         if action not in ("upkeep", "log") and self.upkeep.updating():
             # This service is about to restart, the work would be cut off.
             return
-        if action in ("create", "geoblock", "upkeep", "log"):
+        if action in ("create", "geoblock", "upkeep", "log", "people"):
             try:
                 form = json.loads(rest)
             except ValueError:
@@ -1192,6 +1260,8 @@ class Control:
                     self.create(form)
                 elif action == "upkeep":
                     self.upkeep.request(form)
+                elif action == "people":
+                    threading.Thread(target=self.people, args=(form,), daemon=True).start()
                 elif action == "log":
                     # Docker may take a while. One at a time, the panel asks again.
                     if self.reading.acquire(blocking=False):
@@ -1231,6 +1301,24 @@ class Control:
             self.write("log", dict(request=form.get("request"), time=time.time(), text=text, denied=denied, error=error))
         finally:
             self.reading.release()
+
+    def people(self, form):
+        """Look at the permissions and bans or change them. The answer is a file too."""
+        with self.asking:
+            since, done, answer, error = time.time(), None, {}, None
+            try:
+                done, answer = change_people(self.directory, form)
+            except Exception as failure:
+                error = str(failure)[:300] or type(failure).__name__
+                logging.error("people: %s", error)
+            if done is not None:
+                # Servers with one database share the bans and the levels.
+                ports, steam = sorted({*form["ports"], *(port for group in answer["shared"] if set(group) & set(form["ports"]) for port in group)}), form["steam"]
+                with self.lock:
+                    self.log.append(dict(id=time.time_ns(), time=since, end=time.time(), port=ports[0] if len(ports) == 1 else None, action=form["do"],
+                                         error=None, steam=steam, name=answer["people"].get(steam, {}).get("name") or people.clean(str(form.get("name") or "")) or steam,
+                                         ports=ports, details=done))
+            self.write("people", dict(answer, request=form.get("request"), time=time.time(), error=error))
 
     def crashed(self, port, moment):
         with self.lock:
@@ -1346,7 +1434,7 @@ class Control:
                             new=offer(listed), created=self.created, saved=self.saved, changed=late,
                             current={port: values for port, server in listed.items() for values in [current(server)] if values},
                             maps=known_maps(folder), loading=self.loading, loaded=self.loaded, geoblock=self.geoblock.state(),
-                            upkeep=self.upkeep.state(), crashes=crash_list())
+                            upkeep=self.upkeep.state(), crashes=crash_list(), people=True)
             self.write("servers", snapshot)
 
     def write(self, name, data):
@@ -1382,7 +1470,7 @@ class Control:
             finally:
                 # The panel hides the buttons.
                 path.unlink(missing_ok=True)
-                for name in ("servers.json", "log.json"):
+                for name in ("servers.json", "log.json", "people.json"):
                     (self.directory / name).unlink(missing_ok=True)
 
 

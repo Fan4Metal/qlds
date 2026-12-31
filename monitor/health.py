@@ -202,10 +202,11 @@ class Health:
         with self.db:
             for entry in actions:
                 if now - entry["end"] < 86400:
-                    self.db.execute("""INSERT OR IGNORE INTO events(id,kind,start,end,port,reason)
-                                       VALUES (?, 'server', ?, ?, ?, ?)""",
-                                    (f"server:{entry['id']}", entry["time"], entry["end"], entry["port"],
-                                     json.dumps([entry["action"], entry["error"]])))
+                    details = [entry["ports"], *entry["details"]] if "details" in entry else []
+                    self.db.execute("""INSERT OR IGNORE INTO events(id,kind,start,end,port,name,steam,reason)
+                                       VALUES (?, 'server', ?, ?, ?, ?, ?, ?)""",
+                                    (f"server:{entry['id']}", entry["time"], entry["end"], entry["port"], entry.get("name"), entry.get("steam"),
+                                     json.dumps([entry["action"], entry["error"], *details])))
 
     def message(self, sent):
         """What the administrator wrote to the players."""

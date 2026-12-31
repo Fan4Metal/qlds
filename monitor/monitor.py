@@ -25,7 +25,7 @@ from bootstrap import cached_city, maintain_city, password
 from geography import Geography, locate, statistics_csv
 from health import RETENTION, Health, departures, losses, marks, memory, timeline, troubles, usual_quits
 import history
-from notify import Alerts, Connection, GameNotice, Messages
+from notify import Alerts, Connection, GameNotice, Kicks, Messages
 from plans import MINUTES, Plans
 
 # The servers of compose.yml, until the control service tells which ones there are.
@@ -241,6 +241,8 @@ class Monitor:
         # The version of the project and the backups, from there too.
         self.upkeep = None
         self.build = None
+        # Whether it can change permissions and bans.
+        self.rights = False
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -255,6 +257,7 @@ class Monitor:
         self.connection = None
         self.schedule = commands.Schedule(detector.archive.with_name("digest.json"))
         self.notice = GameNotice(PLAYERS / "attack.state")
+        self.kicks = Kicks(PLAYERS / "kick.state")
         self.messages = Messages(PLAYERS / "message.state")
         # Sent, but not in the journal yet.
         self.said = []
@@ -342,13 +345,14 @@ class Monitor:
         """{port: state, request in progress, last result} from control/control.py, if it runs."""
         data = read(CONTROL / "servers.json")
         if not fresh(data, now, 10):
-            self.actions, self.offer, self.geoblock, self.upkeep = [], None, None, None
+            self.actions, self.offer, self.geoblock, self.upkeep, self.rights = [], None, None, None, False
             return {}
         self.actions = data["log"]
         self.offer = dict(data["new"], created=data["created"], saved=data.get("saved"),
                           loading=data.get("loading"), loaded=data.get("loaded")) if "new" in data else None
         self.current = {int(port): values for port, values in data.get("current", {}).items()}
         self.maps, self.geoblock, self.upkeep = data.get("maps", {}), data.get("geoblock"), data.get("upkeep")
+        self.rights = bool(data.get("people"))
         known = {server["port"]: server for server in data.get("servers", ())}
         if "servers" in data:
             self.enlist({port: server["title"] for port, server in known.items()})
@@ -358,8 +362,8 @@ class Monitor:
             if data["states"] and not state:
                 # The service is older than the panel and does not know this server.
                 continue
-            # New settings do not touch the running game.
-            last = next((entry for entry in reversed(data["log"]) if entry["port"] == port and entry["action"] not in ("settings", "workshop", "crash")), None)
+            # The others do not touch the running game.
+            last = next((entry for entry in reversed(data["log"]) if entry["port"] == port and entry["action"] in ("start", "stop", "restart", "create", "delete")), None)
             stopped = state in ("exited", "created", "missing")
             # A server silent for one of these reasons has not failed.
             expected = bool(stopped or busy or last and not last["error"] and now - last["end"] < STARTUP)
@@ -391,7 +395,7 @@ class Monitor:
         """Ask the control service to start, stop, restart or delete a server, to create or change one with
         the settings from a form or a Workshop item, to set the geo-block, to make a backup or to update the
         project. The service checks them. They hold passwords, never log them."""
-        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|log|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
+        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|log|people|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
         if not request or request[4] and not isinstance(json.loads(request[4]), dict):
             raise ValueError("Unknown request")
         with self.lock:
@@ -400,7 +404,7 @@ class Monitor:
                 able = self.geoblock
             elif text.startswith("upkeep "):
                 able = self.upkeep
-            elif text.startswith("log "):
+            elif text.startswith(("log ", "people ")):
                 able = control
             elif request[3]:
                 able = control.get(int(request[3]), {}).get("editable")
@@ -432,9 +436,9 @@ class Monitor:
         data = self.upkeep
         return data and {key: data[key] for key in ("count", "busy", "answer", "last")}
 
-    def log(self, request):
-        """The log that this request asked for, None until it is there."""
-        data = read(CONTROL / "log.json", 1 << 20)
+    def answer_to(self, kind, request):
+        """What the control service has written for this request, None until it is there."""
+        data = read(CONTROL / f"{kind}.json", 1 << 20)
         return json.dumps(data, ensure_ascii=False).encode() if data and data.get("request") == request else None
 
     def settings(self, port):
@@ -780,6 +784,7 @@ class Monitor:
             except Exception:
                 logging.exception("Cannot prepare notifications")
         self.notice.check(now, d)
+        self.kicks.check(now, self.actions)
         for server in servers:
             server.pop("disconnects", None)
         # A copy for HTTP threads, the detector keeps changing its own objects.
@@ -788,7 +793,7 @@ class Monitor:
             series = d.current["series"]
             current = [dict(d.current, active=True, series=dict(series, points=list(series["points"])))]
         self.incidents = current + list(d.events)
-        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), rights=self.rights, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=brief(d.current) if d.current else None,
                     last_attack=brief(d.events[0]) if d.events and 0 <= now - d.events[0]["end"] < 86400 else None,
                     telegram=bool(self.telegram),
@@ -895,6 +900,7 @@ def application(monitor, password):
         ("/geoblock.js", "geoblock.js", "text/javascript"),
         ("/upkeep.js", "upkeep.js", "text/javascript"),
         ("/log.js", "log.js", "text/javascript"),
+        ("/people.js", "people.js", "text/javascript"),
         ("/say.js", "say.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     # An open page loads itself again after an update.
@@ -961,9 +967,9 @@ def application(monitor, password):
             start("200 OK", headers + [("Content-Type", "application/gzip"), ("Content-Length", str(os.fstat(file.fileno()).st_size)),
                                       ("Content-Disposition", f'attachment; filename="{name}"')])
             return env.get("wsgi.file_wrapper", FileWrapper)(file, 65536)
-        elif path == "/log":
+        elif path in ("/log", "/people"):
             # The page asks again until the service has written it.
-            body = monitor.log(env["QUERY_STRING"]) or b"null"
+            body = monitor.answer_to(path[1:], env["QUERY_STRING"]) or b"null"
             mime = "application/json"
         elif path == "/settings":
             if not re.fullmatch(r"[0-9]{5}", env["QUERY_STRING"]):
