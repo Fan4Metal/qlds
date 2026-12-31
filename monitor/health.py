@@ -237,7 +237,9 @@ class Health:
 # A client that lost its connection is dropped only after a timeout.
 AFTERMATH = 60
 LOST = "reason IN ('timeout','lost')"
-KINDS = {"all": "1", "problems": f"(kind NOT IN ('disconnect','unban','filter','server') OR {LOST})",
+# Told by the control service among the actions, but nobody asked for it.
+CRASH = """reason LIKE '["crash"%'"""
+KINDS = {"all": "1", "problems": f"(kind NOT IN ('disconnect','unban','filter','server') OR {LOST} OR {CRASH})",
          "attack": "0", "disconnect": "kind='disconnect'", "cpu": "kind='cpu'", "gap": "kind='gap'",
          "unban": "kind='unban'", "filter": "kind='filter'", "server": "kind='server'"}
 

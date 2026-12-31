@@ -12,7 +12,8 @@ the settings, but never the passwords. "workshop 27960 {...}" downloads an item 
 Workshop with maps for a server, with the bans of the XDP filter paused meanwhile.
 "geoblock {...}" turns the geo-block of the game ports on or off and sets the open countries
 and the exceptions, see geoblock.py. "upkeep {...}" makes a backup or puts a new version of the
-project in place, see backup.py and update.py.
+project in place, see backup.py and update.py. "log {...}" writes the end of the log of a server
+or a saved one next to the socket, without passwords and addresses.
 
 When a server crashes, the end of its log is saved to crashes/ in the project: the log
 that Docker keeps is lost as soon as the container is created again.
@@ -48,6 +49,7 @@ import zipfile
 
 import backup
 from geoblock import Geoblock
+import logs
 import rules
 from update import Upkeep
 
@@ -124,12 +126,15 @@ CRASHES = "crashes"
 MEMORY = 250
 CRASH_LINES = 5000
 CRASH_FILES = 50
+CRASH_NAME = re.compile(r"([0-9]{8}T[0-9]{6}Z)-([a-z_]+(?:-[0-9]{5})?)\.log")
+# As many lines of the present log go to the panel. If logins fill the log, up to so many are
+# searched for them.
+LOG_LINES = 500
+LOG_SEARCH = 60000
 # A server that cannot start crashes over and over, Docker waits up to a minute between
 # the attempts. Only the first crash of such a row is saved.
 CRASH_ROW = 120
 RETRY = 5
-# The game writes the rcon and stats passwords to its log.
-SECRET_LINE = re.compile(r"zauth|password", re.I)
 
 
 class DockerError(Exception):
@@ -852,7 +857,7 @@ def compose_services():
             # Rcon is for the host itself unless .env says otherwise: a client that leaves
             # at a wrong moment can hang the game.
             ports=[f"{port}:{port}/udp", f"{port}:{port}/tcp", f"${{RCON_BIND:-127.0.0.1}}:{port + 1000}:{port + 1000}"],
-            environment=["MONITORING=${MONITORING:-0}", f"NET_PORT={port}"],
+            environment=["MONITORING=${MONITORING:-0}", f"NET_PORT={port}"], logging=dict(driver="json-file", options={"max-size": "10m", "max-file": "3"}),
             volumes=["players:/run/ql-players", "./minqlx-plugins:/home/steam/ql/minqlx-plugins:ro",
                      "steamapps:/home/steam/ql/steamapps:ro",
                      *(f"./{path.relative_to(PROJECT).as_posix()}:{GAME}/{name}:ro" for name, path in files.items())],
@@ -923,6 +928,13 @@ def outdated(container, server):
                for mount in container.get("Mounts") or ())
 
 
+def endless_log(container):
+    """Whether Docker keeps the log of a container without a limit, as it did before compose.yml
+    set one. Only a new container gets it."""
+    config = ((docker("GET", f"/containers/{container['Id']}/json", timeout=10) or {}).get("HostConfig") or {}).get("LogConfig") or {}
+    return config.get("Type") == "json-file" and "max-size" not in (config.get("Config") or {})
+
+
 def saved_at(path):
     try:
         return path.stat().st_mtime
@@ -981,7 +993,7 @@ def perform(action, port):
             compose_up(servers()[port])
         return
     write_compose()
-    if action != "stop" and outdated(container, servers()[port]):
+    if action != "stop" and (outdated(container, servers()[port]) or endless_log(container)):
         compose_up(servers()[port], recreate=True)
         return
     path = f"/containers/{container['Id']}"
@@ -1028,22 +1040,27 @@ def log_text(data):
     return b"".join(pieces).decode("utf-8", "replace")
 
 
-def without_passwords(text, service):
+def passwords(service):
+    """All that are in the config of a server."""
     config = next((read_settings(settings(server)) for server in servers().values() if server.service == service), None) or ""
-    lines = ["[a line with a password was here]" if SECRET_LINE.search(row) else row for row in text.splitlines()]
-    text = "\n".join(lines) + "\n"
-    for cvar in PASSWORDS.values():
-        value = get(config, cvar)
-        if value:
-            text = text.replace(value, "***")
-    return text
+    return [get(config, cvar) for cvar in (*PASSWORDS.values(), "g_password")]
+
+
+def read_log(container, service, count, until=""):
+    """The last lines worth reading and how many refused logins were among them."""
+    secrets, tail = passwords(service), count
+    while True:
+        lines = logs.split(log_text(docker("GET", f"/containers/{container}/logs?stdout=1&stderr=1&timestamps=1&tail={tail}{until}", raw=True)))
+        result, denied = logs.tidy(lines, secrets)
+        if len(result) >= count or len(lines) < tail or tail >= LOG_SEARCH:
+            return result[-count:], denied
+        tail = min(tail * 10, LOG_SEARCH)
 
 
 def save_crash(container, service, code, moment):
     """The end of the log of a crashed server, up to the crash. `moment` is in nanoseconds."""
     # Docker has started the server again by now, the new lines are not needed.
-    query = f"stdout=1&stderr=1&timestamps=1&tail={CRASH_LINES}&until={docker_time(moment)}"
-    text = without_passwords(log_text(docker("GET", f"/containers/{container}/logs?{query}", raw=True)), service)
+    text = "\n".join(read_log(container, service, CRASH_LINES, f"&until={docker_time(moment)}")[0]) + "\n"
     folder = PROJECT / CRASHES
     when = time.gmtime(moment // 10**9)
     path = folder / f"{time.strftime('%Y%m%dT%H%M%SZ', when)}-{service}.log"
@@ -1059,10 +1076,41 @@ def save_crash(container, service, code, moment):
     return path
 
 
-class Crashes:
-    """Saves the log when a server ends by itself with an error."""
+def crash_list():
+    """The saved logs, the latest first."""
+    ports, result = {server.service: port for port, server in servers().items()}, []
+    for path in (PROJECT / CRASHES).glob("*Z-*.log"):
+        name = CRASH_NAME.fullmatch(path.name)
+        if name:
+            moment = datetime.strptime(name[1] + "+0000", "%Y%m%dT%H%M%SZ%z").timestamp()
+            result.append(dict(name=path.name, time=int(moment), port=ports.get(name[2])))
+    return sorted(result, key=lambda crash: -crash["time"])
 
-    def __init__(self):
+
+def log_for_panel(form):
+    """(text, refused logins) of the present log of a server or of a saved one."""
+    if "crash" in form:
+        name = form["crash"]
+        path = PROJECT / CRASHES / str(name)
+        if not isinstance(name, str) or not CRASH_NAME.fullmatch(name) or not path.is_file():
+            raise DockerError("There is no such log")
+        lines, denied = logs.tidy(logs.split(path.read_text(encoding="utf-8", errors="replace")), passwords(CRASH_NAME.fullmatch(name)[2]))
+    else:
+        port = form.get("port")
+        if type(port) is not int or port not in servers():
+            raise DockerError("Unknown server")
+        container = containers().get(port)
+        if not container:
+            raise DockerError("The server has not been started yet")
+        lines, denied = read_log(container["Id"], servers()[port].service, LOG_LINES)
+    return logs.shown(lines), denied
+
+
+class Crashes:
+    """Saves the log when a server ends by itself with an error. `report` gets its port and the time."""
+
+    def __init__(self, report=lambda port, moment: None):
+        self.report = report
         self.since = time.time_ns()
         self.killed, self.last = set(), {}
         self.error = None
@@ -1089,6 +1137,7 @@ class Crashes:
         if previous and event["timeNano"] - previous < CRASH_ROW * 10**9:
             logging.warning("%s crashed again, exit code %s", service, code)
             return
+        self.report(next(port for port, server in servers().items() if server.service == service), event["timeNano"] // 10**9)
         try:
             path = save_crash(container, service, code, event["timeNano"])
             logging.warning("%s crashed, exit code %s, log: %s", service, code, path)
@@ -1124,15 +1173,16 @@ class Control:
         # The same of the last Workshop item, and the one that is being downloaded: {port, id, time}.
         self.loaded = self.loading = None
         self.geoblock = Geoblock(PROJECT, directory, gid, filter_paused)
+        self.reading = threading.Lock()
         self.upkeep = Upkeep(PROJECT, gid, lambda: dotenv("UPDATE_CHECK") != "0", self.occupied, self.host_action)
 
     def request(self, data):
         """Accept one request. Everything unknown and everything about a busy server is ignored."""
         action, _, rest = data.decode("utf-8", "replace").partition(" ")
-        if action != "upkeep" and self.upkeep.updating():
+        if action not in ("upkeep", "log") and self.upkeep.updating():
             # This service is about to restart, the work would be cut off.
             return
-        if action in ("create", "geoblock", "upkeep"):
+        if action in ("create", "geoblock", "upkeep", "log"):
             try:
                 form = json.loads(rest)
             except ValueError:
@@ -1142,6 +1192,10 @@ class Control:
                     self.create(form)
                 elif action == "upkeep":
                     self.upkeep.request(form)
+                elif action == "log":
+                    # Docker may take a while. One at a time, the panel asks again.
+                    if self.reading.acquire(blocking=False):
+                        threading.Thread(target=self.read_log, args=(form,), daemon=True).start()
                 else:
                     self.geoblock.request(form, self.host_action)
             return
@@ -1164,6 +1218,23 @@ class Control:
             if self.busy:
                 return f"{next(iter(self.busy.values()))[0]} {next(iter(self.busy))}"
             return "a download from the Workshop" if self.loading else "the geo-block" if self.geoblock.busy else None
+
+    def read_log(self, form):
+        """The answer is too long for the snapshot, it gets a file of its own."""
+        text, denied, error = "", 0, None
+        try:
+            text, denied = log_for_panel(form)
+        except Exception as failure:
+            error = str(failure)[:300] or type(failure).__name__
+            logging.error("log: %s", error)
+        try:
+            self.write("log", dict(request=form.get("request"), time=time.time(), text=text, denied=denied, error=error))
+        finally:
+            self.reading.release()
+
+    def crashed(self, port, moment):
+        with self.lock:
+            self.log.append(dict(id=time.time_ns(), time=moment, end=moment, port=port, action="crash", error=None))
 
     def host_action(self, action, since, error):
         """Something finished that belongs to no server."""
@@ -1275,15 +1346,21 @@ class Control:
                             new=offer(listed), created=self.created, saved=self.saved, changed=late,
                             current={port: values for port, server in listed.items() for values in [current(server)] if values},
                             maps=known_maps(folder), loading=self.loading, loaded=self.loaded, geoblock=self.geoblock.state(),
-                            upkeep=self.upkeep.state())
-            temp = self.directory / "servers.tmp"
-            try:
-                temp.write_text(json.dumps(snapshot), encoding="utf-8")
-                os.chown(temp, -1, self.gid)
-                os.chmod(temp, 0o640)
-                os.replace(temp, self.directory / "servers.json")
-            except OSError:
-                logging.exception("Cannot publish the state")
+                            upkeep=self.upkeep.state(), crashes=crash_list())
+            self.write("servers", snapshot)
+
+    def write(self, name, data):
+        """A file for the panel, closed to others."""
+        temp = self.directory / f"{name}.tmp"
+        try:
+            temp.unlink(missing_ok=True)
+            with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
+                json.dump(data, file, ensure_ascii=False)
+            os.chown(temp, -1, self.gid)
+            os.chmod(temp, 0o640)
+            os.replace(temp, self.directory / f"{name}.json")
+        except OSError:
+            logging.exception("Cannot publish the state")
 
     def serve(self):
         path = self.directory / "control.sock"
@@ -1294,7 +1371,7 @@ class Control:
             os.chmod(path, 0o660)
             control.settimeout(INTERVAL)
             threading.Thread(target=self.work, daemon=True).start()
-            threading.Thread(target=Crashes().watch, daemon=True).start()
+            threading.Thread(target=Crashes(self.crashed).watch, daemon=True).start()
             try:
                 while True:
                     self.publish()
@@ -1305,7 +1382,8 @@ class Control:
             finally:
                 # The panel hides the buttons.
                 path.unlink(missing_ok=True)
-                (self.directory / "servers.json").unlink(missing_ok=True)
+                for name in ("servers.json", "log.json"):
+                    (self.directory / name).unlink(missing_ok=True)
 
 
 def dotenv(name):

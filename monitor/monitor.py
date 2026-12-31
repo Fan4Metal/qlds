@@ -359,7 +359,7 @@ class Monitor:
                 # The service is older than the panel and does not know this server.
                 continue
             # New settings do not touch the running game.
-            last = next((entry for entry in reversed(data["log"]) if entry["port"] == port and entry["action"] not in ("settings", "workshop")), None)
+            last = next((entry for entry in reversed(data["log"]) if entry["port"] == port and entry["action"] not in ("settings", "workshop", "crash")), None)
             stopped = state in ("exited", "created", "missing")
             # A server silent for one of these reasons has not failed.
             expected = bool(stopped or busy or last and not last["error"] and now - last["end"] < STARTUP)
@@ -368,6 +368,9 @@ class Monitor:
                                 settings=data.get("settings", {}).get(str(port)),
                                 deletable=known.get(port, {}).get("deletable", False),
                                 editable=port in self.current, changed=port in data.get("changed", ()),
+                                # Whether its log can be shown, and the saved ones.
+                                log="crashes" in data and state != "missing",
+                                crashes=[dict(name=c["name"], time=c["time"]) for c in data.get("crashes", ()) if c["port"] == port],
                                 since=last["end"] if last and not last["error"] else 0)
         return result
 
@@ -388,7 +391,7 @@ class Monitor:
         """Ask the control service to start, stop, restart or delete a server, to create or change one with
         the settings from a form or a Workshop item, to set the geo-block, to make a backup or to update the
         project. The service checks them. They hold passwords, never log them."""
-        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
+        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|log|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
         if not request or request[4] and not isinstance(json.loads(request[4]), dict):
             raise ValueError("Unknown request")
         with self.lock:
@@ -397,6 +400,8 @@ class Monitor:
                 able = self.geoblock
             elif text.startswith("upkeep "):
                 able = self.upkeep
+            elif text.startswith("log "):
+                able = control
             elif request[3]:
                 able = control.get(int(request[3]), {}).get("editable")
             elif request[4]:
@@ -426,6 +431,11 @@ class Monitor:
         """Also only the part that every page needs."""
         data = self.upkeep
         return data and {key: data[key] for key in ("count", "busy", "answer", "last")}
+
+    def log(self, request):
+        """The log that this request asked for, None until it is there."""
+        data = read(CONTROL / "log.json", 1 << 20)
+        return json.dumps(data, ensure_ascii=False).encode() if data and data.get("request") == request else None
 
     def settings(self, port):
         """What the form of a server starts with, None if the control service has not told it."""
@@ -884,6 +894,7 @@ def application(monitor, password):
         ("/rules.js", "rules.js", "text/javascript"),
         ("/geoblock.js", "geoblock.js", "text/javascript"),
         ("/upkeep.js", "upkeep.js", "text/javascript"),
+        ("/log.js", "log.js", "text/javascript"),
         ("/say.js", "say.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     # An open page loads itself again after an update.
@@ -950,6 +961,10 @@ def application(monitor, password):
             start("200 OK", headers + [("Content-Type", "application/gzip"), ("Content-Length", str(os.fstat(file.fileno()).st_size)),
                                       ("Content-Disposition", f'attachment; filename="{name}"')])
             return env.get("wsgi.file_wrapper", FileWrapper)(file, 65536)
+        elif path == "/log":
+            # The page asks again until the service has written it.
+            body = monitor.log(env["QUERY_STRING"]) or b"null"
+            mime = "application/json"
         elif path == "/settings":
             if not re.fullmatch(r"[0-9]{5}", env["QUERY_STRING"]):
                 start("400 Bad Request", headers)

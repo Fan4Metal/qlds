@@ -804,6 +804,36 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("./backups:/backups:ro", compose)
         self.assertIn(f'NAME = re.compile(r"{monitor.BACKUP.pattern}")', (monitor.ROOT.parent / "control/backup.py").read_text(encoding="utf-8"))
 
+    def test_log(self):
+        t = time.time()
+        folder = self.root / "control"
+        folder.mkdir()
+        app = monitor.application(self.panel, b"example-password")
+        statuses, sent = [], []
+        def ask(path, body=None, query=""):
+            env = dict(PATH_INFO=path, QUERY_STRING=query, REQUEST_METHOD="GET" if body is None else "POST", HTTP_X_PANEL=path[1:],
+                       CONTENT_LENGTH=str(len(body or "")), HTTP_AUTHORIZATION="Basic " + base64.b64encode(b"admin:example-password").decode())
+            env["wsgi.input"] = io.BytesIO((body or "").encode())
+            return statuses[-1] if (answer := app(env, lambda status, headers: statuses.append(status[:3]))[0]) == b"" else json.loads(answer)
+        crash = dict(name="20261231T100000Z-ffa.log", time=round(t) - 60, port=27960)
+        with patch.object(monitor, "send", lambda path, text: sent.append(text)):
+            self.assertEqual(ask("/server", 'log {"port":27960}'), "404")
+            entries = [dict(id=1, time=t - 90, end=t - 80, port=27960, action="start", error=None), dict(id=2, time=t - 60, end=t - 60, port=27960, action="crash", error=None)]
+            (folder / "servers.json").write_text(json.dumps(dict(time=t, states={"27960": "running", "27962": "missing"}, busy={}, log=entries, crashes=[crash, dict(crash, port=None)])))
+            self.panel.status = self.panel.collect(t)
+            ffa, duel = (next(s["control"] for s in self.panel.status["servers"] if s["port"] == port) for port in (27960, 27962))
+            self.assertEqual((ffa["log"], duel["log"], ffa["crashes"], duel["crashes"]), (True, False, [dict(name=crash["name"], time=crash["time"])], []))
+            # A crash is no answer to a request.
+            self.assertEqual(ffa["last"]["action"], "start")
+            self.assertEqual(ask("/server", 'log {"port":27960,"request":"abc"}'), "204")
+            self.assertIsNone(ask("/log", query="abc"))
+            (folder / "log.json").write_text(json.dumps(dict(request="abc", text="строка", denied=0, error=None)), encoding="utf-8")
+            self.assertEqual(ask("/log", query="abc")["text"], "строка")
+            self.assertIsNone(ask("/log", query="other"))
+        self.assertEqual(sent, ['log {"port":27960,"request":"abc"}'])
+        journal = health.timeline(self.panel.health_path, t + 1, 1, "problems", 0)
+        self.assertEqual(([json.loads(row["reason"])[0] for row in journal["rows"]], journal["counts"]["problems"]), (["crash"], 1))
+
     def test_planned_restarts(self):
         t, said, done, path = 1000000, [], [], self.root / "plans.json"
         say = lambda now, text, center, port: said.append((round(now - t), port, text, center))

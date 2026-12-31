@@ -20,6 +20,7 @@
   <script defer src="/rules.js"></script>
   <script defer src="/geoblock.js"></script>
   <script defer src="/upkeep.js"></script>
+  <script defer src="/log.js"></script>
   <script defer src="/say.js"></script>
   <script defer src="/plan.js"></script>
   <script defer src="/geography.js"></script>
@@ -453,6 +454,23 @@
       <span id="geoNote" class="warn" role="status"></span>
     </div>
   </form>
+</dialog>
+<dialog id="log" class="settings" aria-labelledby="logTitle">
+  <div class="player-title">
+    <h2 id="logTitle"></h2>
+    <button id="logClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <div class="actions">
+    <select id="logWhich" aria-label="Какой журнал"></select>
+    <input id="logSearch" type="search" maxlength="60" placeholder="Найти в журнале" aria-label="Найти в журнале">
+    <label title="Строки со словами error, warning, failed и подобными"><input type="checkbox" id="logOnly"> Только ошибки</label>
+    <button id="logRefresh">Обновить</button>
+    <span id="logCount" role="status"></span>
+  </div>
+  <p id="logNote" role="status"></p>
+  <div id="logText" tabindex="0" role="log" aria-live="off" aria-labelledby="logTitle" translate="no"></div>
+  <p id="logDenied"></p>
+  <p>Пароли и внешние IP-адреса скрыты, ники игроков остаются. Время браузера.</p>
 </dialog>
 <dialog id="upkeep" class="settings" aria-labelledby="upkeepTitle">
   <div class="player-title">

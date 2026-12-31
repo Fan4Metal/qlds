@@ -146,6 +146,19 @@ class ControlTests(unittest.TestCase):
         (self.project / "instances").mkdir()
         return self.project / "servers/ffa/secret.cfg"
 
+    def test_log(self):
+        answer = lambda: json.loads((self.root / "log.json").read_text(encoding="utf-8"))
+        with patch.object(control, "log_for_panel", lambda form: (f"text of {form['port']}", 3)):
+            self.control.read_log({"port": 27960, "request": "a"}) if self.control.reading.acquire() else None
+        self.assertEqual({key: value for key, value in answer().items() if key != "time"}, dict(request="a", text="text of 27960", denied=3, error=None))
+        with self.assertLogs(level="ERROR"):
+            self.control.reading.acquire()
+            self.control.read_log({"port": 1, "request": "b"})
+        self.assertEqual((answer()["request"], answer()["error"]), ("b", "Unknown server"))
+        self.assertFalse(self.control.reading.locked())
+        self.control.crashed(27960, 1000)
+        self.assertEqual([(entry["action"], entry["port"], entry["time"]) for entry in self.control.log], [("crash", 27960, 1000)])
+
     def test_settings_from_another_server(self):
         origin = self.folders()
         self.assertIn("servers/ffa/secret.cfg is missing", self.create(**self.FORM)[1])
@@ -172,7 +185,11 @@ class ControlTests(unittest.TestCase):
         # The name in the panel is taken now.
         self.assertIn("already", self.create(**{**self.FORM, "title": "night ctf"})[1])
         # A failed attempt leaves nothing behind.
-        with patch.object(control.os, "open", side_effect=PermissionError("no")):
+        def refuse(path, *args, opened=os.open):
+            if Path(path).name == "secret.cfg":
+                raise PermissionError("no")
+            return opened(path, *args)
+        with patch.object(control.os, "open", refuse):
             self.assertEqual(self.create(**{**self.FORM, "title": "CTF 2"}), (None, "no"))
         self.assertEqual([path.name for path in (self.project / "instances").glob("*-*")], ["ctf-27961"])
         # New passwords and a different number of slots, the settings of a server made in the panel.
@@ -716,6 +733,17 @@ def event(action, second, container="ffa-id", service="ffa", **details):
             "Actor": {"ID": container, "Attributes": {"com.docker.compose.service": service, **details}}}
 
 
+class LogTests(unittest.TestCase):
+    def test_limit(self):
+        """Docker would keep everything the game has ever printed."""
+        text = (ROOT / "compose.yml").read_text(encoding="utf-8")
+        self.assertEqual(text.count("image: *ql-image"), text.count("logging: *logging"))
+        for config, endless in ((dict(Type="json-file", Config={}), True), (dict(Type="json-file", Config=None), True),
+                                (dict(Type="json-file", Config={"max-size": "10m"}), False), (dict(Type="journald", Config={}), False)):
+            with patch.object(control, "docker", lambda *args, **more: {"HostConfig": {"LogConfig": config}}):
+                self.assertEqual(control.endless_log({"Id": "a"}), endless, config)
+
+
 class GeoblockTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -1172,7 +1200,48 @@ class CrashTests(unittest.TestCase):
         self.log = "Имя: hi\nzauth: ALLOWED username=rcon x=abc\nset g_Password abc\nfrom chat: hunter2222!\n"
         name, = self.saved(event("die", 1000, exitCode="1"))
         text = (self.folder / name).read_text(encoding="utf-8")
-        self.assertEqual(text.split("\n\n", 1)[1], "Имя: hi\n" + "[a line with a password was here]\n" * 2 + "from chat: ***!\n")
+        self.assertEqual(text.split("\n\n", 1)[1], "Имя: hi\n[a line with a password was here]\nfrom chat: ***!\n")
+
+    def test_logins_do_not_push_the_rest_out(self):
+        """QLStats without the password: three lines a few times a second."""
+        noise = "2026-12-31T10:00:00.5Z I: zauth: ZAP request ipaddress=1.2.3.4\n2026-12-31T10:00:00.5Z I: zauth: - denied (PLAIN) password=x\n"
+        whole = "2026-12-31T09:00:00.1Z Traceback\n" + noise * 9000
+        def docker(method, path, raw=False):
+            self.paths.append(path)
+            data = "".join(whole.splitlines(True)[-int(re.search("tail=([0-9]+)", path)[1]):]).encode()
+            return b"\1\0\0\0" + len(data).to_bytes(4, "big") + data
+        with patch.object(control, "docker", docker):
+            self.assertEqual(control.read_log("ffa-id", "ffa", 500), (["2026-12-31T09:00:00.1Z Traceback"], 9000))
+        self.assertEqual([re.search("tail=([0-9]+)", path)[1] for path in self.paths], ["500", "5000", "50000"])
+
+    def test_report(self):
+        reported = []
+        self.crashes = control.Crashes(lambda *args: reported.append(args))
+        self.saved(event("die", 1000, exitCode="1"), event("die", 1050, exitCode="1"), event("die", 2000, exitCode="0"))
+        self.assertEqual(reported, [(27960, 1000)])
+        (self.folder / "20260101T000000Z-duel-27999.log").touch()
+        (self.folder / "20260101T000000Z-a b.log").touch()
+        self.assertEqual(control.crash_list(), [dict(name="20260101T000000Z-duel-27999.log", time=1767225600, port=None),
+                                                dict(name="19700101T001640Z-ffa.log", time=1000, port=27960)])
+
+    def test_log_for_the_panel(self):
+        (self.project / "servers/ffa").mkdir(parents=True)
+        (self.project / "servers/ffa/secret.cfg").write_text('set g_password "letmein"\nset zmq_stats_password "abc"\n')
+        self.log = ("2026-12-31T10:00:00.5Z Client from 203.0.113.17 and 198.41.0.4:27005, 127.0.0.1, 10.1.2.3, 1.2.3\n"
+                    "2026-12-31T10:00:01.5Z password letmein\n\n2026-12-31T10:00:02.5Z abc \x07letmein\t^1Имя\n")
+        shown = ("2026-12-31T10:00:00.5Z Client from 203.0.113.17 and x.x.x.x:27005, 127.0.0.1, 10.1.2.3, 1.2.3\n"
+                 "2026-12-31T10:00:01.5Z [a line with a password was here]\n\n2026-12-31T10:00:02.5Z abc ***\t^1Имя")
+        with patch.object(control, "containers", lambda: {27960: {"Id": "ffa-id"}}):
+            self.assertEqual(control.log_for_panel({"port": 27960}), (shown, 0))
+            # A file of an earlier version may still hold what is hidden now.
+            (self.folder / "20260101T000000Z-ffa.log").write_text(self.log, encoding="utf-8")
+            self.assertEqual(control.log_for_panel({"crash": "20260101T000000Z-ffa.log"}), (shown, 0))
+            (self.project / "secret.log").touch()
+            for form in ({"crash": "../secret.log"}, {"crash": "20260101T000000Z-duel.log"}, {"crash": 5}, {"port": 27962}, {"port": 1}, {"port": "27960"}, {}):
+                self.assertRaises(control.DockerError, control.log_for_panel, form)
+        long = control.logs.shown([str(n) + "ю" * 900 for n in range(1000)])
+        self.assertLessEqual(len(long.encode()), control.logs.SIZE)
+        self.assertEqual((long.split("\n")[-1][:3], long[1:4].isdecimal() or long[:3].isdecimal()), ("999", True))
 
     def test_old_files_go(self):
         (self.folder / "notes.txt").touch()

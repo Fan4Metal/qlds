@@ -376,7 +376,7 @@ function launch(data) {
   show("idleCount", count ? tr("Не запущены: ") + count : "");
   if (!$("launch").open) return;
   $("launchNew").hidden = !data.new;
-  const lines = list.map(s => ({s, title:serverState(s, data.time)[1], ready:!!s.control?.state, deletable:!!s.control?.deletable, editable:!!s.control?.editable}));
+  const lines = list.map(s => ({s, title:serverState(s, data.time)[1], ready:!!s.control?.state, deletable:!!s.control?.deletable, editable:!!s.control?.editable, log:!!s.control?.log}));
   // Redrawn only after a change, to keep the focus.
   const shown = JSON.stringify([lines.map(({s, ...line}) => [s.port, s.name, line]), !!data.new]);
   if (shown === launchShown) return;
@@ -393,6 +393,12 @@ function launch(data) {
       settings.setAttribute("aria-label", tr("Настройки ") + s.name);
       settings.onclick = () => openEdit(s);
       line.append(settings);
+    }
+    if (s.control?.log) {
+      const log = node("button", tr("Журнал"));
+      log.setAttribute("aria-label", tr("Журнал ") + s.name);
+      log.onclick = () => openLog(s.port);
+      line.append(log);
     }
     if (deletable) {
       const remove = node("button", tr("Удалить"));
@@ -427,8 +433,9 @@ function serverControls(card, s, now) {
   else if (asked?.failed && Date.now() - asked.time > 20000) serverAsked.delete(s.port);
   const waiting = serverAsked.has(s.port) && !serverAsked.get(s.port).failed;
   actions.hidden = !control;
-  actions.lastChild.hidden = !control?.editable;
-  for (const button of [...actions.children].slice(0, -1)) {
+  actions.querySelector("[value=settings]").hidden = !control?.editable;
+  actions.querySelector("[value=log]").hidden = !control?.log;
+  for (const button of [...actions.children].filter(button => button.value in commands)) {
     button.hidden = (button.value === "start") !== !!control?.stopped;
     button.disabled = !control?.state || !!control.busy || waiting;
   }
@@ -455,15 +462,18 @@ function cards(data) {
         players(latest);
         location.hash = "players";
       };
-      const settings = node("button", tr("Настройки"));
+      const settings = node("button", tr("Настройки")), log = node("button", tr("Журнал"));
+      settings.value = "settings";
       settings.onclick = () => openEdit(latest.servers.find(other => other.port === s.port));
+      log.value = "log";
+      log.onclick = () => openLog(s.port);
       for (const [action, [title]] of Object.entries(commands)) {
         const button = node("button", title);
         button.value = action;
         button.onclick = () => controlServer(latest.servers.find(other => other.port === s.port), action);
         actions.append(button);
       }
-      actions.append(settings);
+      actions.append(settings, log);
       const plan = node("div", "", "card-plan"), drop = node("button", tr("Отменить"));
       drop.onclick = () => dropPlan(s.port);
       plan.append(node("span", ""), drop);
@@ -624,6 +634,7 @@ function render(data) {
   editState(data);
   geoState(data);
   upkeepState(data);
+  logState();
   players(data);
   banned(data);
   attackNews(data);
@@ -775,6 +786,7 @@ function describeEvent(e, full) {
   if (e.kind === "server") {
     const [action, error, ...message] = JSON.parse(e.reason);
     if (action === "say") return describeMessage(...message);
+    if (action === "crash") return tr("Завершился с ошибкой, Docker запускает его снова");
     return error ? tr("Не удалось ") + verbs[action] + ": " + error :
       {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён"), settings:tr("Настройки изменены"), workshop:tr("Карты Workshop изменены"),
         "geo-on":tr("Геоблок включён"), "geo-off":tr("Геоблок выключен"), "geo-change":tr("Геоблок изменён"), "geo-lists":tr("Списки геоблока обновлены"),
@@ -797,7 +809,8 @@ const dayName = t => new Date(t * 1000).toLocaleDateString(LOCALE, {weekday:"lon
 function eventRow(id, e, full) {
   const server = e.port ? serverName(e.port) : tr("Хост");
   const lasting = e.kind === "attack" || e.kind === "cpu";
-  const cells = ["", kinds[e.kind], server, e.name || "—", describeEvent(e, full)];
+  const [action, error] = e.kind === "server" ? JSON.parse(e.reason) : [];
+  const cells = ["", action === "crash" ? tr("Сервер упал") : kinds[e.kind], server, e.name || "—", describeEvent(e, full)];
   if (full) cells.push(percent(e.host), percent(e.core), !lasting ? "—" : e.end - e.start < 60 ? fmt(e.end - e.start, 1, tr(" с")) : exactTime(Math.round(e.end - e.start)));
   const line = row(id, cells);
   // The journal names the day above its events, which are ordered by their end.
@@ -819,7 +832,12 @@ function eventRow(id, e, full) {
   }
   // What somebody did on purpose is only marked if it failed.
   const done = ["unban", "filter", "server"].includes(e.kind);
-  if (done ? e.kind === "server" && JSON.parse(e.reason)[1] : e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) line.cells[4].classList.add("warn");
+  if (action === "crash" && latest?.servers.some(s => s.port === e.port && s.control?.log)) {
+    const log = node("button", tr("Журнал"), "nick");
+    log.onclick = () => openLog(e.port, e.start);
+    line.cells[4].append(" · ", log);
+  }
+  if (done ? error || action === "crash" : e.kind === "gap" || e.attack || ["timeout", "lost"].includes(e.reason)) line.cells[4].classList.add("warn");
   if (full && e.host >= 95) line.cells[5].classList.add("warn");
   if (full && e.core >= 95) line.cells[6].classList.add("warn");
 }

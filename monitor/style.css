@@ -381,6 +381,16 @@ dialog::backdrop { background: #000a }
 #launchRows button { border: 1px solid #536375 }
 #launchRows button:disabled { opacity: .5; background: none; cursor: default }
 .settings { width: min(620px, calc(100vw - 16px)); padding-bottom: 18px }
+#log { width: min(1100px, calc(100vw - 16px)) }
+#logSearch { flex: 1 1 160px; min-width: 0; padding: 7px 12px; border: 1px solid #536375; border-radius: 6px; background: var(--bg); color: inherit; font: inherit }
+#logWhich { max-width: 100%; margin: 0 }
+#log label { display: flex; align-items: center; gap: 8px; cursor: pointer }
+#log label input { width: 17px; height: 17px; margin: 0; accent-color: #4d7fc0 }
+#logCount { color: var(--muted) }
+#logText { height: min(620px, 58vh); margin: 10px 18px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; overflow: auto; font: 13px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere }
+#logText div { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 10px }
+#logText time { color: var(--muted) }
+#logText .warn { color: var(--warn) }
 .settings p { margin: 8px 18px; color: var(--muted); font-size: 14px }
 .settings p:empty { display: none }
 .settings p.warn, .settings .warn { color: var(--warn) }

@@ -113,7 +113,7 @@ cp .env.example .env
 docker compose up -d
 
 # View logs / follow startup
-docker compose logs -f ffa
+docker compose logs -f ffa      # Docker keeps the last 30 MB of every server
 ```
 
 Stop with `docker compose down` (Redis data survives in the `redis` volume).
@@ -475,9 +475,10 @@ ls crashes/
 ```
 
 A stop or restart by hand is not a crash. If a server crashes again within two
-minutes, only the first log is kept. The newest 50 files stay. Lines with passwords
-are cut out, but names and addresses of players remain, so look through a file before
-you share it. The folder is git-ignored.
+minutes, only the first log is kept. The newest 50 files stay. The panel shows them
+with the button «Журнал» (Log) of a server. Lines with passwords are cut out, but
+names and addresses of players remain, so look through a file before you share it. The
+folder is git-ignored.
 
 ## Server image
 
