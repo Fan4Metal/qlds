@@ -17,6 +17,7 @@ that Docker keeps is lost as soon as the container is created again.
     sudo python3 control/control.py install     # start now and at every boot
     sudo python3 control/control.py status
     sudo python3 control/control.py uninstall   # the panel loses the buttons
+    sudo python3 control/control.py paused COMMAND ...   # with the bans of the filter paused
 
 No dependencies besides Python 3.8+ and Docker Compose.
 """
@@ -90,6 +91,8 @@ MAPS = 300
 FOLLOWS = "# As in the mode. The control service keeps this file up to date.\n"
 GAME = "/home/steam/ql/baseq3"
 STEAMAPPS = "/home/steam/ql/steamapps"
+# The user in the containers of the games.
+GAMER = 1000
 STEAM = "https://api.steampowered.com/ISteamRemoteStorage/"
 QUAKE_LIVE = 282440
 ITEM = re.compile("[1-9][0-9]{5,11}")
@@ -243,6 +246,12 @@ def slots(mode):
     return int(value) if value and value.isdecimal() else 16
 
 
+def admin():
+    """The first admin of access.txt, for the first server: later ones take the owner of another."""
+    text = read_settings(PROJECT / "access.txt") or ""
+    return next(iter(re.findall(r"^[ \t]*(7656119[0-9]{10})[ \t]*\|[ \t]*admin\b", text, re.M)), "")
+
+
 def offer(listed):
     """What the panel offers for a new server. No passwords."""
     def draft(text, mode):
@@ -254,7 +263,8 @@ def offer(listed):
 
     sources = {port: draft(text, server.mode) for port, server in listed.items()
                for text in [read_settings(settings(server))] if text}
-    return dict(modes=[dict(id=mode, title=title, slots=slots(mode)) for mode, title in MODES.items()], sources=sources)
+    return dict(modes=[dict(id=mode, title=title, slots=slots(mode)) for mode, title in MODES.items()],
+                sources=sources, owner=admin())
 
 
 def check_title(title):
@@ -711,8 +721,10 @@ def new_settings(target, form, database):
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     with open(descriptor, "wb") as file:
         file.write(text.encode("utf-8", "surrogateescape"))
-    os.chown(target, owner.st_uid, owner.st_gid)
-    os.chmod(target, owner.st_mode & 0o777)
+    # In a project of root the example would have to be open to everybody for the game to read it.
+    mine = owner.st_uid == 0
+    os.chown(target, *((GAMER, GAMER) if mine else (owner.st_uid, owner.st_gid)))
+    os.chmod(target, 0o600 if mine else owner.st_mode & 0o777)
 
 
 def deleted():
@@ -1323,10 +1335,19 @@ def status():
         print(f"{port}  {server.service:<24} {found[port]['Status'] if port in found else 'not created'}")
 
 
+def paused(command):
+    """Run a command that downloads something: the filter would ban its source."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    with filter_paused():
+        return subprocess.run(command, check=False).returncode
+
+
 def main():
+    if sys.argv[1:2] == ["paused"] and sys.argv[2:] and os.geteuid() == 0:
+        sys.exit(paused(sys.argv[2:]))
     commands = {"run": run, "install": install, "uninstall": uninstall, "status": status}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
-        sys.exit("Usage: sudo python3 control/control.py install|uninstall|status")
+        sys.exit("Usage: sudo python3 control/control.py install|uninstall|status|paused COMMAND ...")
     if os.geteuid() != 0:
         sys.exit(f"Run as root: sudo python3 control/control.py {sys.argv[1]}")
     try:

@@ -239,6 +239,27 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(control.vacant([1, 2, 3], [2], [1, 3, 1]), 3)
         self.assertEqual(control.vacant([1, 2, 3], [], [1, 3]), 2)
 
+    def test_first_server_of_an_installed_project(self):
+        self.folders()
+        example = self.project / "servers/ctf/secret.cfg.example"
+        self.assertEqual(self.snapshot()["new"]["owner"], "")
+        (self.project / "access.txt").write_text("# 76561198000000009|admin\n76561198000000002|ban\n 76561198000000003 | admin\n00000000000000000|admin\n")
+        self.assertEqual(self.snapshot()["new"]["owner"], "76561198000000003")
+        # The game reads its passwords as an ordinary user, nobody else has to.
+        stat, given = Path.stat, []
+        def owned(path, **options):
+            result = stat(path, **options)
+            return SimpleNamespace(st_uid=uid, st_gid=uid, st_mode=0o100644) if path == example else result
+        for uid, wanted in ((0, (1000, 1000)), (1001, (1001, 1001))):
+            with patch.object(Path, "stat", owned), patch.object(control.os, "chown", lambda path, *owner: given.append((Path(path).name, owner)), create=True):
+                self.assertIsNone(self.create(**{**self.FORM, **self.NEW, "source": None, "title": f"CTF {uid}"})[1])
+            self.assertIn(("secret.cfg", wanted), given)
+            del given[:]
+
+    def test_paused_command(self):
+        with patch.object(control.subprocess, "run", lambda command, **options: SimpleNamespace(returncode=len(command))):
+            self.assertEqual(control.paused(["docker", "pull", "x"]), 3)
+
     def change(self, port=27960, **form):
         """Send changed settings and return the error."""
         self.control.log.clear()    # It keeps a limited number of entries.

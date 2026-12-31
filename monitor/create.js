@@ -59,7 +59,7 @@ function createBase() {
   const {modes, sources} = latest.new, source = createSource(), mode = modes.find(m => m.id === $("createMode").value);
   // The service puts a mark in place of the mode of the other server.
   const named = values => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.replaceAll("{mode}", mode.title).slice(0, 64)]));
-  const values = named(source ? sources[source.port] : {name:"", top:"", bottom:"", tags:"", owner:""});
+  const values = named(source ? sources[source.port] : {name:"", top:"", bottom:"", tags:"", owner:latest.new.owner ?? ""});
   // Players tell the servers apart by the name.
   const names = Object.entries(sources).map(([port, draft]) => named(draft).name);
   if (values.name && latest.servers.some(s => s.name.startsWith(mode.title))) values.name = createUnique(values.name, names).slice(0, 64);
