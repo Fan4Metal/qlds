@@ -294,7 +294,8 @@ sudo bash geoblock/geoblock.sh uninstall # take it all away
   `DOCKER-USER` chain (and in `INPUT` for IPv6, which reaches the containers
   through `docker-proxy`).
 - **Countries, ports, always-allowed hosts:** [geoblock/geoblock.conf](geoblock/geoblock.conf).
-  Country lists come from [ipdeny.com](https://www.ipdeny.com/) and are cached
+  Country lists come from [ipdeny.com](https://www.ipdeny.com/), or from
+  [ipverse](https://github.com/ipverse/country-ip-blocks) when that is out of reach, and are cached
   in `/var/lib/qlds-geoblock`, so a reboot works without network.
 - **Changing the countries:** `GEOBLOCK_COUNTRIES` lists the *allowed*
   countries (ISO 3166 two-letter codes, lower case, space separated): add a

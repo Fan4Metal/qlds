@@ -13,7 +13,7 @@
 # outbound traffic — Steam master server, Workshop, qlstats — is not affected.
 #
 # Allowed addresses form one ipset per address family:
-#   - the country lists of GEOBLOCK_COUNTRIES from ipdeny.com, cached in
+#   - the country lists of GEOBLOCK_COUNTRIES from ipdeny.com or ipverse, cached in
 #     /var/lib/qlds-geoblock so a reboot works without network;
 #   - private networks (LAN, Tailscale/CGNAT 100.64.0.0/10, IPv6 ULA);
 #   - the hosts of GEOBLOCK_ALLOW_HOSTS (qlstats.net), resolved on each apply;
@@ -90,35 +90,45 @@ ipv6_on() {
     [[ $GEOBLOCK_IPV6 == 1 ]] && [[ -e /proc/net/if_inet6 ]] && command -v ip6tables >/dev/null
 }
 
-zone_url() { # family country
-    if [[ $1 == 4 ]]; then
-        echo "https://www.ipdeny.com/ipblocks/data/aggregated/$2-aggregated.zone"
-    else
-        echo "https://www.ipdeny.com/ipv6/ipaddresses/aggregated/$2-aggregated.zone"
-    fi
+# Where the lists come from, the one that worked last goes first. Some networks let through
+# only the first 15 KB from ipdeny.com and then nothing, hence the copy at another host.
+SOURCES=(ipdeny ipverse)
+zone_url() { # source family country
+    case $1$2 in
+        ipdeny4) echo "https://www.ipdeny.com/ipblocks/data/aggregated/$3-aggregated.zone" ;;
+        ipdeny6) echo "https://www.ipdeny.com/ipv6/ipaddresses/aggregated/$3-aggregated.zone" ;;
+        ipverse*) echo "https://raw.githubusercontent.com/ipverse/country-ip-blocks/master/country/$3/ipv$2-aggregated.txt" ;;
+    esac
 }
 
 # Download one country list into the cache. A file that is not a plain list of
 # networks (an error page, say) is rejected and the cached copy kept.
 fetch_zone() { # family country [cached]
-    local dir="$CACHE_DIR/v$1" tmp err attempt
+    local dir="$CACHE_DIR/v$1" tmp err errors='' attempt source
     mkdir -p "$dir"
     tmp="$(mktemp "$dir/.$2.XXXXXX")"
-    # Own retry loop: curl's --retry skips errors such as the HTTP/2 stream
-    # resets ipdeny.com produces now and then, hence also --http1.1.
-    for attempt in 1 2 3; do
-        if err="$(curl -fsS --http1.1 --connect-timeout 15 --max-time 60 -o "$tmp" "$(zone_url "$1" "$2")" 2>&1)"; then
-            if [[ -s $tmp ]] && ! grep -qvE '^[0-9a-fA-F:.]+/[0-9]+$' "$tmp"; then
-                mv "$tmp" "$dir/$2.zone"
-                return 0
+    for source in "${SOURCES[@]}"; do
+        # Own retry loop: curl's --retry skips errors such as the HTTP/2 stream
+        # resets ipdeny.com produces now and then, hence also --http1.1.
+        for attempt in 1 2 3; do
+            if err="$(curl -fsS --http1.1 --compressed --connect-timeout 15 --speed-limit 500 --speed-time 8 --max-time 60 \
+                -o "$tmp" "$(zone_url "$source" "$1" "$2")" 2>&1)"; then
+                sed -i '/^#/d' "$tmp"
+                if [[ -s $tmp ]] && ! grep -qvE '^[0-9a-fA-F:.]+/[0-9]+$' "$tmp"; then
+                    mv "$tmp" "$dir/$2.zone"
+                    if [[ $source != "${SOURCES[0]}" && $errors != *"error: 404"* ]]; then SOURCES=("$source" "${SOURCES[0]}"); fi
+                    return 0
+                fi
+                err="not a list of networks"
             fi
-            err="not a list of networks"
-        fi
-        [[ $err == *"error: 404"* ]] && break       # no such list, retrying won't help
-        (( attempt < 3 )) && sleep 2
+            # No such list, or a connection that stalls: the next attempt would not help.
+            [[ $err == *"error: 404"* || $err == *"(28)"* ]] && break
+            (( attempt < 3 )) && sleep 2
+        done
+        errors+="${errors:+; }$source: ${err#curl: }"
     done
     rm -f "$tmp"
-    warn "could not download the IPv$1 list of '$2'${3:+ (keeping the cached one)}: ${err#curl: }"
+    warn "could not download the IPv$1 list of '$2'${3:+ (keeping the cached one)}: $errors"
     return 1
 }
 
@@ -140,7 +150,7 @@ download() { # family [missing-only]
             (( ++ok ))
             failed=0
         elif (( ++failed >= 3 )); then
-            # Network or ipdeny.com down: don't spend minutes on every country.
+            # Network or both sources down: don't spend minutes on every country.
             warn "three downloads failed in a row, giving up on the IPv$1 lists for now"
             break
         fi
