@@ -210,6 +210,10 @@ check_system() {
     if have docker; then
         folder=$(docker ps -a --filter label=com.docker.compose.project=qlds --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u | grep -vxF "$DIR" | head -n 1 || true)
         [[ -z $folder ]] || die "Серверы Quake Live уже запущены из $folder. Установщик их не переносит." "Quake Live servers already run from $folder. This script does not move them."
+        # The database of players has the same name in every copy, and --uninstall may delete it.
+        if [[ ! -e $DIR ]] && docker volume inspect qlds_redis >/dev/null 2>&1; then
+            die 'В Docker остались данные другой копии проекта (том qlds_redis: баны и права игроков). Если они не нужны, удалите том: sudo docker volume rm qlds_redis' 'Docker still holds data of another copy of the project (the volume qlds_redis: bans and permissions). If you do not need them, delete it: sudo docker volume rm qlds_redis'
+        fi
     fi
     [[ ! -e $DIR || -d $DIR/.git ]] || die "Папка $DIR занята чем-то другим." "The folder $DIR holds something else."
 
@@ -222,7 +226,7 @@ check_system() {
         [[ -d $DIR/.git ]] || (( space >= 1500 )) || die "На диске свободно $space МБ, нужно 1,5 ГБ." "There are $space MB free on the disk, 1.5 GB are needed."
         (( space >= 300 )) || die "На диске свободно всего $space МБ." "There are only $space MB free on the disk."
     else
-        (( space >= 6000 )) || die "На диске свободно $space МБ, нужно 6 ГБ: только образ игры занимает 2,3 ГБ." "There are $space MB free on the disk, 6 GB are needed: the image of the game alone takes 2.3 GB."
+        (( space >= 5000 )) || die "На диске свободно $space МБ, нужно 5 ГБ: только образ игры занимает 2,3 ГБ." "There are $space MB free on the disk, 5 GB are needed: the image of the game alone takes 2.3 GB."
     fi
     if ! panel_answers && [[ -n $(ss -Hltn "sport = :$PANEL" 2>/dev/null) ]]; then
         die "Порт $PANEL занят другой программой, он нужен панели." "Port $PANEL is used by another program, the panel needs it."

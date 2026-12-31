@@ -53,7 +53,7 @@ servers), or `all` (every server). Which ones start by default is set by
 
 ## One-script installation
 
-For a clean VPS with Ubuntu 24.04+ or Debian 12+, x86_64, 1 GB of memory and 6 GB of free
+For a clean VPS with Ubuntu 24.04+ or Debian 12+, x86_64, 1 GB of memory and 5 GB of free
 disk space:
 
 ```bash
