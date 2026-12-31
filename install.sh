@@ -189,6 +189,11 @@ load_state() {
             UI|FILTER|GEOBLOCK|IFACE) [[ -n ${!key} ]] || printf -v "$key" '%s' "$value" ;;
         esac
     done <"$STATE"
+    # Set up once, since then it is turned on and off in the panel.
+    if [[ $GEOBLOCK == panel ]]; then
+        GEOBLOCK=0
+        [[ ! -f /etc/systemd/system/qlds-geoblock.service ]] || GEOBLOCK=1
+    fi
 }
 save_state() { printf 'UI=%s\nFILTER=%s\nGEOBLOCK=%s\nIFACE=%s\n' "$UI" "$FILTER" "$GEOBLOCK" "$IFACE" >"$STATE"; }
 
@@ -405,8 +410,11 @@ start_panel() {
 install_geoblock() {
     run guarded apt_get install -y ipset iptables curl
     if ! run guarded bash "$DIR/geoblock/geoblock.sh" install; then
-        note "Геоблок не включился. Повторить: sudo bash $DIR/geoblock/geoblock.sh install" "The geo-block is not on. Try again: sudo bash $DIR/geoblock/geoblock.sh install"
+        note "Геоблок не включился. Включите его в панели на вкладке «География»." "The geo-block is not on. Turn it on in the panel, on the tab Geography."
+        return
     fi
+    GEOBLOCK=panel
+    save_state
 }
 
 # Whether this SSH session, or without one the way out, still works.
@@ -618,7 +626,12 @@ uninstall() {
     step 'Удаление' 'Removing'
     [[ ! -f /etc/systemd/system/qlds-control.service ]] || run python3 -B "$DIR/control/control.py" uninstall
     # A geo-block set up from another copy of the project is not ours.
-    if grep -qsF "$DIR/" /etc/systemd/system/qlds-geoblock.service; then run bash "$DIR/geoblock/geoblock.sh" uninstall; fi
+    if grep -qsF "$DIR/" /etc/systemd/system/qlds-geoblock.service; then
+        run bash "$DIR/geoblock/geoblock.sh" uninstall
+        # Another installation brings it back.
+        GEOBLOCK=1
+        save_state
+    fi
     if [[ -d $FILTER_DIR/.git ]]; then
         for unit in /etc/systemd/system/multi-user.target.wants/xdp-rate-limit@*.service; do
             [[ ! -L $unit ]] || run systemctl disable --now "${unit##*/}"
