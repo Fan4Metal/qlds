@@ -16,7 +16,8 @@ project in place, see backup.py and update.py. "log {...}" writes the end of the
 or a saved one next to the socket, without passwords and addresses. "people {...}" does the same
 with the permissions and bans of the players and changes them, see people.py, and
 "whitelist {...}" with the whitelist of the XDP filter, see whitelist.py. "shield {...}"
-installs that filter, see shield.py. "host {...}" changes the password of the panel, see host.py.
+installs that filter, see shield.py. "host {...}" changes the password of the panel or
+reboots the host, see host.py.
 
 When a server crashes, the end of its log is saved to crashes/ in the project: the log
 that Docker keeps is lost as soon as the container is created again.
@@ -1238,7 +1239,7 @@ class Control:
         self.directory, self.gid = directory, gid
         self.lock = threading.RLock()
         self.queue = SimpleQueue()
-        self.busy = {}
+        self.busy, self.rebooting = {}, False
         self.log = deque(maxlen=20)
         self.error = None
         # What became of the last form of a new server and of the last changes: {request, port, error}.
@@ -1253,6 +1254,8 @@ class Control:
     def request(self, data):
         """Accept one request. Everything unknown and everything about a busy server is ignored."""
         action, _, rest = data.decode("utf-8", "replace").partition(" ")
+        if self.rebooting:
+            return
         if action not in ("upkeep", "log") and self.upkeep.updating():
             # This service is about to restart, the work would be cut off.
             return
@@ -1293,6 +1296,8 @@ class Control:
     def occupied(self):
         """What an update would cut off, None if nothing."""
         with self.lock:
+            if self.rebooting:
+                return "the reboot of the host"
             if self.busy:
                 return f"{next(iter(self.busy.values()))[0]} {next(iter(self.busy))}"
             return "a download from the Workshop" if self.loading else "the geo-block" if self.geoblock.busy else "the filter" if self.shield.busy else None
@@ -1344,21 +1349,51 @@ class Control:
                 self.host_action(f"white-{form['do']}", since, None)
             self.write("whitelist", dict(answer, request=form.get("request"), time=time.time(), error=error))
 
+    def hindrance(self):
+        """What a reboot would cut off, None if nothing."""
+        upkeep = self.upkeep.busy
+        return self.occupied() or ("the update" if self.upkeep.updating() else f"the {upkeep['action']}" if upkeep else None)
+
     def host(self, form):
         """Changes of the host itself. The form may hold a password, never log it."""
+        reboot = form.keys() - {"request"} == {"reboot"} and form["reboot"] is True
         with self.asking:
             since, error = time.time(), None
             try:
-                if form.keys() - {"request"} != {"password"}:
+                if reboot:
+                    with self.lock:
+                        work = self.hindrance()
+                        if work:
+                            raise host.HostError(f"The service is busy: {work}. Try again when it is done")
+                        self.rebooting = True
+                elif form.keys() - {"request"} == {"password"}:
+                    host.set_password(PROJECT, form["password"])
+                else:
                     raise host.HostError("Unknown request")
-                host.set_password(PROJECT, form["password"])
             except Exception as failure:
                 error = str(failure)[:300] or type(failure).__name__
                 logging.error("host: %s", error)
             else:
-                logging.info("The password of the panel is changed")
-                self.host_action("password", since, None)
+                logging.info("The host reboots, requested by the panel" if reboot else "The password of the panel is changed")
+            if reboot or not error:
+                # Nobody may be waiting for the answer to a planned reboot, the journal tells.
+                self.host_action("reboot" if reboot else "password", since, error)
             self.write("host", dict(request=form.get("request"), time=time.time(), error=error))
+        if reboot and not error:
+            self.reboot()
+
+    def reboot(self):
+        # The panel has to store the entry of the journal: this one is gone with the service.
+        time.sleep(host.NOTICE)
+        since = time.time()
+        try:
+            host.reboot()
+        except Exception as failure:
+            error = str(failure)[:300] or type(failure).__name__
+            logging.error("reboot: %s", error)
+            self.host_action("reboot", since, error)
+        finally:
+            self.rebooting = False
 
     def crashed(self, port, moment):
         with self.lock:
@@ -1474,7 +1509,8 @@ class Control:
                             new=offer(listed), created=self.created, saved=self.saved, changed=late,
                             current={port: values for port, server in listed.items() for values in [current(server)] if values},
                             maps=known_maps(folder), loading=self.loading, loaded=self.loaded, geoblock=self.geoblock.state(),
-                            upkeep=self.upkeep.state(), crashes=crash_list(), people=True, whitelist=whitelist.CONFIG.is_file(), shield=self.shield.state(), host={})
+                            upkeep=self.upkeep.state(), crashes=crash_list(), people=True, whitelist=whitelist.CONFIG.is_file(), shield=self.shield.state(),
+                            host=dict(host.state(), busy=self.hindrance(), rebooting=self.rebooting))
             self.write("servers", snapshot)
 
     def write(self, name, data):
@@ -1576,7 +1612,7 @@ WantedBy=multi-user.target
     subprocess.run(["systemctl", "enable", UNIT], check=True)
     # Also applies a new version of this file.
     subprocess.run(["systemctl", "restart", UNIT], check=True)
-    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers, set the geo-block and the whitelist of the filter, install the filter, change this password, download a backup with the passwords and update the project.")
+    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers, set the geo-block and the whitelist of the filter, install the filter, change this password, download a backup with the passwords, update the project and reboot the host.")
 
 
 def uninstall():

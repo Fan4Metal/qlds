@@ -1034,6 +1034,61 @@ class MonitorTests(unittest.TestCase):
             self.assertIsNone(publish(heard=1))
             self.assertEqual(sent, [("control.sock", "restart 27960")])
 
+    def test_planned_reboot(self):
+        t, sent, statuses = time.time(), [], []
+        folder = self.root / "control"
+        folder.mkdir()
+        app = monitor.application(self.panel, b"example-password")
+        player = dict(steam="76561198000000001", name="Nick", ip="192.0.2.1", team="free", ping=9)
+        def publish(games, busy=None, rebooting=False, since=1, **more):
+            """The servers as {port: (people, whether the plugin can write)}."""
+            nonlocal t
+            t += 1
+            for port, (people, able) in games.items():
+                data = dict(time=t, rx=0, tx=0, players=[player] * people, **(dict(heard=1, match=True) if able else {}))
+                (self.root / f"{port}.json").write_text(json.dumps(data))
+            (folder / "servers.json").write_text(json.dumps(dict(time=t, states={"27960": "running", "27961": "running"}, busy={}, log=[],
+                                                                 **{"host": dict(since=since, required=True, busy=busy, rebooting=rebooting), **more})))
+            self.panel.status = self.panel.collect(t)
+            return (self.panel.status["host"] or {}).get("plan")
+        def post(body, path="plan"):
+            env = dict(PATH_INFO="/" + path, QUERY_STRING="", REQUEST_METHOD="POST", HTTP_X_PANEL=path, CONTENT_LENGTH=str(len(body)),
+                       HTTP_AUTHORIZATION="Basic " + base64.b64encode(b"admin:example-password").decode())
+            env["wsgi.input"] = io.BytesIO(body.encode())
+            app(env, lambda status, headers: statuses.append(status[:3]))
+            return statuses[-1]
+        def messages():
+            return [(message["ports"], message["text"]) for message in json.loads((self.root / "message.state").read_text())]
+        with patch.object(monitor, "send", lambda path, text: sent.append(text)), patch.object(monitor.time, "time", lambda: t):
+            self.assertIsNone(publish({27960: (1, False), 27961: (0, False)}))
+            for wrong in ("reboot", "reboot host", "reboot match host", "reboot 5 27960", "restart 5 host", "reboot 3 host", "cancel hosts"):
+                self.assertEqual(post(wrong), "400", wrong)
+            # Nobody would hear it, or the service of an earlier version cannot do it, or it is busy.
+            self.assertEqual([post("reboot 5 host"), post("reboot empty host"), post("cancel host"), post("cancel host")], ["404", "204", "204", "404"])
+            publish({27960: (1, True), 27961: (1, True)}, host={})
+            self.assertEqual(post("reboot 5 host"), "404")
+            publish({27960: (1, True), 27961: (1, True)}, busy="the backup")
+            self.assertEqual(post("reboot 5 host"), "404")
+            publish({27960: (1, True), 27961: (1, True)})
+            self.assertEqual([post("reboot 1 host"), post("restart 5 27960"), post("stop empty 27960")], ["204"] * 3)
+            self.assertEqual(post("restart 10 27961"), "204")
+            self.assertEqual(publish({27960: (1, True), 27961: (1, False)}), dict(action="reboot", when="1", at=t + 59))
+            self.assertEqual(messages()[0], ([27960, 27961], "^3Сервер будет перезагружен через минуту. ^7Это займёт пару минут, возвращайтесь!"))
+            t += 50
+            publish({27960: (1, True), 27961: (1, False)})
+            self.assertEqual(messages()[-1][0], [27960])
+            self.assertEqual(sent, [])
+            t += 9
+            self.assertIsNone(publish({27960: (1, True), 27961: (1, False)}))
+            self.assertEqual(sent, ['host {"reboot":true}'])
+            # The restart has become needless, the stop has not.
+            self.assertEqual({port: plan["action"] for port, plan in self.panel.plans.plans.items()}, {27960: "stop"})
+            # Neither the end nor the start of the servers is a failure.
+            for state, expected in ((dict(), False), (dict(rebooting=True), True), (dict(since=t - 60), True), (dict(since=t - 600), False)):
+                publish({}, **state)
+                self.assertEqual({s["control"]["expected"] for s in self.panel.status["servers"] if s["control"]}, {expected}, state)
+            self.assertEqual(post('host {"reboot":true}', "server"), "204")
+
     def test_cpu_episodes(self):
         t = 10000000
         h = health.Health(self.panel.health_path)

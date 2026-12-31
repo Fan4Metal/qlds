@@ -1,5 +1,6 @@
 "use strict";
-/* The password of the panel, a part of the dialog with the updates. The service on the host writes it. */
+/* The password of the panel and the reboot of the host, parts of the dialog with the updates. The service
+   on the host does both. */
 const KEY_LENGTH = [16, 128];
 let keyAsked = false;
 
@@ -63,4 +64,40 @@ upkeepView.addEventListener("close", () => {
 });
 keyCheck();
 
-const hostState = data => { $("keyForm").hidden = !data.host; };
+// The service of an earlier version cannot reboot.
+const hostAble = data => data.host?.rebooting === false && !data.host.busy;
+// Longer than that ago, the exact time is of no interest.
+const hostSpan = seconds => {
+  const [value, unit] = seconds < 3600 ? [seconds / 60, "minute"] : seconds < 172800 ? [seconds / 3600, "hour"] : [seconds / 86400, "day"];
+  return new Intl.NumberFormat(LOCALE, {style:"unit", unit, unitDisplay:"long", maximumFractionDigits:0}).format(Math.floor(value));
+};
+
+function hostState(data) {
+  const host = data.host, plan = host?.plan;
+  $("keyForm").hidden = !host;
+  $("rebootPart").hidden = host?.rebooting == null;
+  $("reboot").hidden = !plan && !host?.rebooting;
+  $("rebootDrop").hidden = !plan;
+  if (!$("reboot").hidden) show("rebootText", plan ? describePlan(plan, data.time) :
+    tr("Хост перезагружается, страница потеряет связь на пару минут. Если она открыта через SSH-туннель, потом откройте его заново."));
+  show("upkeepOpen", host?.required ? tr("Обслуживание: нужна перезагрузка") : tr("Обслуживание"));
+  $("upkeepOpen").classList.toggle("warn", !!host?.required);
+  if (!upkeepView.open || $("rebootPart").hidden) return;
+  show("rebootSince", host.since ? tr("Хост работает без перезагрузки ") + hostSpan(data.time - host.since) + "." : "");
+  $("rebootRequired").hidden = !host.required;
+  $("rebootAsk").disabled = !hostAble(data) || !!plan;
+  show("rebootBusy", host.rebooting ? tr("Хост перезагружается") : plan ? describePlan(plan, data.time) : host.busy ? tr("Служба управления занята: ") + host.busy : "");
+}
+
+async function rebootHost() {
+  const answer = await askService("host", {reboot:true}, newPassword());
+  if (answer && !answer.error) upkeepView.close();
+  else alert(answer ? tr("Не удалось ") + verbs.reboot + ": " + answer.error : tr("Служба управления не ответила"));
+  refresh();
+}
+
+$("rebootAsk").onclick = () => {
+  if (latest.servers.some(s => s.online && s.players.length)) return openPlan(null, "reboot");
+  if (confirm(tr("Перезагрузить хост сейчас? На серверах никого нет."))) rebootHost();
+};
+$("rebootDrop").onclick = () => dropPlan("host");

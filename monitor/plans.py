@@ -1,4 +1,4 @@
-"""Restarts and stops of the servers that wait for their moment, with a word to the players."""
+"""Restarts and stops of the servers and a reboot of the host that wait for their moment, with a word to the players."""
 import json
 import logging
 
@@ -6,8 +6,11 @@ import logging
 MINUTES = {"1": "минуту", "5": "5 минут", "10": "10 минут"}
 MOMENTS = (*MINUTES, "match", "empty")
 SOON, NOW, LATER, OFF = range(4)
+# The place of a port in the plan for the host, the only one that can be rebooted.
+HOST = 0
 WORDS = {"restart": ("перезапущен", "перезапускается", "^7Это займёт минуту, возвращайтесь!", "Перезапуск отменён"),
-         "stop": ("остановлен", "останавливается", "^7Спасибо за игру!", "Остановка отменена")}
+         "stop": ("остановлен", "останавливается", "^7Спасибо за игру!", "Остановка отменена"),
+         "reboot": ("перезагружен", "перезагружается", "^7Это займёт пару минут, возвращайтесь!", "Перезагрузка отменена")}
 # Seconds between the last word and the end, to read it and to look at the scores.
 FAREWELL = 10
 # An empty server may be changing the map.
@@ -68,6 +71,8 @@ class Plans:
         before = json.dumps(self.plans)
         rows = {server["port"]: server for server in servers}
         for port, plan in list(self.plans.items()):
+            if port not in self.plans:
+                continue
             row = rows.get(port)
             control = row and row["control"]
             if control and (control["stopped"] or control["busy"]) or plan["at"] and now > plan["at"] + LATE:
@@ -76,7 +81,9 @@ class Plans:
             elif control and self.due(now, port, plan, row):
                 try:
                     self.act(plan["action"], port)
-                    del self.plans[port]
+                    # The reboot restarts the servers too.
+                    self.plans = {other: later for other, later in self.plans.items()
+                                  if other != port and (port != HOST or later["action"] != "restart")}
                 except OSError:
                     if not plan.get("failed"):
                         logging.exception("Cannot carry out a planned restart")

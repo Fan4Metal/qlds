@@ -113,6 +113,43 @@ class ControlTests(unittest.TestCase):
         self.assertNotIn(good, "".join(logged.output) + json.dumps(self.snapshot()) + (self.root / "host.json").read_text())
         self.assertIn("host", self.snapshot())
 
+    def test_reboot(self):
+        steps, answers = [], []
+        def ask(reboot=True):
+            self.control.host(dict(reboot=reboot, request="r"))
+            return json.loads((self.root / "host.json").read_text(encoding="utf-8"))["error"]
+        def go(error=None):
+            # The page has its answer and the journal its entry by now, and nothing else may begin.
+            answers.append((json.loads((self.root / "host.json").read_text(encoding="utf-8"))["error"], self.snapshot()["host"]["rebooting"], self.control.log[-1]["action"]))
+            self.control.request(b"restart 27960")
+            self.assertEqual((self.control.busy, self.control.occupied()), ({}, "the reboot of the host"))
+            steps.append("reboot")
+            if error:
+                raise control.host.HostError(error)
+        with patch.object(control.host, "reboot", go), patch.object(control.time, "sleep", steps.append), self.assertLogs(level="INFO"):
+            self.assertIsNone(ask())
+            self.assertEqual((steps, answers), ([control.host.NOTICE, "reboot"], [(None, True, "reboot")]))
+            self.assertIn("Unknown", ask("now"))
+            self.control.busy[27960] = "restart", 1
+            self.assertIn("busy: restart 27960", ask())
+            self.assertIn("restart 27960", self.snapshot()["host"]["busy"])
+            self.control.busy.clear()
+            self.control.upkeep.busy = dict(action="backup", step=None, time=1)
+            self.assertIn("the backup", ask())
+            self.control.upkeep.busy = None
+            self.assertEqual(len(steps), 2)
+        self.assertEqual([bool(entry["error"]) for entry in self.control.log], [False, True, True])
+        with patch.object(control.host, "reboot", lambda: go("Access denied")), patch.object(control.time, "sleep", steps.append), self.assertLogs(level="INFO"):
+            self.assertIsNone(ask())
+        self.assertEqual((self.control.log[-1]["action"], self.control.log[-1]["error"], self.snapshot()["host"]["rebooting"]), ("reboot", "Access denied", False))
+        stat = self.root / "stat"
+        self.assertIsNone(control.host.state(stat)["since"])
+        stat.write_text("cpu  1 2 3\nbtime 1798700000\nprocesses 5\n")
+        with patch.object(control.host, "REQUIRED", self.root / "reboot-required"):
+            self.assertEqual(control.host.state(stat), dict(since=1798700000, required=False))
+            control.host.REQUIRED.write_text("*** System restart required ***")
+            self.assertTrue(control.host.state(stat)["required"])
+
     def snapshot(self):
         self.control.publish()
         return json.loads((self.root / "servers.json").read_bytes())

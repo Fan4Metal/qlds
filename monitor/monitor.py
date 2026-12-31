@@ -26,7 +26,7 @@ from geography import Geography, locate, statistics_csv
 from health import RETENTION, Health, departures, losses, marks, memory, timeline, troubles, usual_quits
 import history
 from notify import Alerts, Connection, GameNotice, Kicks, Messages
-from plans import MINUTES, Plans
+from plans import HOST, MINUTES, Plans
 
 # The servers of compose.yml, until the control service tells which ones there are.
 SERVERS = {27960: "FFA", 27961: "Instagib", 27962: "Duel", 27963: "TDM", 27964: "CTF", 27965: "CA"}
@@ -269,8 +269,7 @@ class Monitor:
         # Sent, but not in the journal yet.
         self.said = []
         self.plans = Plans(detector.archive.with_name("plans.json"),
-                           lambda now, text, center, port: self.messages.send(now, text, center, [port]),
-                           lambda action, port: send(CONTROL / "control.sock", f"{action} {port}"))
+                           self.warn, lambda action, port: send(CONTROL / "control.sock", 'host {"reboot":true}' if port == HOST else f"{action} {port}"))
         self.notify_through(telegram)
         self.retention = int(os.getenv("HISTORY_DAYS", "730"))
         self.available = False
@@ -362,6 +361,8 @@ class Monitor:
         self.rights, self.whitelist = bool(data.get("people")), bool(data.get("whitelist"))
         self.shield, self.host = data.get("shield"), data.get("host")
         known = {server["port"]: server for server in data.get("servers", ())}
+        # The servers go down and come back with the host.
+        reboot = self.host and (self.host.get("rebooting") or now - (self.host.get("since") or 0) < STARTUP)
         if "servers" in data:
             self.enlist({port: server["title"] for port, server in known.items()})
         result = {}
@@ -374,7 +375,7 @@ class Monitor:
             last = next((entry for entry in reversed(data["log"]) if entry["port"] == port and entry["action"] in ("start", "stop", "restart", "create", "delete")), None)
             stopped = state in ("exited", "created", "missing")
             # A server silent for one of these reasons has not failed.
-            expected = bool(stopped or busy or last and not last["error"] and now - last["end"] < STARTUP)
+            expected = bool(stopped or busy or reboot or last and not last["error"] and now - last["end"] < STARTUP)
             result[port] = dict(state=state, busy=busy and busy[0], last=last, stopped=stopped, expected=expected,
                                 # Whether it has a secret.cfg, None if the service does not tell.
                                 settings=data.get("settings", {}).get(str(port)),
@@ -469,15 +470,20 @@ class Monitor:
         return json.dumps(dict(values, known=known, played=played), ensure_ascii=False).encode()
 
     def plan(self, text):
-        """Restart or stop a server later, or cancel that."""
-        request = re.fullmatch(r"(?:(restart|stop) (1|5|10|match|empty)|cancel) ([0-9]{5})", text)
+        """Restart or stop a server or reboot the host later, or cancel that."""
+        request = re.fullmatch(r"(?:(restart|stop) (1|5|10|match|empty)|cancel) ([0-9]{5})|(?:(reboot) (1|5|10|empty)|cancel) host", text)
         if not request:
             raise ValueError("Unknown request")
-        action, when, port = request[1], request[2], int(request[3])
+        action, when, port = request[1] or request[4], request[2] or request[5], int(request[3] or HOST)
         now = time.time()
         with self.lock:
             if not action:
                 return self.plans.cancel(now, port)
+            if port == HOST:
+                if not self.host_row(())["control"] or when in MINUTES and not self.listeners():
+                    return False
+                self.plans.add(now, port, action, when)
+                return True
             row = next((s for s in self.status.get("servers", ()) if s["port"] == port), None)
             # The players have to hear about it, and only a new plugin tells about the match.
             if (not row or not row["online"] or not row["control"] or not row["control"]["state"] or row["control"]["busy"]
@@ -485,6 +491,22 @@ class Monitor:
                 return False
             self.plans.add(now, port, action, when)
         return True
+
+    def host_row(self, servers):
+        """The host among the servers for the plans: the people of all of them. No `control` while it cannot be rebooted."""
+        host = self.host or {}
+        able = "rebooting" in host and not host["busy"]
+        return dict(port=HOST, online=True, players=[player for server in servers if server["online"] for player in server["players"]],
+                    control=dict(stopped=False, busy=None) if able else None)
+
+    def listeners(self):
+        """The servers with a plugin that writes to the chat."""
+        return [s["port"] for s in self.status.get("servers", ()) if s["online"] and "heard" in s]
+
+    def warn(self, now, text, center, port):
+        ports = self.listeners() if port == HOST else [port]
+        if ports:
+            self.messages.send(now, text, center, ports)
 
     def message(self, body):
         """Write to the chat of the games."""
@@ -498,9 +520,7 @@ class Monitor:
         if not isinstance(ports, list) or not ports or any(type(port) is not int for port in ports):
             raise ValueError("Wrong servers")
         with self.lock:
-            # `heard` comes from a plugin that knows the messages.
-            able = {s["port"] for s in self.status.get("servers", ()) if s["online"] and "heard" in s}
-            if not able.issuperset(ports):
+            if not set(self.listeners()).issuperset(ports):
                 return False
             self.said.append(self.messages.send(time.time(), text.strip(), center, sorted(set(ports))))
         return True
@@ -746,7 +766,8 @@ class Monitor:
                 dropped = sample["drop"] or (None, None)
                 self.history.append([t, *sample["pass"], *dropped])
         servers = self.servers(now, sources)
-        self.plans.check(now, servers)
+        host = self.host_row(servers)
+        self.plans.check(now, [*servers, host])
         if sample:
             sample["origins"] = self.ban_origins(sample)
         # After the origins: they need all the bans, not only those of players.
@@ -807,7 +828,7 @@ class Monitor:
             series = d.current["series"]
             current = [dict(d.current, active=True, series=dict(series, points=list(series["points"])))]
         self.incidents = current + list(d.events)
-        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), rights=self.rights, whitelist=self.whitelist, shield=self.shield, host=self.host, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), rights=self.rights, whitelist=self.whitelist, shield=self.shield, host=self.host and dict(self.host, plan=host.get("plan")), cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=brief(d.current) if d.current else None,
                     last_attack=brief(d.events[0]) if d.events and 0 <= now - d.events[0]["end"] < 86400 else None,
                     telegram=bool(self.telegram),

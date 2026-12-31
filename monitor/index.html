@@ -42,6 +42,7 @@
   <div id="status" role="status">Подключение…</div>
 </header>
 <div id="banner" role="alert" hidden><span id="bannerText"></span><a href="#attacks">Подробнее</a></div>
+<div id="reboot" role="status" hidden><span id="rebootText"></span><button id="rebootDrop">Отменить</button></div>
 <main>
 <div class="tab" id="tab-overview">
   <div id="news" hidden><span id="newsText" role="status"></span><button id="newsOpen" aria-haspopup="dialog">Отчёт</button><button id="newsClose" aria-label="Скрыть" title="Скрыть">✕</button></div>
@@ -524,6 +525,13 @@
   <div id="upkeepRows"></div>
   <p>На хосте остаются пять последних копий, в папке backups. Восстановление останавливает серверы и панель, поэтому оно только на хосте:</p>
   <p><code translate="no">sudo python3 control/backup.py restore FILE</code></p>
+  <div id="rebootPart" hidden>
+    <h3>Перезагрузка хоста</h3>
+    <p id="rebootSince"></p>
+    <p id="rebootRequired" class="warn">Обновления системы ждут перезагрузки.</p>
+    <p>Серверы, которые работали, панель и фильтр запустятся снова сами, это займёт пару минут. SSH-туннель нужно будет открыть заново. Если хост не вернётся, поможет консоль в кабинете хостера.</p>
+    <div class="actions"><button id="rebootAsk">Перезагрузить</button><span id="rebootBusy" role="status"></span></div>
+  </div>
   <form id="keyForm" novalidate autocomplete="off" hidden>
     <h3>Пароль панели</h3>
     <p>Логин остаётся прежним, admin. Забытый пароль лежит на хосте, в файле monitor-local/password.</p>

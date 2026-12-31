@@ -331,7 +331,7 @@ const commands = {start:[tr("Запустить"), tr("запустить")], re
 // What the errors call the requests that have no button on the card.
 const verbs = {...Object.fromEntries(Object.entries(commands).map(([action, [, verb]]) => [action, verb])), delete:tr("удалить"), settings:tr("изменить настройки"), workshop:tr("добавить карту Workshop"),
   "geo-on":tr("включить геоблок"), "geo-off":tr("выключить геоблок"), "geo-change":tr("изменить геоблок"), "geo-lists":tr("обновить списки геоблока"),
-  "filter-install":tr("установить фильтр XDP"), update:tr("обновить проект"), backup:tr("сделать резервную копию")};
+  "filter-install":tr("установить фильтр XDP"), update:tr("обновить проект"), backup:tr("сделать резервную копию"), reboot:tr("перезагрузить хост")};
 const serverAsked = new Map();
 // The control service pauses the filter itself, if the filter lets the panel do that.
 const downloadNote = () => !latest.xdp?.settings || latest.xdp.paused_until ? "" : latest.xdp.config ?
@@ -818,7 +818,7 @@ function describeEvent(e, full) {
       {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён"), settings:tr("Настройки изменены"), workshop:tr("Карты Workshop изменены"),
         "geo-on":tr("Геоблок включён"), "geo-off":tr("Геоблок выключен"), "geo-change":tr("Геоблок изменён"), "geo-lists":tr("Списки геоблока обновлены"),
         "white-add":tr("Адрес добавлен в белый список фильтра"), "white-remove":tr("Адрес убран из белого списка фильтра"),
-        "filter-install":tr("Фильтр XDP установлен"), update:tr("Проект обновлён"), password:tr("Пароль панели изменён"), backup:tr("Резервная копия сделана")}[action] + tr(" из панели");
+        "filter-install":tr("Фильтр XDP установлен"), update:tr("Проект обновлён"), password:tr("Пароль панели изменён"), reboot:tr("Хост перезагружен"), backup:tr("Резервная копия сделана")}[action] + tr(" из панели");
   }
   return (e.kind === "cpu" ? tr("Пик в ") + clock(e.peak_at) : e.kind === "gap" ? tr("Было на сервере ") + e.players :
     (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? tr(" · совпало с атакой") : "");
