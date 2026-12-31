@@ -231,6 +231,8 @@ class Monitor:
         self.offer = None
         # {port: settings} for the form that changes them and the maps of the project by modes.
         self.current, self.maps = {}, {}
+        # The geo-block as the control service sees it.
+        self.geoblock = None
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -266,17 +268,18 @@ class Monitor:
         # sampler thread, even if an administrator requests the entire history.
         with self.report_lock:
             now = time.time()
-            stamp, body = self.reports.get(period, (0, None))
-            if export or now - stamp >= 30:
+            rules = self.geoblock_rules()
+            stamp, known, body = self.reports.get(period, (0, None, None))
+            if export or now - stamp >= 30 or known != rules:
                 db = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
                 try:
                     if export:
                         return statistics_csv(db, now, int(period), self.retention, export)
-                    data = Geography.report(db, now, int(period), self.retention)
+                    data = Geography.report(db, now, int(period), self.retention, rules)
                     data["trends"] = Geography.trends(db, now, int(period), self.retention)
                     data["activity"] = self.activity(data["trends"]["start"] * 86400)
                     body = json.dumps(data).encode()
-                    self.reports[period] = now, body
+                    self.reports[period] = now, rules, body
                 finally:
                     db.close()
             return body
@@ -331,13 +334,13 @@ class Monitor:
         """{port: state, request in progress, last result} from control/control.py, if it runs."""
         data = read(CONTROL / "servers.json")
         if not fresh(data, now, 10):
-            self.actions, self.offer = [], None
+            self.actions, self.offer, self.geoblock = [], None, None
             return {}
         self.actions = data["log"]
         self.offer = dict(data["new"], created=data["created"], saved=data.get("saved"),
                           loading=data.get("loading"), loaded=data.get("loaded")) if "new" in data else None
         self.current = {int(port): values for port, values in data.get("current", {}).items()}
-        self.maps = data.get("maps", {})
+        self.maps, self.geoblock = data.get("maps", {}), data.get("geoblock")
         known = {server["port"]: server for server in data.get("servers", ())}
         if "servers" in data:
             self.enlist({port: server["title"] for port, server in known.items()})
@@ -374,14 +377,16 @@ class Monitor:
             logging.exception("Cannot store the list of servers")
 
     def command(self, text):
-        """Ask the control service to start, stop, restart or delete a server, or to create or change
-        one with the settings from a form or a Workshop item. The service checks them. They hold passwords, never log them."""
-        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
+        """Ask the control service to start, stop, restart or delete a server, to create or change one with
+        the settings from a form or a Workshop item, or to set the geo-block. The service checks them. They hold passwords, never log them."""
+        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
         if not request or request[4] and not isinstance(json.loads(request[4]), dict):
             raise ValueError("Unknown request")
         with self.lock:
             control = self.control(time.time())
-            if request[3]:
+            if text.startswith("geoblock "):
+                able = self.geoblock
+            elif request[3]:
                 able = control.get(int(request[3]), {}).get("editable")
             elif request[4]:
                 able = self.offer
@@ -392,6 +397,19 @@ class Monitor:
             return False
         send(CONTROL / "control.sock", text)
         return True
+
+    def geoblock_rules(self):
+        """The countries that can enter and whether refused addresses are sampled, None to read geoblock.conf."""
+        data = self.geoblock
+        if not data:
+            return None
+        # When it is off, nobody is refused.
+        return (None, False) if data["on"] is False else ([code.upper() for code in data["countries"]], data["sample"])
+
+    def geoblock_state(self):
+        """The part of it that every page needs. The whole comes for the form only."""
+        data = self.geoblock
+        return data and dict({key: data[key] for key in ("on", "busy", "answer", "missing")}, count=len(data["countries"]))
 
     def settings(self, port):
         """What the form of a server starts with, None if the control service has not told it."""
@@ -744,7 +762,7 @@ class Monitor:
             series = d.current["series"]
             current = [dict(d.current, active=True, series=dict(series, points=list(series["points"])))]
         self.incidents = current + list(d.events)
-        return dict(time=now, servers=servers, names=self.names, new=self.offer, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=brief(d.current) if d.current else None,
                     last_attack=brief(d.events[0]) if d.events and 0 <= now - d.events[0]["end"] < 86400 else None,
                     telegram=bool(self.telegram),
@@ -847,6 +865,7 @@ def application(monitor, password):
         ("/create.js", "create.js", "text/javascript"),
         ("/plan.js", "plan.js", "text/javascript"),
         ("/edit.js", "edit.js", "text/javascript"),
+        ("/geoblock.js", "geoblock.js", "text/javascript"),
         ("/say.js", "say.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
@@ -891,6 +910,12 @@ def application(monitor, password):
                 status = "502 Bad Gateway"
             start(status, headers)
             return [b""]
+        elif path == "/geoblock":
+            if not monitor.geoblock:
+                start("404 Not Found", headers)
+                return [b""]
+            body = json.dumps(monitor.geoblock).encode()
+            mime = "application/json"
         elif path == "/settings":
             if not re.fullmatch(r"[0-9]{5}", env["QUERY_STRING"]):
                 start("400 Bad Request", headers)

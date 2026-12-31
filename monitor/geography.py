@@ -342,7 +342,8 @@ class Geography:
                     average=sum(n for n, _ in players) / (today - start + 1), sessions=sessions)
 
     @staticmethod
-    def report(db, now, days, retention):
+    def report(db, now, days, retention, rules=None):
+        """`rules` are the allowed countries and the sampling, by default from geoblock.conf."""
         days = min(days or retention, retention)
         since = int(now // 86400) - days + 1
         countries = {cc: [n, sec, ping, 0] for cc, n, sec, ping in db.execute("""
@@ -400,7 +401,7 @@ class Geography:
             ORDER BY t.duration DESC, t.player
         """, (since,)).fetchall()
         last = db.execute("SELECT coalesce(max(ts),0) FROM checkpoint").fetchone()[0]
-        allowed, sampled = policy()
+        allowed, sampled = rules or policy()
         # sampling is None when the optional sample is off: nothing is missing.
         return dict(days=days, players=players, countries=countries, cities=cities,
                     rosters=rosters, allowed=allowed,

@@ -179,6 +179,7 @@ CLI-флаг `--profile` перекрывает значение из `.env`. В
 | [access.txt.example](access.txt.example) | Шаблон для `access.txt` |
 | [Dockerfile](Dockerfile) | Образ, на котором работают все игровые серверы (см. [Образ сервера](#образ-сервера)) |
 | [geoblock/geoblock.conf](geoblock/geoblock.conf) | Разрешённые страны и защищаемые порты фаервола хоста (см. [Гео-блокировка](#гео-блокировка-фаервол-хоста)) |
+| `geoblock/panel.conf` | Страны, выбранные в панели, сильнее `geoblock.conf` (в git не попадает, пишет служба управления) |
 | `geoblock/allow.txt` | Адреса, которые фаервол пропускает всегда (в git не попадает; шаблон [geoblock/allow.txt.example](geoblock/allow.txt.example)) |
 
 У инстагиб-сервера есть один файл, которого нет у FFA, — кастомная игровая
@@ -281,6 +282,10 @@ COMPOSE_PROFILES=ffa,instances
 на Linux-хосте (VPS), не в контейнере; нужны `ipset`, `iptables` и `curl`
 (`apt install ipset iptables curl`).
 
+Проще всего управлять им из [панели мониторинга](monitor/README.md): вкладка «География»,
+кнопка «Настроить». Там геоблок включается и выключается, выбираются открытые страны и
+исключения, а недостающие пакеты ставятся сами. То же вручную:
+
 ```bash
 sudo bash geoblock/geoblock.sh install   # правила сейчас, при каждой загрузке / старте Docker, списки раз в неделю
 sudo bash geoblock/geoblock.sh apply     # применить правку geoblock.conf или allow.txt (докачать только новые страны)
@@ -302,6 +307,9 @@ sudo bash geoblock/geoblock.sh uninstall # убрать всё
   пустить страну, удалите — чтобы закрыть. Затем на каждом сервере с geoblock
   `git pull` и `sudo bash geoblock/geoblock.sh apply`: он докачает списки только
   новых стран, а удалённые сразу выпадут из правил.
+- **Выбор, сделанный в панели,** хранится в `geoblock/panel.conf` (в git не попадает) и
+  сильнее, чем `GEOBLOCK_COUNTRIES` здесь. Чтобы вернуться к `geoblock.conf`, удалите этот
+  файл и примените заново.
 - **Исключения:** скопируйте [geoblock/allow.txt.example](geoblock/allow.txt.example)
   в `geoblock/allow.txt` (в git не попадает) и впишите IP/сети, которые надо
   пропускать, например свой адрес в поездке, затем

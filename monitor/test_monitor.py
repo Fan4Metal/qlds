@@ -720,6 +720,47 @@ class MonitorTests(unittest.TestCase):
         publish(712, log=log, game=700)
         self.assertEqual(journal("gap"), [("gap", None)])
 
+    def test_geoblock(self):
+        t = time.time()
+        folder = self.root / "control"
+        folder.mkdir()
+        geography.Geography(self.panel.path).db.close()
+        self.panel.available = True
+        geography.RULES.write_text('GEOBLOCK_COUNTRIES="de"\nGEOBLOCK_SAMPLE=1')
+        whole = dict(on=True, countries=["lv", "ru"], default=["de"], sample=False, busy=None, answer=None, allow="192.0.2.7 # me", missing=[], updated=t)
+        def publish(**more):
+            (folder / "servers.json").write_text(json.dumps(dict(time=t, states={"27960": "running"}, busy={}, **more,
+                log=[dict(id=1, time=t-9, end=t, port=None, action="geo-on", error=None)])))
+            self.panel.status = self.panel.collect(t)
+        app = monitor.application(self.panel, b"example-password")
+        statuses, sent = [], []
+        def ask(path, body=None):
+            env = dict(PATH_INFO=path, QUERY_STRING="", REQUEST_METHOD="GET" if body is None else "POST", HTTP_X_PANEL=path[1:],
+                       CONTENT_LENGTH=str(len((body or "").encode())), HTTP_AUTHORIZATION="Basic " + base64.b64encode(b"admin:example-password").decode())
+            env["wsgi.input"] = io.BytesIO((body or "").encode())
+            answer = app(env, lambda status, headers: statuses.append(status[:3]))[0]
+            return statuses[-1], answer
+        def rules():
+            report = json.loads(self.panel.report("30"))
+            return report["allowed"], report["sampling"]
+        with patch.object(monitor, "send", lambda path, text: sent.append(text)):
+            # An older service or none: only what geoblock.conf says.
+            publish()
+            self.assertIsNone(self.panel.status["geoblock"])
+            self.assertEqual((ask("/geoblock")[0], ask("/server", 'geoblock {"on":true}')[0]), ("404", "404"))
+            self.assertEqual(rules(), (["DE"], False))
+            publish(geoblock=whole)
+            self.assertEqual(self.panel.status["geoblock"], dict(on=True, busy=None, answer=None, missing=[], count=2))
+            self.assertEqual(json.loads(ask("/geoblock")[1]), whole)
+            # At once, the kept report is not used.
+            self.assertEqual(rules(), (["LV", "RU"], None))
+            publish(geoblock=dict(whole, on=False, sample=True))
+            self.assertEqual(rules(), (None, None))
+            self.assertEqual([ask("/server", body)[0] for body in ('geoblock {"on":true}', "geoblock", "geoblock []", "geoblock 27960 {}")], ["204", "400", "400", "400"])
+        self.assertEqual(sent, ['geoblock {"on":true}'])
+        rows = health.timeline(self.panel.health_path, t+1, 1, "server", 0)["rows"]
+        self.assertEqual([(row["port"], json.loads(row["reason"])) for row in rows], [(None, ["geo-on", None])])
+
     def test_planned_restarts(self):
         t, said, done, path = 1000000, [], [], self.root / "plans.json"
         say = lambda now, text, center, port: said.append((round(now - t), port, text, center))

@@ -10,6 +10,8 @@ in instances/, from the form of the panel and, if asked, the settings of another
 settings and the maps of any server, they work after a restart. The panel gets the names in
 the settings, but never the passwords. "workshop 27960 {...}" downloads an item of the Steam
 Workshop with maps for a server, with the bans of the XDP filter paused meanwhile.
+"geoblock {...}" turns the geo-block of the game ports on or off and sets the open countries
+and the exceptions, see geoblock.py.
 
 When a server crashes, the end of its log is saved to crashes/ in the project: the log
 that Docker keeps is lost as soon as the container is created again.
@@ -42,6 +44,8 @@ from typing import NamedTuple, Optional
 from urllib.parse import quote, urlencode
 from urllib.request import urlopen
 import zipfile
+
+from geoblock import Geoblock
 
 # Game port: service in compose.yml, written by hand.
 STANDARD = {27960: "ffa", 27961: "instagib_ffa_pql", 27962: "duel", 27963: "tdm", 27964: "ctf", 27965: "ca"}
@@ -1093,17 +1097,21 @@ class Control:
         self.created = self.saved = None
         # The same of the last Workshop item, and the one that is being downloaded: {port, id, time}.
         self.loaded = self.loading = None
+        self.geoblock = Geoblock(PROJECT, directory, gid, filter_paused)
 
     def request(self, data):
         """Accept one request. Everything unknown and everything about a busy server is ignored."""
         action, _, rest = data.decode("utf-8", "replace").partition(" ")
-        if action == "create":
+        if action in ("create", "geoblock"):
             try:
                 form = json.loads(rest)
             except ValueError:
                 return
             if isinstance(form, dict):
-                self.create(form)
+                if action == "create":
+                    self.create(form)
+                else:
+                    self.geoblock.request(form, self.host_action)
             return
         if action in ("settings", "workshop"):
             port, _, rest = rest.partition(" ")
@@ -1117,6 +1125,11 @@ class Control:
         if action not in ACTIONS or rest not in map(str, servers()):
             return
         self.accept(action, int(rest))
+
+    def host_action(self, action, since, error):
+        """Something finished that belongs to no server."""
+        with self.lock:
+            self.log.append(dict(id=time.time_ns(), time=since, end=time.time(), port=None, action=action, error=error))
 
     def accept(self, action, port):
         with self.lock:
@@ -1222,7 +1235,7 @@ class Control:
                             settings={port: settings(server).is_file() for port, server in listed.items()},
                             new=offer(listed), created=self.created, saved=self.saved, changed=late,
                             current={port: values for port, server in listed.items() for values in [current(server)] if values},
-                            maps=known_maps(folder), loading=self.loading, loaded=self.loaded)
+                            maps=known_maps(folder), loading=self.loading, loaded=self.loaded, geoblock=self.geoblock.state())
             temp = self.directory / "servers.tmp"
             try:
                 temp.write_text(json.dumps(snapshot), encoding="utf-8")
@@ -1285,7 +1298,7 @@ def install():
             folder.mkdir(mode=mode)
             os.chown(folder, owner.st_uid, owner.st_gid)
     # The leading minus: a missing directory is no error.
-    writable = " ".join(f'"-{folder}"' for folder in [*folders, PROJECT / FOLDER])
+    writable = " ".join(f'"-{folder}"' for folder in [*folders, PROJECT / FOLDER, PROJECT / "geoblock"])
     UNIT_FILE.write_text(f"""\
 [Unit]
 Description=Quake Live servers: start, stop and restart from the monitoring panel
@@ -1304,7 +1317,7 @@ RuntimeDirectoryPreserve=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
-# For the logs of crashes, the servers made in the panel and the settings of all.
+# For the logs of crashes, the servers made in the panel, the settings of all and of the geo-block.
 ReadWritePaths={writable}
 PrivateTmp=yes
 
@@ -1315,7 +1328,7 @@ WantedBy=multi-user.target
     subprocess.run(["systemctl", "enable", UNIT], check=True)
     # Also applies a new version of this file.
     subprocess.run(["systemctl", "restart", UNIT], check=True)
-    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers.")
+    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers and set the geo-block.")
 
 
 def uninstall():

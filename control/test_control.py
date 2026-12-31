@@ -13,9 +13,11 @@ from unittest.mock import patch
 import zipfile
 
 import control
+import geoblock
 
 ROOT = Path(__file__).resolve().parents[1]
 ENOUGH_MEMORY = control.enough_memory
+RULES_WORK = geoblock.rules_work
 POOL, ITEMS = "/home/steam/ql/baseq3/mappool.txt", "/home/steam/ql/baseq3/workshop.txt"
 
 
@@ -639,6 +641,138 @@ class ControlTests(unittest.TestCase):
 def event(action, second, container="ffa-id", service="ffa", **details):
     return {"Action": action, "timeNano": second * 10**9 + 5,
             "Actor": {"ID": container, "Attributes": {"com.docker.compose.service": service, **details}}}
+
+
+class GeoblockTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.files, self.cache = self.root / "geoblock", self.root / "cache"
+        self.files.mkdir()
+        (self.files / "geoblock.conf").write_bytes((ROOT / "geoblock/geoblock.conf").read_bytes())
+        self.default = geoblock.read_rules(self.files / "geoblock.conf")[0]
+        self.commands, self.paused, self.finished, self.on, self.fail = [], [], [], False, None
+        def outside(command):
+            self.commands.append(command[-1])
+            if self.fail == command[-1]:
+                self.fail = None
+                raise RuntimeError("No Docker")
+            if command[-1] in ("install", "uninstall"):
+                self.on = command[-1] == "install"
+            if command[-1] == "install":
+                self.lists(*geoblock.read_rules(self.files / "panel.conf")[0] or self.default)
+        def paused():
+            self.paused.append(1)
+            return control.nullcontext()
+        for change in (patch.object(geoblock, "outside", outside), patch.object(geoblock, "CACHE", self.cache),
+                       patch.object(geoblock, "UNIT_FILE", self.root / "unit"), patch.object(geoblock, "rules_work", lambda folder: self.on),
+                       patch.object(geoblock.shutil, "which", lambda name: name), patch.object(geoblock.os, "chown", lambda *args: None, create=True)):
+            change.start()
+            self.addCleanup(change.stop)
+        self.geo = geoblock.Geoblock(self.root, self.root, 1000, paused)
+
+    def lists(self, *codes):
+        for family in ("v4", "v6"):
+            (self.cache / family).mkdir(parents=True, exist_ok=True)
+            for code in codes:
+                (self.cache / family / f"{code}.zone").touch()
+
+    def ask(self, **form):
+        """Carry out a request and return its error."""
+        if "refresh" not in form:
+            form = dict(dict(on=True, countries="ru lv", sample=False), **form)
+        with self.assertLogs(level="INFO"):
+            geoblock.logging.info("start")
+            self.geo.carry_out("abc", None if "refresh" in form else form, lambda *result: self.finished.append(result))
+        self.assertEqual(self.geo.answer["request"], "abc")
+        self.assertEqual(self.finished[-1][2], self.geo.answer["error"])
+        return self.geo.answer["error"]
+
+    def test_on_change_off(self):
+        self.assertEqual((self.geo.state()["on"], self.geo.state()["countries"]), (False, self.default))
+        self.assertIsNone(self.ask(allow="192.0.2.7 # me\n\n2001:db8::/32"))
+        state = self.geo.state()
+        self.assertEqual((state["on"], state["countries"], state["missing"], state["allow"]), (True, ["lv", "ru"], [], "192.0.2.7 # me\n\n2001:db8::/32\n"))
+        self.assertEqual((self.commands, len(self.paused)), (["install"], 1))
+        # All the lists are there: the filter keeps on banning.
+        self.assertIsNone(self.ask(countries="ru", sample=True))
+        self.assertEqual((len(self.paused), self.geo.state()["sample"]), (1, True))
+        self.assertIn("GEOBLOCK_SAMPLE_GID=1000", (self.files / "panel.conf").read_text())
+        self.assertIsNone(self.ask(on=False))
+        self.assertEqual([action for action, _, _ in self.finished], ["geo-on", "geo-change", "geo-off"])
+        self.assertEqual((self.commands, self.geo.state()["on"]), (["install", "install", "uninstall"], False))
+        # Kept for the next time. Nothing to do on the host.
+        self.assertIsNone(self.ask(on=False, countries="ru"))
+        self.assertEqual((len(self.commands), self.geo.state()["countries"]), (3, ["ru"]))
+
+    def test_choice_of_the_project(self):
+        self.ask()
+        self.assertTrue((self.files / "panel.conf").exists())
+        self.assertIsNone(self.ask(countries=" ".join(self.default), allow=""))
+        self.assertEqual([path.name for path in self.files.iterdir()], ["geoblock.conf"])
+
+    def test_failure_brings_the_previous_state_back(self):
+        self.fail = "install"
+        self.assertEqual(self.ask(allow="192.0.2.7"), "No Docker")
+        self.assertEqual(([path.name for path in self.files.iterdir()], self.commands), (["geoblock.conf"], ["install", "uninstall"]))
+        self.assertIsNone(self.ask())
+        del self.commands[:]
+        self.fail = "install"
+        self.assertEqual(self.ask(countries="de"), "No Docker")
+        self.assertEqual((self.geo.state()["countries"], self.commands, self.on), (["lv", "ru"], ["install", "install"], True))
+
+    def test_wrong_forms(self):
+        for form in (dict(countries=""), dict(countries="ru;reboot"), dict(countries="RU"), dict(countries=["ru"]), dict(on=1), dict(sample=None), dict(more=1),
+                     dict(allow=5), dict(allow="0.0.0.0/0"), dict(allow="::/0"), dict(allow="$(reboot)"), dict(allow="300.1.1.1"),
+                     dict(allow="# \0"), dict(allow="# " + "x" * 5000)):
+            self.assertIsNotNone(self.ask(**form), form)
+        self.assertEqual((self.commands, [path.name for path in self.files.iterdir()]), ([], ["geoblock.conf"]))
+        # The rules of another copy of the project.
+        (self.root / "unit").write_text('ExecStart=/bin/bash "/srv/qlds/geoblock/geoblock.sh" apply')
+        self.assertIn("another copy", self.ask())
+
+    def test_long_list_of_exceptions_stays(self):
+        text = "192.0.2.7\n" * 1000
+        (self.files / "allow.txt").write_text(text)
+        self.assertIsNone(self.geo.state()["allow"])
+        self.assertIsNone(self.ask())
+        self.assertEqual((self.files / "allow.txt").read_text(), text)
+
+    def test_lists(self):
+        self.lists("ru")
+        self.assertEqual(len(self.geo.state()["missing"]), len(self.default) - 1)
+        self.assertIn("is off", self.ask(refresh=True))
+        self.on = True
+        self.geo.look()
+        os.utime(self.cache / "v4/ru.zone", (0, 0))
+        self.assertIn("not downloaded", self.ask(refresh=True))
+        self.geo.busy = dict(time=time.time() - 60, on=True, refresh=True)
+        self.assertEqual((self.geo.state()["busy"]["ready"], self.geo.state()["busy"]["total"]), (0, len(self.default)))
+        self.geo.request({"request": "x", "refresh": True}, None)
+        self.assertIn("not over", self.geo.state()["answer"]["error"])
+
+    def test_rules(self):
+        rules = "-N QLDS-GEO\n-A DOCKER-USER -j QLDS-GEO\n-A QLDS-GEO -p udp -m set ! --match-set qlds-geo4 src -j DROP\n"
+        for text, code, known in ((rules, 0, True), (rules.replace("-A DOCKER-USER -j QLDS-GEO\n", ""), 0, False), ("-N QLDS-GEO\n", 0, False), ("", 4, None)):
+            with patch.object(geoblock.subprocess, "run", lambda *args, **options: SimpleNamespace(returncode=code, stdout=text)):
+                self.assertIs(RULES_WORK(self.root), known)
+
+    def test_request(self):
+        panel, asked = control.Control(self.root, 1000), []
+        with patch.object(panel.geoblock, "request", lambda form, finished: asked.append(form) or finished("geo-on", 1, None)):
+            for request in (b'geoblock {"on":true}', b"geoblock", b"geoblock []", b"geoblock {"):
+                panel.request(request)
+        self.assertEqual((asked, [(e["port"], e["action"]) for e in panel.log]), ([{"on": True}], [(None, "geo-on")]))
+        self.assertIn('PROJECT / "geoblock"])', (ROOT / "control/control.py").read_text(encoding="utf-8"))
+
+    def test_panel_knows_the_countries_of_the_project(self):
+        script = (ROOT / "monitor/geoblock.js").read_text(encoding="utf-8")
+        every, europe = [" ".join(re.findall('"([A-Z ]{20,})"', part)).lower().split() for part in script.partition("const GEO_BYTES")[0].split("const GEO_EUROPE")]
+        self.assertEqual(sorted(europe), self.default)
+        self.assertEqual(set(self.default) - set(every), set())
+        self.assertIn(f"const GEO_BYTES = {geoblock.ALLOW_SIZE};", script)
+        self.assertIn("geoblock/panel.conf", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
 
 
 class CrashTests(unittest.TestCase):

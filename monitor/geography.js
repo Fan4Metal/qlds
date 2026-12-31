@@ -413,6 +413,9 @@
     paint();
   });
 
+  // Another set of open countries.
+  document.addEventListener("geoblock", () => load());
+
   // One period for all tabs.
   const copies = [$("uniqueDays"), $("statDays")];
   async function load() {

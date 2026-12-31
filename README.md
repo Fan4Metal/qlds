@@ -180,6 +180,7 @@ the FFA server; the other servers mirror it.
 | [access.txt.example](access.txt.example) | Template for `access.txt` |
 | [Dockerfile](Dockerfile) | The server image all game servers run (see [Server image](#server-image)) |
 | [geoblock/geoblock.conf](geoblock/geoblock.conf) | Allowed countries and protected ports of the host firewall (see [Geo-blocking](#geo-blocking-host-firewall)) |
+| `geoblock/panel.conf` | Countries chosen in the panel, stronger than `geoblock.conf` (git-ignored, written by the control service) |
 | `geoblock/allow.txt` | Addresses the firewall always lets through (git-ignored; template [geoblock/allow.txt.example](geoblock/allow.txt.example)) |
 
 The instagib server adds one file the FFA server does not need — a custom game
@@ -281,6 +282,10 @@ address outside the allowed countries — Europe, Russia included, by default. I
 runs on the Linux host (VPS), not in a container, and needs `ipset`, `iptables`
 and `curl` (`apt install ipset iptables curl`).
 
+The easy way is the [monitoring panel](monitor/README.md): tab "Geography", button "Set up". It turns
+the geo-block on and off, sets the open countries and the exceptions, and installs
+the packages if they are missing. The same by hand:
+
 ```bash
 sudo bash geoblock/geoblock.sh install   # rules now, at every boot / Docker start, lists refreshed weekly
 sudo bash geoblock/geoblock.sh apply     # apply an edit of geoblock.conf or allow.txt (downloads only new countries)
@@ -303,6 +308,8 @@ sudo bash geoblock/geoblock.sh uninstall # take it all away
   running geoblock, `git pull` and `sudo bash geoblock/geoblock.sh apply`: it
   downloads the lists of new countries only, and removed ones drop out of the
   rules at once.
+- **A choice made in the panel** is kept in the git-ignored `geoblock/panel.conf` and is
+  stronger than `GEOBLOCK_COUNTRIES` here. Delete that file and apply to go back.
 - **Exceptions:** copy [geoblock/allow.txt.example](geoblock/allow.txt.example)
   to `geoblock/allow.txt` (git-ignored) and list IPs/networks to let through,
   e.g. your own address when abroad, then `sudo bash geoblock/geoblock.sh apply`.
