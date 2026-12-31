@@ -89,6 +89,8 @@ IDLE_MAP = "qlx_defaultMapToChangeTo"
 RANDOM = "startRandomMap"
 # The first map of a container: a label shows it in the list of containers.
 START_LABEL = "qlds.start"
+# The same for the list of plugins.
+PLUGINS_LABEL = "qlds.plugins"
 MAP = re.compile("[a-z0-9_-]{1,40}")
 MAPS = 300
 # The first line of a list of maps in instances/ that repeats the one of the mode. The file
@@ -435,6 +437,14 @@ def first_map(server):
     the command line, which is stronger than any config, so it goes there by SERVERSTARTUP."""
     name, factory = startup([read_settings(settings(server))])
     return f"map {name} {factory}" if MAP.fullmatch(name) and MAP.fullmatch(factory.lower()) else None
+
+
+def plugin_list(server):
+    """The plugins a server has to load, None for all of them. Passed on the command line too,
+    so the list in a config works only through QLX_PLUGINS."""
+    texts = read_settings(settings(server)), read_settings(PROJECT / FOLDER / server.mode / "autoexec.cfg")
+    chosen = next(filter(None, (rules.listed(text, get) for text in texts)), None)
+    return chosen and ",".join(chosen)
 
 
 def current(server):
@@ -849,11 +859,11 @@ def compose_services():
         own = [path for path in (own_pool(server), own_workshop(server)) if path.is_file()]
         if server.database is None and own:
             services[server.service] = dict(volumes=[f"./{path.relative_to(PROJECT).as_posix()}:{GAME}/{path.name}:ro" for path in own])
-        start = first_map(server)
-        if start:
-            service = services.setdefault(server.service, {})
-            service["environment"] = [*service.get("environment", ()), f"SERVERSTARTUP={start}"]
-            service["labels"] = {START_LABEL: start}
+        for name, label, value in (("SERVERSTARTUP", START_LABEL, first_map(server)), ("QLX_PLUGINS", PLUGINS_LABEL, plugin_list(server))):
+            if value:
+                service = services.setdefault(server.service, {})
+                service["environment"] = [*service.get("environment", ()), f"{name}={value}"]
+                service.setdefault("labels", {})[label] = value
     if (PROJECT / INSTANCES / "workshop.txt").is_file():
         services["workshop"] = dict(volumes=[f"./{INSTANCES}/workshop.txt:/workshop.txt:ro"])
     return services
@@ -900,9 +910,10 @@ def compose(*arguments):
 
 
 def outdated(container, server):
-    """Whether the container has another image, first map or other lists than it should: only
-    a new one helps."""
-    if container["Labels"].get(START_LABEL) != first_map(server) or container["Image"] != image():
+    """Whether the container has another image, first map, plugins or other lists than it should:
+    only a new one helps."""
+    labels = container["Labels"]
+    if (labels.get(START_LABEL), labels.get(PLUGINS_LABEL), container["Image"]) != (first_map(server), plugin_list(server), image()):
         return True
     wanted = {f"{GAME}/mappool.txt": pool_file(server), f"{GAME}/workshop.txt": workshop_file(server)}
     return any(mount.get("Destination") in wanted and os.path.realpath(mount["Source"]) != os.path.realpath(wanted[mount["Destination"]])

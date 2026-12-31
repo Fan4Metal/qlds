@@ -198,7 +198,9 @@ the stock factory defines), `uberstats` (spree banners in the middle of the
 screen and FFA-oriented end-of-match awards) and `pummel` (repeats the
 humiliation sound and a chat line the game announces anyway). A plugin added to
 [minqlx-plugins/](minqlx-plugins/) later has to be added to these lists as well,
-otherwise those servers do not load it. Each server uses a
+otherwise those servers do not load it. The same list is in `QLX_PLUGINS` in
+[compose.yml](compose.yml), and that one counts: a config is read too late for it. In the
+panel the list is on the tab "Plugins" in the settings of a server. Each server uses a
 separate Redis logical database (`qlx_redisDatabase` = `0` for FFA, `1` for
 instagib, `2` for duel, `3` for TDM, `4` for CTF, `5` for CA) so bans and stats stay isolated.
 

@@ -114,6 +114,8 @@ services:
     environment:
       - MONITORING=${MONITORING:-0}
       - NET_PORT=27962
+      # The list of autoexec.cfg: a config comes too late for it.
+      - QLX_PLUGINS=balance,ban,branding,changemap,commands,docs,essentials,listmaps,log,mapvote_guard,monitoring,motd,permission,plugin_manager,silence,sv_fps,welcome_stats,workshop
     volumes:
       - players:/run/ql-players
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
@@ -144,6 +146,7 @@ services:
     environment:
       - MONITORING=${MONITORING:-0}
       - NET_PORT=27963
+      - QLX_PLUGINS=balance,ban,branding,changemap,commands,docs,essentials,listmaps,log,mapvote_guard,monitoring,motd,permission,plugin_manager,silence,sv_fps,welcome_stats,workshop
     volumes:
       - players:/run/ql-players
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
@@ -174,6 +177,7 @@ services:
     environment:
       - MONITORING=${MONITORING:-0}
       - NET_PORT=27964
+      - QLX_PLUGINS=balance,ban,branding,changemap,commands,docs,essentials,listmaps,log,mapvote_guard,monitoring,motd,permission,plugin_manager,silence,sv_fps,welcome_stats,workshop
     volumes:
       - players:/run/ql-players
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro
@@ -204,6 +208,7 @@ services:
     environment:
       - MONITORING=${MONITORING:-0}
       - NET_PORT=27965
+      - QLX_PLUGINS=balance,ban,branding,changemap,commands,docs,essentials,listmaps,log,mapvote_guard,monitoring,motd,permission,plugin_manager,silence,sv_fps,welcome_stats,workshop
     volumes:
       - players:/run/ql-players
       - ./access.txt:/home/steam/ql/baseq3/access.txt:ro

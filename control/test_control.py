@@ -352,7 +352,16 @@ class ControlTests(unittest.TestCase):
                       dict(rules=dict(vote=True)), dict(plugins="ban"), dict(plugins=few[1:4]), dict(plugins=[*few, "nosuch"]), dict(plugins=[*few, 'a"; quit'])):
             self.assertTrue(self.change(**self.form(**wrong)), wrong)
         self.assertEqual(path.read_bytes(), written)
+        # The game takes the list from the environment only, so the container has to be a new one.
+        made = lambda: json.loads((self.project / "instances/compose.json").read_text())["services"]
+        self.assertEqual(made()["ffa"], dict(environment=["QLX_PLUGINS=" + ",".join(few)], labels={"qlds.plugins": ",".join(few)}))
+        container, server = control.containers()[27960], control.servers()[27960]
+        self.assertTrue(control.outdated(container, server))
+        self.labels = {"qlds.plugins": ",".join(few)}
+        self.assertFalse(control.outdated(control.containers()[27960], server))
         self.assertIsNone(self.change(**self.form(plugins=None)))
+        self.assertTrue(control.outdated(control.containers()[27960], server))
+        self.assertNotIn("ffa", made())
         self.assertIsNone(control.get(path.read_text(), "qlx_plugins"))
         # Another mode takes none of it.
         path.write_text(text + 'set serverstartup "map asylum ffa"\nset teamsize "18"\nset g_weaponrespawn "2"\n', newline="")
@@ -362,7 +371,11 @@ class ControlTests(unittest.TestCase):
 
     def test_rules_match_the_project(self):
         script = (ROOT / "monitor/rules.js").read_text(encoding="utf-8")
+        services = re.split(r"^  (\w+):$", (ROOT / "compose.yml").read_text(encoding="utf-8"), flags=re.M)
         for mode in control.MODES:
+            passed = re.search("- QLX_PLUGINS=(.*)", services[services.index(mode) + 1])
+            listed = rules.listed((ROOT / "servers" / mode / "autoexec.cfg").read_text(encoding="utf-8"), control.get)
+            self.assertEqual(passed and passed[1].split(","), listed, mode)
             config = (ROOT / "servers" / mode / "autoexec.cfg").read_text(encoding="utf-8")
             factories = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "servers" / mode).glob("*.factories"))
             told = rules.current(mode, None, config, ROOT / "minqlx-plugins", control.get)
