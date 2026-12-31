@@ -249,13 +249,14 @@ class MonitorTests(unittest.TestCase):
     def test_password_survives_restart_and_honors_existing_config(self):
         config = self.root / "manual"
         config.mkdir()
-        secret = bootstrap.password(self.root, config)
+        secret, written = bootstrap.password(self.root, config)
+        self.assertAlmostEqual(written, time.time(), delta=60)
         self.assertGreaterEqual(len(secret), 32)
         if os.name == "posix":
             self.assertEqual((self.root / "password").stat().st_mode & 0o777, 0o600)
-        self.assertEqual(bootstrap.password(self.root, config), secret)
+        self.assertEqual(bootstrap.password(self.root, config)[0], secret)
         (config / "password").write_bytes(b"existing-secret-credential\n")
-        self.assertEqual(bootstrap.password(self.root, config), b"existing-secret-credential")
+        self.assertEqual(bootstrap.password(self.root, config)[0], b"existing-secret-credential")
 
     def test_auto_interface(self):
         panel = monitor.Monitor("auto", self.detector)
@@ -876,6 +877,35 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(self.panel.status["shield"], shield)
                 self.assertEqual(bool(self.panel.command('shield {"install":true}')), able, shield)
         self.assertEqual(sent, ['shield {"install":true}'])
+
+    def test_password(self):
+        config, data = self.root / "config", self.root / "data"
+        config.mkdir(), data.mkdir()
+        now, first, second = time.time(), b"first-password-1", b"second-password-2"
+        (data / "password").write_bytes(first + b"\n")
+        app = monitor.application(self.panel, lambda: monitor.password(data, config))
+        def ask(password, path="/"):
+            statuses = []
+            app(dict(PATH_INFO=path, QUERY_STRING="", REQUEST_METHOD="GET", HTTP_AUTHORIZATION="Basic " + base64.b64encode(b"admin:" + password).decode()),
+                lambda status, headers: statuses.append(status[:3]))
+            return statuses[0]
+        with patch.object(monitor.time, "time", lambda: now):
+            self.assertEqual([ask(first), ask(second), ask(b""), ask(first, "/login")], ["200", "401", "401", "200"])
+            (config / "password").write_bytes(second)
+            os.utime(config / "password", (now, now))
+            # The page that is open has some time, but its browser has to take the new one.
+            self.assertEqual([ask(first), ask(second), ask(first, "/login"), ask(second, "/login"), ask(b"")], ["200", "200", "401", "200", "401"])
+            now += 21
+            self.assertEqual([ask(first), ask(second)], ["401", "200"])
+            # Nobody has looked since the change, the old one gets no time of its own.
+            (config / "password").write_bytes(b"third-password-3")
+            os.utime(config / "password", (now - 60, now - 60))
+            self.assertEqual([ask(second), ask(b"third-password-3")], ["401", "200"])
+            # An empty file does not open the panel to everybody.
+            (config / "password").write_bytes(b"")
+            self.assertEqual([ask(b""), ask(b"third-password-3")], ["401", "200"])
+        with self.assertRaises(ValueError):
+            monitor.application(self.panel, b"short")
 
     def test_log(self):
         t = time.time()

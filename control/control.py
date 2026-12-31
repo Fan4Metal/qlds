@@ -16,7 +16,7 @@ project in place, see backup.py and update.py. "log {...}" writes the end of the
 or a saved one next to the socket, without passwords and addresses. "people {...}" does the same
 with the permissions and bans of the players and changes them, see people.py, and
 "whitelist {...}" with the whitelist of the XDP filter, see whitelist.py. "shield {...}"
-installs that filter, see shield.py.
+installs that filter, see shield.py. "host {...}" changes the password of the panel, see host.py.
 
 When a server crashes, the end of its log is saved to crashes/ in the project: the log
 that Docker keeps is lost as soon as the container is created again.
@@ -52,6 +52,7 @@ import zipfile
 
 import backup
 from geoblock import Geoblock, outside
+import host
 import logs
 import people
 import rules
@@ -1255,7 +1256,7 @@ class Control:
         if action not in ("upkeep", "log") and self.upkeep.updating():
             # This service is about to restart, the work would be cut off.
             return
-        if action in ("create", "geoblock", "upkeep", "log", "people", "whitelist", "shield"):
+        if action in ("create", "geoblock", "upkeep", "log", "people", "whitelist", "shield", "host"):
             try:
                 form = json.loads(rest)
             except ValueError:
@@ -1267,7 +1268,7 @@ class Control:
                     self.upkeep.request(form)
                 elif action == "shield":
                     self.shield.request(form)
-                elif action in ("people", "whitelist"):
+                elif action in ("people", "whitelist", "host"):
                     threading.Thread(target=getattr(self, action), args=(form,), daemon=True).start()
                 elif action == "log":
                     # Docker may take a while. One at a time, the panel asks again.
@@ -1342,6 +1343,22 @@ class Control:
                 logging.info("whitelist: %s %s", form["do"], form["address"])
                 self.host_action(f"white-{form['do']}", since, None)
             self.write("whitelist", dict(answer, request=form.get("request"), time=time.time(), error=error))
+
+    def host(self, form):
+        """Changes of the host itself. The form may hold a password, never log it."""
+        with self.asking:
+            since, error = time.time(), None
+            try:
+                if form.keys() - {"request"} != {"password"}:
+                    raise host.HostError("Unknown request")
+                host.set_password(PROJECT, form["password"])
+            except Exception as failure:
+                error = str(failure)[:300] or type(failure).__name__
+                logging.error("host: %s", error)
+            else:
+                logging.info("The password of the panel is changed")
+                self.host_action("password", since, None)
+            self.write("host", dict(request=form.get("request"), time=time.time(), error=error))
 
     def crashed(self, port, moment):
         with self.lock:
@@ -1457,7 +1474,7 @@ class Control:
                             new=offer(listed), created=self.created, saved=self.saved, changed=late,
                             current={port: values for port, server in listed.items() for values in [current(server)] if values},
                             maps=known_maps(folder), loading=self.loading, loaded=self.loaded, geoblock=self.geoblock.state(),
-                            upkeep=self.upkeep.state(), crashes=crash_list(), people=True, whitelist=whitelist.CONFIG.is_file(), shield=self.shield.state())
+                            upkeep=self.upkeep.state(), crashes=crash_list(), people=True, whitelist=whitelist.CONFIG.is_file(), shield=self.shield.state(), host={})
             self.write("servers", snapshot)
 
     def write(self, name, data):
@@ -1493,7 +1510,7 @@ class Control:
             finally:
                 # The panel hides the buttons.
                 path.unlink(missing_ok=True)
-                for name in ("servers.json", "log.json", "people.json", "whitelist.json"):
+                for name in ("servers.json", "log.json", "people.json", "whitelist.json", "host.json"):
                     (self.directory / name).unlink(missing_ok=True)
 
 
@@ -1529,7 +1546,7 @@ def install():
     # The container of the panel has it mounted.
     backup.folder(PROJECT, monitor_gid())
     # The leading minus: a missing directory is no error.
-    writable = " ".join(f'"-{folder}"' for folder in [*folders, PROJECT / FOLDER, PROJECT / "geoblock", PROJECT / backup.FOLDER])
+    writable = " ".join(f'"-{folder}"' for folder in [*folders, PROJECT / FOLDER, PROJECT / "geoblock", PROJECT / backup.FOLDER, PROJECT / host.FOLDER])
     UNIT_FILE.write_text(f"""\
 [Unit]
 Description=Quake Live servers: start, stop and restart from the monitoring panel
@@ -1548,7 +1565,7 @@ RuntimeDirectoryPreserve=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
-# For the logs of crashes, the servers made in the panel, the settings of all and of the geo-block, the backups.
+# For the logs of crashes, the servers made in the panel, the settings of all and of the geo-block, the backups, the password of the panel.
 ReadWritePaths={writable}
 PrivateTmp=yes
 
@@ -1559,7 +1576,7 @@ WantedBy=multi-user.target
     subprocess.run(["systemctl", "enable", UNIT], check=True)
     # Also applies a new version of this file.
     subprocess.run(["systemctl", "restart", UNIT], check=True)
-    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers, set the geo-block and the whitelist of the filter, install the filter, download a backup with the passwords and update the project.")
+    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers, set the geo-block and the whitelist of the filter, install the filter, change this password, download a backup with the passwords and update the project.")
 
 
 def uninstall():

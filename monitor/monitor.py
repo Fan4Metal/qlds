@@ -40,6 +40,9 @@ CONFIG = Path("/config")
 BACKUPS = Path("/backups")
 BACKUP = re.compile(r"qlds-[0-9]{8}-[0-9]{6}\.tar\.gz")
 QLSTATS = "https://qlstats.net/elo/"
+SHORTEST_PASSWORD = 16
+# Seconds that a page which is open has to learn the new password.
+OLD_PASSWORD = 20
 # A message to the players, in characters.
 MESSAGE_LENGTH = 200
 # A server loads the maps and joins Steam before its plugin reports for the first time.
@@ -245,6 +248,8 @@ class Monitor:
         self.rights = self.whitelist = False
         # Whether the filter is installed and works, None if the control service does not tell.
         self.shield = None
+        # What it can do with the host itself, None if it cannot.
+        self.host = None
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -347,7 +352,7 @@ class Monitor:
         """{port: state, request in progress, last result} from control/control.py, if it runs."""
         data = read(CONTROL / "servers.json")
         if not fresh(data, now, 10):
-            self.actions, self.offer, self.geoblock, self.upkeep, self.rights, self.whitelist, self.shield = [], None, None, None, False, False, None
+            self.actions, self.offer, self.geoblock, self.upkeep, self.rights, self.whitelist, self.shield, self.host = [], None, None, None, False, False, None, None
             return {}
         self.actions = data["log"]
         self.offer = dict(data["new"], created=data["created"], saved=data.get("saved"),
@@ -355,7 +360,7 @@ class Monitor:
         self.current = {int(port): values for port, values in data.get("current", {}).items()}
         self.maps, self.geoblock, self.upkeep = data.get("maps", {}), data.get("geoblock"), data.get("upkeep")
         self.rights, self.whitelist = bool(data.get("people")), bool(data.get("whitelist"))
-        self.shield = data.get("shield")
+        self.shield, self.host = data.get("shield"), data.get("host")
         known = {server["port"]: server for server in data.get("servers", ())}
         if "servers" in data:
             self.enlist({port: server["title"] for port, server in known.items()})
@@ -398,7 +403,7 @@ class Monitor:
         """Ask the control service to start, stop, restart or delete a server, to create or change one with
         the settings from a form or a Workshop item, to set the geo-block, to make a backup or to update the
         project. The service checks them. They hold passwords, never log them."""
-        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|log|people|whitelist|shield|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
+        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|log|people|whitelist|shield|host|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
         if not request or request[4] and not isinstance(json.loads(request[4]), dict):
             raise ValueError("Unknown request")
         with self.lock:
@@ -411,6 +416,8 @@ class Monitor:
                 able = control
             elif text.startswith("whitelist "):
                 able = self.whitelist
+            elif text.startswith("host "):
+                able = self.host is not None
             elif text.startswith("shield "):
                 able = self.shield and self.shield["able"] and self.shield["on"] is False and not self.shield["busy"]
             elif request[3]:
@@ -800,7 +807,7 @@ class Monitor:
             series = d.current["series"]
             current = [dict(d.current, active=True, series=dict(series, points=list(series["points"])))]
         self.incidents = current + list(d.events)
-        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), rights=self.rights, whitelist=self.whitelist, shield=self.shield, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), rights=self.rights, whitelist=self.whitelist, shield=self.shield, host=self.host, cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=brief(d.current) if d.current else None,
                     last_attack=brief(d.events[0]) if d.events and 0 <= now - d.events[0]["end"] < 86400 else None,
                     telegram=bool(self.telegram),
@@ -883,10 +890,38 @@ class Monitor:
                               separators=(",", ":"), ensure_ascii=False).encode()
 
 
+class Gate:
+    """Who may open the panel. `read` returns the password and when it was written, it is asked every
+    time: the password may be changed in the panel. A password that is too short changes nothing."""
+    def __init__(self, read):
+        self.read, self.lock = read, threading.Lock()
+        password, _ = read()
+        if len(password) < SHORTEST_PASSWORD:
+            raise ValueError(f"Use a random password of at least {SHORTEST_PASSWORD} characters")
+        self.key = self.header(password)
+        # The previous one, and until when it still opens the pages that were open.
+        self.old, self.until = b"", 0
+
+    @staticmethod
+    def header(password):
+        return b"Basic " + base64.b64encode(b"admin:" + password)
+
+    def opens(self, given, strict):
+        with self.lock:
+            try:
+                password, written = self.read()
+            except OSError:
+                password = b""
+            if len(password) >= SHORTEST_PASSWORD and self.header(password) != self.key:
+                self.old, self.until, self.key = self.key, written + OLD_PASSWORD, self.header(password)
+            if hmac.compare_digest(given, self.key):
+                return True
+            return not strict and time.time() < self.until and hmac.compare_digest(given, self.old)
+
+
 def application(monitor, password):
-    if len(password) < 16:
-        raise ValueError("Use a random password of at least 16 characters")
-    auth = b"Basic " + base64.b64encode(b"admin:" + password)
+    """`password` is the password itself or a function for Gate."""
+    gate = Gate(password if callable(password) else lambda: (password, 0))
     files = {path: ((ROOT / name).read_bytes(), mime) for path, name, mime in [
         ("/", "index.html", "text/html"), ("/style.css", "style.css", "text/css"),
         ("/favicon.svg", "favicon.svg", "image/svg+xml"),
@@ -909,6 +944,7 @@ def application(monitor, password):
         ("/log.js", "log.js", "text/javascript"),
         ("/people.js", "people.js", "text/javascript"),
         ("/whitelist.js", "whitelist.js", "text/javascript"),
+        ("/host.js", "host.js", "text/javascript"),
         ("/say.js", "say.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
     # An open page loads itself again after an update.
@@ -918,10 +954,14 @@ def application(monitor, password):
                ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")]
 
     def serve(env, start):
-        if not hmac.compare_digest(env.get("HTTP_AUTHORIZATION", "").encode(), auth):
+        # The page turns to /login with the new password, see host.js.
+        if not gate.opens(env.get("HTTP_AUTHORIZATION", "").encode(), env["PATH_INFO"] == "/login"):
             start("401 Unauthorized", headers + [("WWW-Authenticate", 'Basic realm="QL monitor"')])
             return [b""]
         path = env["PATH_INFO"]
+        if path == "/login":
+            start("200 OK", headers)
+            return [b""]
         if path == "/api":
             query = env["QUERY_STRING"].split("&")
             seconds = {"5m": 300, "30m": 1800, "1h": 3600}.get(query[0], 0)
@@ -975,7 +1015,7 @@ def application(monitor, password):
             start("200 OK", headers + [("Content-Type", "application/gzip"), ("Content-Length", str(os.fstat(file.fileno()).st_size)),
                                       ("Content-Disposition", f'attachment; filename="{name}"')])
             return env.get("wsgi.file_wrapper", FileWrapper)(file, 65536)
-        elif path in ("/log", "/people", "/whitelist"):
+        elif path in ("/log", "/people", "/whitelist", "/host"):
             # The page asks again until the service has written it.
             body = monitor.answer_to(path[1:], env["QUERY_STRING"]) or b"null"
             mime = "application/json"
@@ -1089,7 +1129,7 @@ if __name__ == "__main__":
     monitor = Monitor(os.getenv("XDP_IFACE", "auto"), detector, geo, lost=int(os.getenv("ALERT_LOST", "3")))
     monitor.connection = Connection(CONFIG / "telegram.json", ARCHIVE.with_name("telegram.json"), monitor.notify_through,
                                     partial(commands.listen, answer=monitor.answer))
-    app = application(monitor, password(ARCHIVE.parent, CONFIG))
+    app = application(monitor, partial(password, ARCHIVE.parent, CONFIG))
     if auto:
         threading.Thread(target=maintain_city, args=(ARCHIVE.parent, current, monitor.geo_updates, download_rate),
                          daemon=True).start()

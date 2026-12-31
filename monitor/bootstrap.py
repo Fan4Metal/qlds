@@ -13,10 +13,11 @@ from urllib.request import HTTPSHandler, Request, build_opener
 
 
 def password(data, config):
-    # Existing deployments may provision their password on the host.
+    """The password of the panel and when it was written."""
+    # Existing deployments may provision their password on the host, and the panel lets change it there.
     override = config / "password"
     if override.exists():
-        return override.read_bytes().strip()
+        return override.read_bytes().strip(), override.stat().st_mtime
     path = data / "password"
     if not path.exists():
         with tempfile.NamedTemporaryFile(dir=data) as tmp:
@@ -26,7 +27,7 @@ def password(data, config):
                 os.link(tmp.name, path)
             except FileExistsError:
                 pass
-    return path.read_bytes().strip()
+    return path.read_bytes().strip(), path.stat().st_mtime
 
 
 def open_city(path):
@@ -177,4 +178,4 @@ def maintain_city(data, current, updates, rate):
 
 
 if __name__ == "__main__":
-    print(password(Path("/data"), Path("/config")).decode())
+    print(password(Path("/data"), Path("/config"))[0].decode())

@@ -23,6 +23,7 @@
   <script defer src="/log.js"></script>
   <script defer src="/people.js"></script>
   <script defer src="/whitelist.js"></script>
+  <script defer src="/host.js"></script>
   <script defer src="/say.js"></script>
   <script defer src="/plan.js"></script>
   <script defer src="/geography.js"></script>
@@ -523,6 +524,12 @@
   <div id="upkeepRows"></div>
   <p>На хосте остаются пять последних копий, в папке backups. Восстановление останавливает серверы и панель, поэтому оно только на хосте:</p>
   <p><code translate="no">sudo python3 control/backup.py restore FILE</code></p>
+  <form id="keyForm" novalidate autocomplete="off" hidden>
+    <h3>Пароль панели</h3>
+    <p>Логин остаётся прежним, admin. Забытый пароль лежит на хосте, в файле monitor-local/password.</p>
+    <div class="fields"><label class="whole"><span>Новый пароль</span><input id="keyValue" maxlength="128" spellcheck="false" autocapitalize="off" autocomplete="new-password"><small id="keyHint"></small></label></div>
+    <div class="actions"><button id="keySave">Сменить пароль</button><button type="button" id="keyNew">Придумать</button><span id="keyNote" role="status"></span></div>
+  </form>
 </dialog>
 <dialog id="edit" class="settings" aria-labelledby="editTitle">
   <div class="player-title">
@@ -739,6 +746,6 @@
   </div>
   <p id="botNote" role="status"></p>
 </dialog>
-<footer>IPv4 интерфейса без белого списка · Время браузера · <a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a><span id="upkeepLine" hidden> · <button id="upkeepOpen" aria-haspopup="dialog">Обновление и резервная копия</button></span></footer>
+<footer>IPv4 интерфейса без белого списка · Время браузера · <a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a><span id="upkeepLine" hidden> · <button id="upkeepOpen" aria-haspopup="dialog">Обслуживание</button></span></footer>
 </body>
 </html>

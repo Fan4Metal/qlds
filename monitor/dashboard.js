@@ -637,6 +637,7 @@ function render(data) {
   logState();
   rightsState(data);
   shieldState(data);
+  hostState(data);
   players(data);
   banned(data);
   attackNews(data);
@@ -817,7 +818,7 @@ function describeEvent(e, full) {
       {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён"), settings:tr("Настройки изменены"), workshop:tr("Карты Workshop изменены"),
         "geo-on":tr("Геоблок включён"), "geo-off":tr("Геоблок выключен"), "geo-change":tr("Геоблок изменён"), "geo-lists":tr("Списки геоблока обновлены"),
         "white-add":tr("Адрес добавлен в белый список фильтра"), "white-remove":tr("Адрес убран из белого списка фильтра"),
-        "filter-install":tr("Фильтр XDP установлен"), update:tr("Проект обновлён"), backup:tr("Резервная копия сделана")}[action] + tr(" из панели");
+        "filter-install":tr("Фильтр XDP установлен"), update:tr("Проект обновлён"), password:tr("Пароль панели изменён"), backup:tr("Резервная копия сделана")}[action] + tr(" из панели");
   }
   return (e.kind === "cpu" ? tr("Пик в ") + clock(e.peak_at) : e.kind === "gap" ? tr("Было на сервере ") + e.players :
     (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? tr(" · совпало с атакой") : "");

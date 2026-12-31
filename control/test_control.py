@@ -19,6 +19,7 @@ import zipfile
 import backup
 import control
 import geoblock
+import host
 import people
 import rules
 import shield
@@ -94,6 +95,23 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(asked, [{"install": True}])
         self.control.shield.busy = dict(time=1)
         self.assertEqual(self.control.occupied(), "the filter")
+
+    def test_password(self):
+        path, good = self.project / "monitor-local/password", "New-password:1234'%$"
+        path.parent.mkdir()
+        def ask(**form):
+            self.control.host(dict(form, request="r"))
+            return json.loads((self.root / "host.json").read_text(encoding="utf-8"))["error"]
+        with self.assertLogs(level="INFO") as logged:
+            self.assertIsNone(ask(password=good))
+            self.assertEqual(path.read_text(), good + "\n")
+            for wrong in ("short", "x" * 129, "with a space 123456", 'with"quote1234567', "with\\slash12345678", "пароль-пароль-пароль", "line\nline\nline\nline", 5, None):
+                self.assertIn("16 to 128", ask(password=wrong), wrong)
+            self.assertIn("Unknown", ask(password=good, more=1))
+        self.assertEqual((path.read_text(), [p.name for p in path.parent.iterdir()]), (good + "\n", ["password"]))
+        self.assertEqual([(e["action"], e["error"]) for e in self.control.log], [("password", None)])
+        self.assertNotIn(good, "".join(logged.output) + json.dumps(self.snapshot()) + (self.root / "host.json").read_text())
+        self.assertIn("host", self.snapshot())
 
     def snapshot(self):
         self.control.publish()
@@ -1163,7 +1181,7 @@ class GeoblockTests(unittest.TestCase):
             for request in (b'geoblock {"on":true}', b"geoblock", b"geoblock []", b"geoblock {"):
                 panel.request(request)
         self.assertEqual((asked, [(e["port"], e["action"]) for e in panel.log]), ([{"on": True}], [(None, "geo-on")]))
-        self.assertIn('PROJECT / "geoblock", PROJECT / backup.FOLDER])', (ROOT / "control/control.py").read_text(encoding="utf-8"))
+        self.assertIn('PROJECT / "geoblock", PROJECT / backup.FOLDER, PROJECT / host.FOLDER])', (ROOT / "control/control.py").read_text(encoding="utf-8"))
 
     def test_panel_knows_the_countries_of_the_project(self):
         script = (ROOT / "monitor/geoblock.js").read_text(encoding="utf-8")
