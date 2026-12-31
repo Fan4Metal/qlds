@@ -29,9 +29,10 @@ servers/tdm/steamapps/
 servers/ctf/steamapps/
 servers/ca/steamapps/
 
-# --- Redis backups -----------------------------------------------------------
-# Database snapshots from scripts/backup-redis.sh — may contain player data.
-backups/
+# --- Backups -----------------------------------------------------------------
+# Of the panel (control/backup.py), with passwords, and of the database (scripts/backup-redis.sh).
+backups/*
+!backups/.gitkeep
 *.rdb
 
 # --- Crash logs --------------------------------------------------------------

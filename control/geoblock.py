@@ -32,10 +32,10 @@ CHECK = 10
 TIMEOUT = 3600
 
 
-def outside(command, timeout=TIMEOUT):
-    """Run a command as root outside the sandbox of the control service, which may not write to
+def outside(command, timeout=TIMEOUT, uid=0):
+    """Run a command as root, or another user, outside the sandbox of the control service, which may not write to
     the system. The last error it printed becomes an exception."""
-    result = subprocess.run(["systemd-run", "--quiet", "--wait", "--collect", "--pipe", f"--property=RuntimeMaxSec={timeout}",
+    result = subprocess.run(["systemd-run", "--quiet", "--wait", "--collect", "--pipe", f"--property=RuntimeMaxSec={timeout}", f"--uid={uid}",
                              "--setenv=DEBIAN_FRONTEND=noninteractive", "--setenv=NEEDRESTART_MODE=l", *command],
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout + 60,
                             check=False, encoding="utf-8", errors="replace")

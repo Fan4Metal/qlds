@@ -25,6 +25,7 @@ services:
       - /run/qlds-control:/run/qlds-control:ro
       - ./geoblock/geoblock.conf:/config-geoblock/geoblock.conf:ro
       - ./monitor-local:/config:ro
+      - ./backups:/backups:ro
       - monitor-data:/data
 
 volumes:

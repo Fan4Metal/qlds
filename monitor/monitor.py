@@ -3,6 +3,7 @@ the servers decide themselves which requests to accept."""
 import base64
 from collections import Counter, deque
 from functools import lru_cache, partial
+import hashlib
 import hmac
 from http.client import HTTPException
 import json
@@ -17,6 +18,7 @@ import sqlite3
 import threading
 import time
 from urllib.request import Request, urlopen
+from wsgiref.util import FileWrapper
 
 import commands
 from bootstrap import cached_city, maintain_city, password
@@ -34,6 +36,9 @@ XDP = Path("/run/xdp-rate-monitor")
 CONTROL = Path("/run/qlds-control")
 ARCHIVE = Path("/data/incidents.json")
 CONFIG = Path("/config")
+# Made by the control service, with the names it gives them.
+BACKUPS = Path("/backups")
+BACKUP = re.compile(r"qlds-[0-9]{8}-[0-9]{6}\.tar\.gz")
 QLSTATS = "https://qlstats.net/elo/"
 # A message to the players, in characters.
 MESSAGE_LENGTH = 200
@@ -233,6 +238,9 @@ class Monitor:
         self.current, self.maps = {}, {}
         # The geo-block as the control service sees it.
         self.geoblock = None
+        # The version of the project and the backups, from there too.
+        self.upkeep = None
+        self.build = None
         self.lock = threading.Lock()
         self.status = {}
         self.path = detector.archive.with_name("geography.db")
@@ -334,13 +342,13 @@ class Monitor:
         """{port: state, request in progress, last result} from control/control.py, if it runs."""
         data = read(CONTROL / "servers.json")
         if not fresh(data, now, 10):
-            self.actions, self.offer, self.geoblock = [], None, None
+            self.actions, self.offer, self.geoblock, self.upkeep = [], None, None, None
             return {}
         self.actions = data["log"]
         self.offer = dict(data["new"], created=data["created"], saved=data.get("saved"),
                           loading=data.get("loading"), loaded=data.get("loaded")) if "new" in data else None
         self.current = {int(port): values for port, values in data.get("current", {}).items()}
-        self.maps, self.geoblock = data.get("maps", {}), data.get("geoblock")
+        self.maps, self.geoblock, self.upkeep = data.get("maps", {}), data.get("geoblock"), data.get("upkeep")
         known = {server["port"]: server for server in data.get("servers", ())}
         if "servers" in data:
             self.enlist({port: server["title"] for port, server in known.items()})
@@ -378,14 +386,17 @@ class Monitor:
 
     def command(self, text):
         """Ask the control service to start, stop, restart or delete a server, to create or change one with
-        the settings from a form or a Workshop item, or to set the geo-block. The service checks them. They hold passwords, never log them."""
-        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
+        the settings from a form or a Workshop item, to set the geo-block, to make a backup or to update the
+        project. The service checks them. They hold passwords, never log them."""
+        request = re.fullmatch(r"(start|stop|restart|delete) ([0-9]{5})|(?:create|geoblock|upkeep|(?:settings|workshop) ([0-9]{5})) (\{.*\})", text)
         if not request or request[4] and not isinstance(json.loads(request[4]), dict):
             raise ValueError("Unknown request")
         with self.lock:
             control = self.control(time.time())
             if text.startswith("geoblock "):
                 able = self.geoblock
+            elif text.startswith("upkeep "):
+                able = self.upkeep
             elif request[3]:
                 able = control.get(int(request[3]), {}).get("editable")
             elif request[4]:
@@ -410,6 +421,11 @@ class Monitor:
         """The part of it that every page needs. The whole comes for the form only."""
         data = self.geoblock
         return data and dict({key: data[key] for key in ("on", "busy", "answer", "missing")}, count=len(data["countries"]))
+
+    def upkeep_state(self):
+        """Also only the part that every page needs."""
+        data = self.upkeep
+        return data and {key: data[key] for key in ("count", "busy", "answer", "last")}
 
     def settings(self, port):
         """What the form of a server starts with, None if the control service has not told it."""
@@ -762,7 +778,7 @@ class Monitor:
             series = d.current["series"]
             current = [dict(d.current, active=True, series=dict(series, points=list(series["points"])))]
         self.incidents = current + list(d.events)
-        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
+        return dict(time=now, servers=servers, names=self.names, new=self.offer, geoblock=self.geoblock_state(), upkeep=self.upkeep_state(), cpu=cpu, memory=ram, geo=bool(self.geo), iface=self.iface,
                     xdp=sample, alert=brief(d.current) if d.current else None,
                     last_attack=brief(d.events[0]) if d.events and 0 <= now - d.events[0]["end"] < 86400 else None,
                     telegram=bool(self.telegram),
@@ -841,7 +857,7 @@ class Monitor:
                 if bucket not in points or (total or passed) >= (points[bucket][1] or points[bucket][2]):
                     points[bucket] = [row[0], total, passed, dropped]
             load = [row for row in self.loads if row[0] >= cutoff] if seconds == 300 else []
-            return json.dumps(dict(self.status, points=list(points.values()), load=load),
+            return json.dumps(dict(self.status, build=self.build, points=list(points.values()), load=load),
                               separators=(",", ":"), ensure_ascii=False).encode()
 
 
@@ -867,8 +883,11 @@ def application(monitor, password):
         ("/edit.js", "edit.js", "text/javascript"),
         ("/rules.js", "rules.js", "text/javascript"),
         ("/geoblock.js", "geoblock.js", "text/javascript"),
+        ("/upkeep.js", "upkeep.js", "text/javascript"),
         ("/say.js", "say.js", "text/javascript"),
         ("/world.json", "world.json", "application/json")]}
+    # An open page loads itself again after an update.
+    monitor.build = hashlib.sha256(b"".join(body for body, _ in files.values())).hexdigest()[:12]
     headers = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                ("Referrer-Policy", "no-referrer"),
                ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")]
@@ -911,12 +930,26 @@ def application(monitor, password):
                 status = "502 Bad Gateway"
             start(status, headers)
             return [b""]
-        elif path == "/geoblock":
-            if not monitor.geoblock:
+        elif path in ("/geoblock", "/upkeep"):
+            state = monitor.geoblock if path == "/geoblock" else monitor.upkeep
+            if not state:
                 start("404 Not Found", headers)
                 return [b""]
-            body = json.dumps(monitor.geoblock).encode()
+            body = json.dumps(state).encode()
             mime = "application/json"
+        elif path == "/backup":
+            name = env["QUERY_STRING"]
+            if env.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin" or not BACKUP.fullmatch(name):
+                start("400 Bad Request", headers)
+                return [b""]
+            try:
+                file = open(BACKUPS / name, "rb")
+            except OSError:
+                start("404 Not Found", headers)
+                return [b""]
+            start("200 OK", headers + [("Content-Type", "application/gzip"), ("Content-Length", str(os.fstat(file.fileno()).st_size)),
+                                      ("Content-Disposition", f'attachment; filename="{name}"')])
+            return env.get("wsgi.file_wrapper", FileWrapper)(file, 65536)
         elif path == "/settings":
             if not re.fullmatch(r"[0-9]{5}", env["QUERY_STRING"]):
                 start("400 Bad Request", headers)

@@ -3,7 +3,10 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
+import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -12,9 +15,11 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+import backup
 import control
 import geoblock
 import rules
+import update
 
 ROOT = Path(__file__).resolve().parents[1]
 ENOUGH_MEMORY = control.enough_memory
@@ -59,7 +64,8 @@ class ControlTests(unittest.TestCase):
         for change in (patch.object(control, "PROJECT", self.project), patch.object(control, "docker", docker),
                        patch.object(control, "FILTER", Path(tmp.name)), patch.object(control.time, "sleep", lambda seconds: None),
                        patch.object(control.subprocess, "run", run), patch.object(control, "enough_memory", lambda *args: None),
-                       patch.object(control.os, "chown", lambda *args: None, create=True), patch.object(control, "STARTED", {})):
+                       patch.object(control.os, "chown", lambda *args: None, create=True), patch.object(control, "STARTED", {}),
+                       patch.object(update, "look", lambda project: dict(available=False))):
             change.start()
             self.addCleanup(change.stop)
         self.control = control.Control(self.root, 1000)
@@ -831,7 +837,7 @@ class GeoblockTests(unittest.TestCase):
             for request in (b'geoblock {"on":true}', b"geoblock", b"geoblock []", b"geoblock {"):
                 panel.request(request)
         self.assertEqual((asked, [(e["port"], e["action"]) for e in panel.log]), ([{"on": True}], [(None, "geo-on")]))
-        self.assertIn('PROJECT / "geoblock"])', (ROOT / "control/control.py").read_text(encoding="utf-8"))
+        self.assertIn('PROJECT / "geoblock", PROJECT / backup.FOLDER])', (ROOT / "control/control.py").read_text(encoding="utf-8"))
 
     def test_panel_knows_the_countries_of_the_project(self):
         script = (ROOT / "monitor/geoblock.js").read_text(encoding="utf-8")
@@ -840,6 +846,262 @@ class GeoblockTests(unittest.TestCase):
         self.assertEqual(set(self.default) - set(every), set())
         self.assertIn(f"const GEO_BYTES = {geoblock.ALLOW_SIZE};", script)
         self.assertIn("geoblock/panel.conf", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
+
+
+RUN = subprocess.run
+GIT = ["git", "-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]
+
+
+class UpkeepTests(unittest.TestCase):
+    """With real repositories: the one of the project and a copy of it on a host."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.origin, self.project = self.root / "origin", self.root / "qlds"
+        self.git(self.root, "init", "-q", "-b", "master", str(self.origin))
+        self.release("First", {"compose.yml": "one", "README.md": "text", ".gitignore": ".env\naccess.txt\nbackups/*\ninstances/\nmonitor-local/\nservers/*/secret.cfg\nnew.cfg\n"})
+        self.git(self.root, "clone", "-q", str(self.origin), str(self.project))
+        self.git(self.project, "config", "core.autocrlf", "false")
+        self.panel, self.redis = {"history.db": b"rows"}, b"redis"
+        self.docker_calls, self.units, self.runs, self.done = [], [], False, []
+        for change in (patch.object(backup.os, "chown", lambda *args: None, create=True), patch.object(backup, "docker", self.docker),
+                       patch.object(backup, "FILTER", self.root / "filter.json"), patch.object(control, "PROJECT", self.project),
+                       patch.object(update, "outside", lambda command, timeout, uid: RUN(command[3:], check=True, capture_output=True)),
+                       patch.object(update, "start_unit", lambda project, command: self.units.append(command)),
+                       patch.object(update, "unit_runs", lambda: self.runs), patch.object(update.time, "sleep", lambda seconds: None)):
+            change.start()
+            self.addCleanup(change.stop)
+        self.upkeep = update.Upkeep(self.project, 1000, lambda: False, lambda: None, lambda *entry: self.done.append(entry))
+
+    def git(self, folder, *arguments):
+        return RUN([*GIT, "-C", str(folder), *arguments], check=True, capture_output=True, encoding="utf-8").stdout.strip()
+
+    def release(self, subject, files):
+        for name, text in files.items():
+            (self.origin / name).write_bytes(text.encode())
+        self.git(self.origin, "add", "-f", ".")
+        self.git(self.origin, "commit", "-q", "-m", subject)
+        return self.git(self.origin, "rev-parse", "HEAD")
+
+    def docker(self, *arguments, data=None, timeout=600):
+        self.docker_calls.append(arguments[0])
+        if arguments[0] == "ps":
+            return b"panel running\n" if "label=com.docker.compose.service=monitor" in arguments else b"redis running\n"
+        if arguments[0] == "inspect":
+            return b"sha256:old qlds-monitor\n"
+        if arguments[:2] == ("image", "inspect"):
+            raise backup.BackupError("No such image")
+        return b"archive" if arguments[0] == "run" else self.redis if arguments[0] == "cp" else b""
+
+    def put(self, files):
+        for name, text in files.items():
+            (self.project / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.project / name).write_bytes(text.encode())
+
+    def head(self):
+        return self.git(self.project, "rev-parse", "HEAD")
+
+    def status(self):
+        return update.read_status(self.project)
+
+    def test_backup(self):
+        own = {".env": "MONITORING=1", "access.txt": "admins", "servers/ffa/secret.cfg": "set password 1", "instances/duel-27966/secret.cfg": "two",
+               "instances/compose.json": "{}", "monitor-local/password": "secret", "minqlx-plugins/mine.py": "mine"}
+        self.put({**own, "monitor-local/city.mmdb": "large", "README.md": "edited", "backups/redis-1.rdb": "old"})
+        name = backup.create(self.project, 1000)
+        path = self.project / "backups" / name
+        self.assertTrue(backup.NAME.fullmatch(name))
+        manifest, files = backup.unpack(path)
+        self.assertEqual(manifest["commit"], self.head())
+        self.assertEqual({key[8:]: value[0].decode() for key, value in files.items() if key.startswith("project/")}, own)
+        self.assertEqual((files["panel.tar"][0], files["redis.tar"][0]), (b"archive", b"redis"))
+        self.assertIn(b"+edited", files["changes.patch"][0])
+        self.assertNotIn("host/xdp-rate-limit.json", files)
+        # The files of another host, whose servers of today step aside.
+        other = self.root / "other"
+        (other / "instances/ca-27967").mkdir(parents=True)
+        (other / "backups").mkdir()
+        backup.put_files(other, manifest, files)
+        self.assertEqual({key: (other / key).read_text() for key in own}, own)
+        self.assertFalse((other / "instances/ca-27967").exists())
+        self.assertTrue(next((other / "backups").glob("instances-*/ca-27967")).is_dir())
+        # Only the last ones stay, and nothing else is touched.
+        for day in range(10, 18):
+            (path.parent / f"qlds-202601{day}-000000.tar.gz").write_bytes(b"")
+        backup.create(self.project, 1000)
+        self.assertEqual(len(backup.saved(self.project)), backup.KEEP)
+        self.assertTrue((path.parent / "redis-1.rdb").is_file())
+
+    def test_failed_backup_leaves_nothing(self):
+        def broken(*arguments, **options):
+            if arguments[0] == "exec":
+                raise backup.BackupError("Redis is loading")
+            return self.docker(*arguments, **options)
+        with patch.object(backup, "docker", broken), self.assertRaisesRegex(backup.BackupError, "loading"):
+            backup.create(self.project, 1000)
+        self.assertEqual(list((self.project / "backups").iterdir()), [])
+
+    def test_wrong_backup(self):
+        path = self.root / "wrong.tar.gz"
+        for name in ("project/../../etc/passwd", "/etc/passwd", "project/.git/config", "project/a"):
+            with tarfile.open(path, "w:gz") as archive:
+                archive.addfile(tarfile.TarInfo(name), io.BytesIO())
+            with self.assertRaises(backup.BackupError, msg=name):
+                backup.unpack(path)
+        path.write_bytes(b"not an archive")
+        self.assertRaises(backup.BackupError, backup.unpack, path)
+
+    def test_data_of_the_panel(self):
+        old, new = self.root / "old", self.root / "new"
+        old.mkdir()
+        new.mkdir()
+        database = sqlite3.connect(old / "history.db")
+        self.addCleanup(database.close)
+        database.execute("PRAGMA journal_mode=WAL")
+        with database:
+            database.execute("CREATE TABLE a(b)")
+            database.execute("INSERT INTO a VALUES (7)")
+        for name in ("password", "telegram.json", "city-2026-12.mmdb", ".volume"):
+            (old / name).write_text(name)
+        (new / "history.db-wal").write_text("of another database")
+        code = lambda script, folder: script.replace('Path("/data")', f"Path({str(folder)!r})").replace("/data/", folder.as_posix() + "/")
+        archive = RUN([sys.executable, "-c", code(backup.SAVE, old)], check=True, stdout=subprocess.PIPE).stdout
+        RUN([sys.executable, "-c", code(backup.LOAD, new)], check=True, input=archive)
+        self.assertEqual({path.name for path in new.iterdir()}, {"history.db", "password", "telegram.json"})
+        copy = sqlite3.connect(new / "history.db")
+        self.addCleanup(copy.close)
+        self.assertEqual(copy.execute("SELECT b FROM a").fetchall(), [(7,)])
+
+    def test_new_version(self):
+        self.assertEqual((update.look(self.project)["count"], update.look(self.project)["available"]), (0, True))
+        self.release("Second", {"compose.yml": "two"})
+        latest = self.release("Third", {"new.cfg": "of the project"})
+        self.upkeep.carry_out("check", "a")
+        state = self.upkeep.state()
+        self.assertEqual((state["count"], state["changes"], state["latest"]["commit"], state["obstacle"]), (2, ["Third", "Second"], latest, None))
+        self.assertEqual((state["answer"], self.done), (dict(request="a", error=None), []))
+        self.assertLess(time.time() - state["checked"], 60)
+        # Edits elsewhere are no trouble. A file that Git ignores is one, it would be lost.
+        self.put({"README.md": "edited"})
+        self.assertIsNone(update.obstacle(self.project))
+        self.put({"new.cfg": "of the owner"})
+        self.assertIn("new.cfg", update.obstacle(self.project))
+        self.put({"compose.yml": "edited"})
+        self.assertIn("compose.yml, new.cfg", update.obstacle(self.project))
+        with self.assertLogs(level="ERROR"):
+            self.upkeep.carry_out("update", "b")
+        self.assertIn("compose.yml", self.upkeep.answer["error"])
+        self.assertEqual(([entry[0] for entry in self.done], self.units), (["update"], []))
+
+    def test_without_git(self):
+        folder = self.root / "copied"
+        folder.mkdir()
+        with patch.object(backup, "git", lambda *args: b""), patch.object(update, "git", lambda *args: b""):
+            self.assertEqual((update.look(folder)["available"], update.look(folder)["count"]), (False, 0))
+
+    def test_daily_check(self):
+        self.upkeep.automatic = lambda: True
+        with patch.object(self.upkeep, "begin", lambda *args: self.done.append(args)):
+            self.upkeep.state()
+            self.assertEqual(self.done, [])
+            self.upkeep.tried -= update.FIRST
+            self.upkeep.state()
+            self.assertEqual(self.done, [("check", None)])
+            (self.project / ".git/FETCH_HEAD").write_text("just now")
+            self.upkeep.seen = None
+            self.upkeep.state()
+            self.assertEqual(len(self.done), 1)
+
+    def update(self, apply):
+        """Run the unit. `apply` stands for the new version."""
+        started = []
+
+        def run(command, **options):
+            if command[-1:] != ["apply"]:
+                return RUN(command, **options)
+            return SimpleNamespace(returncode=int(bool(apply())), stderr=f"Traceback\nERROR: {apply() or ''}\n")
+        with self.assertLogs(level="INFO"), patch.object(update.sys, "stderr", io.StringIO()), \
+                patch.object(update.subprocess, "run", run), patch.object(update, "start", lambda project: started.append(self.head())):
+            try:
+                update.run(self.project)
+            except SystemExit:
+                pass
+        return started
+
+    def test_update(self):
+        before, after = self.head(), self.release("Second", {"compose.yml": "two"})
+        self.put({"README.md": "edited"})
+        self.upkeep.update()
+        self.assertEqual((self.units, self.upkeep.state()["busy"]["step"]), (["run"], "backup"))
+        # The other requests would be cut off by the restart.
+        self.upkeep.begin("backup", "x")
+        self.assertIn("not over", self.upkeep.answer["error"])
+        self.assertEqual(self.update(lambda: None), [])
+        status = self.status()
+        self.assertEqual((self.head(), status["before"], status["after"], status["error"], status["step"]), (after, before, after, None, None))
+        self.assertEqual((self.project / "README.md").read_text(), "edited")
+        self.assertEqual(len(backup.saved(self.project)), 1)
+        self.assertEqual([entry[::2] for entry in self.done], [])
+        self.upkeep.state()
+        self.upkeep.state()
+        self.assertEqual([entry[::2] for entry in self.done], [("update", None)])
+
+    def test_failed_update(self):
+        before = self.head()
+        self.release("Broken", {"compose.yml": "two"})
+        self.put({"README.md": "edited"})
+        self.upkeep.update()
+        # The previous version starts again, from its own files.
+        self.assertEqual(self.update(lambda: "The panel did not start"), [before])
+        status = self.status()
+        self.assertEqual((self.head(), status["error"], status["back"], status["step"]), (before, "The panel did not start", True, None))
+        self.assertEqual(((self.project / "compose.yml").read_text(), (self.project / "README.md").read_text()), ("one", "edited"))
+        self.assertEqual(self.docker_calls[-1], "tag")
+        self.assertEqual(self.upkeep.state()["last"]["error"], "The panel did not start")
+
+    def test_nothing_to_undo(self):
+        self.upkeep.update()
+        self.assertEqual(self.update(lambda: None), [])
+        self.assertEqual((self.status()["error"], self.status()["back"]), ("There is no new version", None))
+
+    def test_interrupted_update(self):
+        before = self.head()
+        self.release("Second", {"compose.yml": "two"})
+        self.upkeep.update()
+        update.write_status(self.project, before=before, image=["qlds-monitor:previous", "qlds-monitor"], step="build")
+        self.git(self.project, "pull", "-q", "--ff-only")
+        # After a reboot: another process, and the unit is gone.
+        panel = update.Upkeep(self.project, 1000, lambda: False, lambda: None, lambda *entry: self.done.append(entry))
+        self.runs = True
+        for _ in range(9):
+            panel.state()
+        self.assertEqual(self.units, ["run"])
+        self.runs = False
+        with self.assertLogs(level="WARNING"):
+            for _ in range(5):
+                panel.state()
+        self.assertEqual(self.units, ["run", "recover"])
+        with patch.object(update, "start", lambda project: None), self.assertLogs(level="INFO"):
+            update.undo(self.project, "The update was interrupted")
+        self.assertEqual((self.head(), self.status()["back"], self.status()["step"]), (before, True, None))
+        panel.state()
+        self.assertEqual([entry[::2] for entry in self.done], [("update", "The update was interrupted")])
+        # If that does not end either, it is not tried over and over.
+        update.write_status(self.project, step="back", recovery=True)
+        for _ in range(5):
+            panel.state()
+        self.assertEqual((len(self.units), self.status()["step"], self.status()["back"]), (2, None, False))
+
+    def test_request(self):
+        asked = []
+        with patch.object(self.upkeep, "begin", lambda *args: asked.append(args)):
+            for form in ({"check": True, "request": "a"}, {"backup": True}, {"update": True, "request": 5}, {"update": 1, "x": 2}, {"restore": True}, {}):
+                self.upkeep.request(form)
+        self.assertEqual(asked, [("check", "a"), ("backup", None), ("update", None)])
+        self.upkeep.occupied = lambda: "start 27960"
+        self.assertRaisesRegex(update.UpdateError, "start 27960", self.upkeep.update)
 
 
 class CrashTests(unittest.TestCase):

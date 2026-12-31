@@ -19,6 +19,7 @@
   <script defer src="/edit.js"></script>
   <script defer src="/rules.js"></script>
   <script defer src="/geoblock.js"></script>
+  <script defer src="/upkeep.js"></script>
   <script defer src="/say.js"></script>
   <script defer src="/plan.js"></script>
   <script defer src="/geography.js"></script>
@@ -33,6 +34,7 @@
     <a href="#overview">Обзор</a><a href="#attacks">Атаки</a><a href="#players">Игроки</a><a href="#statistics">Статистика</a><a href="#geography">География</a><a href="#events">События</a>
   </nav>
   <div class="switch" id="language" role="group" aria-label="Язык"><button value="ru" lang="ru" title="Русский" translate="no">RU</button><button value="en" lang="en" title="English" translate="no">EN</button></div>
+  <button id="upkeepNew" aria-haspopup="dialog" hidden></button>
   <div id="status" role="status">Подключение…</div>
 </header>
 <div id="banner" role="alert" hidden><span id="bannerText"></span><a href="#attacks">Подробнее</a></div>
@@ -452,6 +454,28 @@
     </div>
   </form>
 </dialog>
+<dialog id="upkeep" class="settings" aria-labelledby="upkeepTitle">
+  <div class="player-title">
+    <h2 id="upkeepTitle">Обслуживание</h2>
+    <button id="upkeepClose" aria-label="Закрыть" title="Закрыть">✕</button>
+  </div>
+  <h3>Обновление</h3>
+  <p id="upkeepPresent"></p>
+  <p id="upkeepLatest"></p>
+  <ul id="upkeepChanges" lang="en" translate="no" hidden></ul>
+  <p id="upkeepObstacle" class="warn"></p>
+  <p>Перед обновлением сама делается резервная копия. Если новая версия не запустится, вернётся прежняя. Игровые серверы продолжают работать. Фильтр XDP обновляется отдельно, скриптом install.sh на хосте.</p>
+  <div class="actions"><button id="upkeepUpdate" hidden>Обновить</button><button id="upkeepCheck">Проверить сейчас</button><span id="upkeepNote" role="status"></span></div>
+  <p id="upkeepLast"></p>
+  <p id="upkeepAuto"></p>
+  <h3>Резервная копия</h3>
+  <p>В одном файле: настройки всех серверов, права и баны minqlx, исключения геоблока, история и настройки панели. Карт и образа игры в нём нет, они загрузятся заново.</p>
+  <p class="warn">В копии пароли серверов, токен бота Telegram и данные игроков. Храните её у себя и никому не передавайте.</p>
+  <div class="actions"><button id="upkeepBackup">Сделать копию</button><span id="upkeepSaved" role="status"></span></div>
+  <div id="upkeepRows"></div>
+  <p>На хосте остаются пять последних копий, в папке backups. Восстановление останавливает серверы и панель, поэтому оно только на хосте:</p>
+  <p><code translate="no">sudo python3 control/backup.py restore FILE</code></p>
+</dialog>
 <dialog id="edit" class="settings" aria-labelledby="editTitle">
   <div class="player-title">
     <h2 id="editTitle"></h2>
@@ -658,6 +682,6 @@
   </div>
   <p id="botNote" role="status"></p>
 </dialog>
-<footer>IPv4 интерфейса без белого списка · Время браузера · <a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a></footer>
+<footer>IPv4 интерфейса без белого списка · Время браузера · <a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a><span id="upkeepLine" hidden> · <button id="upkeepOpen" aria-haspopup="dialog">Обновление и резервная копия</button></span></footer>
 </body>
 </html>

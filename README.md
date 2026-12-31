@@ -75,7 +75,7 @@ password. The servers are made there, with the button "Create a server".
 | Command | What it does |
 |---------|--------------|
 | `sudo bash /opt/qlds/install.sh --info` | How to open the panel, once more |
-| `sudo bash /opt/qlds/install.sh --update` | New version. Running games are left alone |
+| `sudo bash /opt/qlds/install.sh --update` | New version. Running games are left alone. The panel has a button for it, except for the filter |
 | `sudo bash /opt/qlds/install.sh --uninstall` | Removes it all, asks about the data separately |
 
 - A second run goes on where the first one stopped and overwrites no settings or passwords.
@@ -452,6 +452,15 @@ The backup issues a synchronous `SAVE` first so the snapshot is current;
 restore swaps the file directly into the `qlds_redis` volume while the stack is
 down (creating the volume first if needed, so it also works on a fresh server).
 Backups (`backups/`, `*.rdb`) are git-ignored.
+
+With the monitoring panel and its control service there is a backup of everything in
+one file: settings and passwords of the servers, Redis, the data of the panel. Make and
+download it in the panel, or run it on the host:
+
+```bash
+sudo python3 control/backup.py create           # writes backups/qlds-<timestamp>.tar.gz
+sudo python3 control/backup.py restore <file>   # stops the servers, restores, starts the panel
+```
 
 ### Crash logs
 

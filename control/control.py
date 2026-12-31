@@ -11,7 +11,8 @@ settings and the maps of any server, they work after a restart. The panel gets t
 the settings, but never the passwords. "workshop 27960 {...}" downloads an item of the Steam
 Workshop with maps for a server, with the bans of the XDP filter paused meanwhile.
 "geoblock {...}" turns the geo-block of the game ports on or off and sets the open countries
-and the exceptions, see geoblock.py.
+and the exceptions, see geoblock.py. "upkeep {...}" makes a backup or puts a new version of the
+project in place, see backup.py and update.py.
 
 When a server crashes, the end of its log is saved to crashes/ in the project: the log
 that Docker keeps is lost as soon as the container is created again.
@@ -45,8 +46,10 @@ from urllib.parse import quote, urlencode
 from urllib.request import urlopen
 import zipfile
 
+import backup
 from geoblock import Geoblock
 import rules
+from update import Upkeep
 
 # Game port: service in compose.yml, written by hand.
 STANDARD = {27960: "ffa", 27961: "instagib_ffa_pql", 27962: "duel", 27963: "tdm", 27964: "ctf", 27965: "ca"}
@@ -1121,11 +1124,15 @@ class Control:
         # The same of the last Workshop item, and the one that is being downloaded: {port, id, time}.
         self.loaded = self.loading = None
         self.geoblock = Geoblock(PROJECT, directory, gid, filter_paused)
+        self.upkeep = Upkeep(PROJECT, gid, lambda: dotenv("UPDATE_CHECK") != "0", self.occupied, self.host_action)
 
     def request(self, data):
         """Accept one request. Everything unknown and everything about a busy server is ignored."""
         action, _, rest = data.decode("utf-8", "replace").partition(" ")
-        if action in ("create", "geoblock"):
+        if action != "upkeep" and self.upkeep.updating():
+            # This service is about to restart, the work would be cut off.
+            return
+        if action in ("create", "geoblock", "upkeep"):
             try:
                 form = json.loads(rest)
             except ValueError:
@@ -1133,6 +1140,8 @@ class Control:
             if isinstance(form, dict):
                 if action == "create":
                     self.create(form)
+                elif action == "upkeep":
+                    self.upkeep.request(form)
                 else:
                     self.geoblock.request(form, self.host_action)
             return
@@ -1148,6 +1157,13 @@ class Control:
         if action not in ACTIONS or rest not in map(str, servers()):
             return
         self.accept(action, int(rest))
+
+    def occupied(self):
+        """What an update would cut off, None if nothing."""
+        with self.lock:
+            if self.busy:
+                return f"{next(iter(self.busy.values()))[0]} {next(iter(self.busy))}"
+            return "a download from the Workshop" if self.loading else "the geo-block" if self.geoblock.busy else None
 
     def host_action(self, action, since, error):
         """Something finished that belongs to no server."""
@@ -1258,7 +1274,8 @@ class Control:
                             settings={port: settings(server).is_file() for port, server in listed.items()},
                             new=offer(listed), created=self.created, saved=self.saved, changed=late,
                             current={port: values for port, server in listed.items() for values in [current(server)] if values},
-                            maps=known_maps(folder), loading=self.loading, loaded=self.loaded, geoblock=self.geoblock.state())
+                            maps=known_maps(folder), loading=self.loading, loaded=self.loaded, geoblock=self.geoblock.state(),
+                            upkeep=self.upkeep.state())
             temp = self.directory / "servers.tmp"
             try:
                 temp.write_text(json.dumps(snapshot), encoding="utf-8")
@@ -1320,8 +1337,10 @@ def install():
         if not folder.exists():
             folder.mkdir(mode=mode)
             os.chown(folder, owner.st_uid, owner.st_gid)
+    # The container of the panel has it mounted.
+    backup.folder(PROJECT, monitor_gid())
     # The leading minus: a missing directory is no error.
-    writable = " ".join(f'"-{folder}"' for folder in [*folders, PROJECT / FOLDER, PROJECT / "geoblock"])
+    writable = " ".join(f'"-{folder}"' for folder in [*folders, PROJECT / FOLDER, PROJECT / "geoblock", PROJECT / backup.FOLDER])
     UNIT_FILE.write_text(f"""\
 [Unit]
 Description=Quake Live servers: start, stop and restart from the monitoring panel
@@ -1340,7 +1359,7 @@ RuntimeDirectoryPreserve=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
-# For the logs of crashes, the servers made in the panel, the settings of all and of the geo-block.
+# For the logs of crashes, the servers made in the panel, the settings of all and of the geo-block, the backups.
 ReadWritePaths={writable}
 PrivateTmp=yes
 
@@ -1351,7 +1370,7 @@ WantedBy=multi-user.target
     subprocess.run(["systemctl", "enable", UNIT], check=True)
     # Also applies a new version of this file.
     subprocess.run(["systemctl", "restart", UNIT], check=True)
-    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers and set the geo-block.")
+    print(f"Installed: {UNIT}, group {monitor_gid()}. Whoever knows the password of the panel can now stop, change, create and delete servers, set the geo-block, download a backup with the passwords and update the project.")
 
 
 def uninstall():

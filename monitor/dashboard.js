@@ -330,7 +330,8 @@ function serverState(s, now) {
 const commands = {start:[tr("Запустить"), tr("запустить")], restart:[tr("Перезапустить"), tr("перезапустить")], stop:[tr("Остановить"), tr("остановить")]};
 // What the errors call the requests that have no button on the card.
 const verbs = {...Object.fromEntries(Object.entries(commands).map(([action, [, verb]]) => [action, verb])), delete:tr("удалить"), settings:tr("изменить настройки"), workshop:tr("добавить карту Workshop"),
-  "geo-on":tr("включить геоблок"), "geo-off":tr("выключить геоблок"), "geo-change":tr("изменить геоблок"), "geo-lists":tr("обновить списки геоблока")};
+  "geo-on":tr("включить геоблок"), "geo-off":tr("выключить геоблок"), "geo-change":tr("изменить геоблок"), "geo-lists":tr("обновить списки геоблока"),
+  update:tr("обновить проект"), backup:tr("сделать резервную копию")};
 const serverAsked = new Map();
 // The control service pauses the filter itself, if the filter lets the panel do that.
 const downloadNote = () => !latest.xdp?.settings || latest.xdp.paused_until ? "" : latest.xdp.config ?
@@ -622,6 +623,7 @@ function render(data) {
   createState(data);
   editState(data);
   geoState(data);
+  upkeepState(data);
   players(data);
   banned(data);
   attackNews(data);
@@ -775,7 +777,8 @@ function describeEvent(e, full) {
     if (action === "say") return describeMessage(...message);
     return error ? tr("Не удалось ") + verbs[action] + ": " + error :
       {start:tr("Запущен"), stop:tr("Остановлен"), restart:tr("Перезапущен"), create:tr("Создан"), delete:tr("Удалён"), settings:tr("Настройки изменены"), workshop:tr("Карты Workshop изменены"),
-        "geo-on":tr("Геоблок включён"), "geo-off":tr("Геоблок выключен"), "geo-change":tr("Геоблок изменён"), "geo-lists":tr("Списки геоблока обновлены")}[action] + tr(" из панели");
+        "geo-on":tr("Геоблок включён"), "geo-off":tr("Геоблок выключен"), "geo-change":tr("Геоблок изменён"), "geo-lists":tr("Списки геоблока обновлены"),
+        update:tr("Проект обновлён"), backup:tr("Резервная копия сделана")}[action] + tr(" из панели");
   }
   return (e.kind === "cpu" ? tr("Пик в ") + clock(e.peak_at) : e.kind === "gap" ? tr("Было на сервере ") + e.players :
     (reasons[e.reason] || reasons.unknown) + connection(e)) + (e.attack ? tr(" · совпало с атакой") : "");

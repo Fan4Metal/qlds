@@ -761,6 +761,49 @@ class MonitorTests(unittest.TestCase):
         rows = health.timeline(self.panel.health_path, t+1, 1, "server", 0)["rows"]
         self.assertEqual([(row["port"], json.loads(row["reason"])) for row in rows], [(None, ["geo-on", None])])
 
+    def test_upkeep(self):
+        t = time.time()
+        folder, copies = self.root / "control", self.root / "backups"
+        folder.mkdir()
+        copies.mkdir()
+        name = "qlds-20261231-120000.tar.gz"
+        (copies / name).write_bytes(b"passwords")
+        (copies / "update.json").write_text("{}")
+        whole = dict(present=dict(commit="a" * 40, time=1), available=True, count=2, changes=["One", "Two"], busy=None, answer=None, last=None,
+                     backups=[dict(name=name, size=9, time=t)])
+        app = monitor.application(self.panel, b"example-password")
+        statuses, sent = [], []
+        def ask(path, body=None, query="", **more):
+            env = dict(PATH_INFO=path, QUERY_STRING=query, REQUEST_METHOD="GET" if body is None else "POST", HTTP_X_PANEL=path[1:],
+                       CONTENT_LENGTH=str(len(body or "")), HTTP_AUTHORIZATION="Basic " + base64.b64encode(b"admin:example-password").decode(), **more)
+            env["wsgi.input"] = io.BytesIO((body or "").encode())
+            answer = app(env, lambda status, headers: statuses.append((status[:3], dict(headers))))
+            data = b"".join(answer)
+            if hasattr(answer, "close"):
+                answer.close()
+            return statuses[-1][0], data
+        with patch.object(monitor, "send", lambda path, text: sent.append(text)), patch.object(monitor, "BACKUPS", copies):
+            # An older service or none.
+            self.assertEqual((ask("/upkeep")[0], ask("/server", 'upkeep {"backup":true}')[0]), ("404", "404"))
+            (folder / "servers.json").write_text(json.dumps(dict(time=t, states={}, busy={}, log=[], upkeep=whole)))
+            self.panel.status = self.panel.collect(t)
+            self.assertEqual(self.panel.status["upkeep"], dict(count=2, busy=None, answer=None, last=None))
+            self.assertEqual(json.loads(ask("/upkeep")[1]), whole)
+            self.assertEqual([ask("/server", body)[0] for body in ('upkeep {"backup":true}', "upkeep", "upkeep []")], ["204", "400", "400"])
+            self.assertEqual(ask("/backup", query=name), ("200", b"passwords"))
+            self.assertEqual(statuses[-1][1]["Content-Length"], "9")
+            self.assertIn(name, statuses[-1][1]["Content-Disposition"])
+            for query in ("", "update.json", "../control/servers.json", name + "/", name + "\n", "qlds-20261231-120000.tar.gz.tmp"):
+                self.assertEqual(ask("/backup", query=query)[0], "400", query)
+            self.assertEqual(ask("/backup", query=name.replace("12", "11"))[0], "404")
+            self.assertEqual(ask("/backup", query=name, HTTP_SEC_FETCH_SITE="cross-site")[0], "400")
+        self.assertEqual(sent, ['upkeep {"backup":true}'])
+        # A page of an older version notices the new one.
+        self.assertRegex(json.loads(ask("/api", query="live")[1])["build"], "^[0-9a-f]{12}$")
+        compose = (monitor.ROOT / "compose.1.yml").read_text(encoding="utf-8")
+        self.assertIn("./backups:/backups:ro", compose)
+        self.assertIn(f'NAME = re.compile(r"{monitor.BACKUP.pattern}")', (monitor.ROOT.parent / "control/backup.py").read_text(encoding="utf-8"))
+
     def test_planned_restarts(self):
         t, said, done, path = 1000000, [], [], self.root / "plans.json"
         say = lambda now, text, center, port: said.append((round(now - t), port, text, center))
