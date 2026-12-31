@@ -516,6 +516,7 @@ show_info() {
     printf '\n'
     say '1. На своём компьютере откройте терминал (в Windows — PowerShell) и выполните:' '1. On your own computer open a terminal (PowerShell on Windows) and run:'
     printf '\n     ssh -N %s-L %s:127.0.0.1:%s %s@%s\n\n' "$flag" "$panel_port" "$PANEL" "$user" "$address"
+    say "   Если вы обычно входите по имени из ~/.ssh/config или с ключом (-i), подключайтесь так же, добавив -N -L $panel_port:127.0.0.1:$PANEL" "   If you usually connect by a name of ~/.ssh/config or with a key (-i), do the same here and add -N -L $panel_port:127.0.0.1:$PANEL"
     say '   Команда ничего не выводит. Не закрывайте окно, пока смотрите панель.' '   It prints nothing. Keep the window open while you use the panel.'
     printf '\n'
     say "2. Откройте в браузере: http://127.0.0.1:$panel_port" "2. Open in the browser: http://127.0.0.1:$panel_port"

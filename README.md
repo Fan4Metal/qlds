@@ -53,7 +53,7 @@ servers), or `all` (every server). Which ones start by default is set by
 
 ## One-script installation
 
-For a clean VPS with Ubuntu 24.04 or newer, x86_64, 1 GB of memory and 5 GB of free
+For a clean VPS with Ubuntu 24.04 or Debian 13, x86_64, 1 GB of memory and 5 GB of free
 disk space:
 
 ```bash
@@ -81,7 +81,7 @@ password. The servers are made there, with the button "Create a server".
 - A second run goes on where the first one stopped and overwrites no settings or passwords.
 - Without questions: `sudo bash install.sh --yes --owner 7656119XXXXXXXXXX`, with `--no-filter`
   or `--geoblock` if you like. The log is `/var/log/qlds-install.log`.
-- Debian 12 and newer should work too, but nobody has tried it yet.
+- Debian 12 and newer versions of Ubuntu should work too, but nobody has tried them yet.
 - On Ubuntu 22.04 the panel works, but the filter does not: its libbpf is too old.
 - Containers (OpenVZ, LXC) do not fit, a virtual machine (KVM) does.
 - Your address is put on the whitelist of the filter during the installation.
