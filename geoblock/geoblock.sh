@@ -21,7 +21,8 @@
 # Sets are rebuilt aside and swapped in, so a failed download or a bad entry
 # leaves the previous rules in place.
 #
-# Settings: geoblock.conf next to this script.
+# Settings: geoblock.conf next to this script, then the git-ignored panel.conf with
+# what was chosen in the monitoring panel. It is written by control/geoblock.py.
 #
 # Usage (as root; needs ipset, iptables, curl):
 #   bash geoblock/geoblock.sh apply      # load from cache (download what's missing) and set up the rules
@@ -35,6 +36,7 @@ set -euo pipefail
 SCRIPT="$(readlink -f "$0")"
 DIR="$(dirname "$SCRIPT")"
 CONF="$DIR/geoblock.conf"
+PANEL_CONF="$DIR/panel.conf"
 ALLOW_FILE="$DIR/allow.txt"
 
 CACHE_DIR=/var/lib/qlds-geoblock
@@ -42,8 +44,8 @@ CHAIN=QLDS-GEO
 SET4=qlds-geo4
 SET6=qlds-geo6
 SAMPLES=qlds-udp-sample
-# A country list below this many IPv4 networks means the download went wrong:
-# refuse to apply it rather than shut nearly everybody out.
+# Fewer IPv4 networks than this while lists are missing mean that the download went
+# wrong: refuse to apply them rather than shut nearly everybody out.
 MIN_V4_ENTRIES=1000
 
 UNIT=qlds-geoblock
@@ -67,6 +69,10 @@ die()  { echo "ERROR: $*" >&2; exit 1; }
 [[ -r $CONF ]] || die "settings file not found: $CONF"
 # shellcheck source=/dev/null
 source "$CONF"
+if [[ -r $PANEL_CONF ]]; then
+    # shellcheck source=/dev/null
+    source "$PANEL_CONF"
+fi
 : "${GEOBLOCK_COUNTRIES:?is empty in geoblock.conf}"
 : "${GEOBLOCK_PORTS:?is empty in geoblock.conf}"
 GEOBLOCK_ALLOW_HOSTS="${GEOBLOCK_ALLOW_HOSTS:-}"
@@ -102,9 +108,10 @@ zone_url() { # source family country
 }
 
 # Download one country list into the cache. A file that is not a plain list of
-# networks (an error page, say) is rejected and the cached copy kept.
+# networks (an error page, say) is rejected and the cached copy kept. A country that
+# has no list at any source gets an empty file, so that it is not asked for each time.
 fetch_zone() { # family country [cached]
-    local dir="$CACHE_DIR/v$1" tmp err errors='' attempt source
+    local dir="$CACHE_DIR/v$1" tmp err errors='' attempt source absent=1
     mkdir -p "$dir"
     tmp="$(mktemp "$dir/.$2.XXXXXX")"
     for source in "${SOURCES[@]}"; do
@@ -121,12 +128,18 @@ fetch_zone() { # family country [cached]
                 fi
                 err="not a list of networks"
             fi
+            [[ $err == *"error: 404"* ]] || absent=0
             # No such list, or a connection that stalls: the next attempt would not help.
             [[ $err == *"error: 404"* || $err == *"(28)"* ]] && break
             (( attempt < 3 )) && sleep 2
         done
         errors+="${errors:+; }$source: ${err#curl: }"
     done
+    if (( absent )) && [[ ! -s $dir/$2.zone ]]; then
+        : >"$tmp"
+        mv "$tmp" "$dir/$2.zone"
+        return 0
+    fi
     rm -f "$tmp"
     warn "could not download the IPv$1 list of '$2'${3:+ (keeping the cached one)}: $errors"
     return 1
@@ -135,7 +148,7 @@ fetch_zone() { # family country [cached]
 download() { # family [missing-only]
     local cc todo=() n=0 ok=0 failed=0
     for cc in $GEOBLOCK_COUNTRIES; do
-        if [[ ${2:-} == missing-only && -s $CACHE_DIR/v$1/$cc.zone ]]; then
+        if [[ ${2:-} == missing-only && -e $CACHE_DIR/v$1/$cc.zone ]]; then
             continue
         fi
         todo+=("$cc")
@@ -166,7 +179,7 @@ country_entries() { # family
         file="$CACHE_DIR/v$1/$cc.zone"
         if [[ -s $file ]]; then
             cat "$file"
-        else
+        elif [[ ! -e $file || $1 == 4 ]]; then
             warn "no IPv$1 list for '$cc', its addresses stay blocked"
         fi
     done
@@ -266,15 +279,18 @@ remove_family() { # family
 }
 
 apply_family() { # family
-    local set=$SET4 entries count
+    local set=$SET4 entries count cc missing=0
     [[ $1 == 6 ]] && set=$SET6
     download "$1" missing-only
     entries="$(mktemp)"
     country_entries "$1" >"$entries"
     count="$(wc -l <"$entries")"
-    if [[ $1 == 4 && $count -lt $MIN_V4_ENTRIES ]]; then
+    for cc in $GEOBLOCK_COUNTRIES; do
+        [[ -s $CACHE_DIR/v$1/$cc.zone ]] || (( ++missing ))
+    done
+    if [[ $1 == 4 ]] && (( count == 0 || missing && count < MIN_V4_ENTRIES )); then
         rm -f "$entries"
-        die "only $count IPv4 networks in the country lists, expected at least $MIN_V4_ENTRIES; rules left unchanged"
+        die "only $count IPv4 networks in the country lists, $missing lists are missing; rules left unchanged"
     fi
     if [[ $1 == 6 && $count -eq 0 ]]; then
         rm -f "$entries"

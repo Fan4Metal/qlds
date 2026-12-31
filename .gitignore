@@ -11,6 +11,8 @@ servers/*/secret.cfg.previous
 servers/*/*.tmp
 access.txt
 geoblock/allow.txt
+# The countries chosen in the panel.
+geoblock/panel.conf
 # Settings of this host. Copy .env.example.
 .env
 # Servers made in the panel.
