@@ -655,7 +655,7 @@ class Monitor:
                 logging.exception("Cannot read the history")
                 return None
         bot.send(commands.digest(until, bot.zone, self.incidents, known(history.busiest, self.minutes_path),
-                                 known(troubles, self.health_path)))
+                                 known(troubles, self.health_path), self.gone))
 
     def unban(self, ip):
         """Ask the filter to lift a ban, or "all" of them. It checks the request itself."""

@@ -1,6 +1,7 @@
 """Optional Telegram notifications. Messages carry no nicknames, IPs or Steam IDs.
 
-The texts are HTML of Telegram: what comes from outside goes through escape()."""
+The texts are HTML of Telegram: what comes from outside goes through escape(). Only tables
+differ, see table() in commands.py: they are made ready for sending here."""
 from collections import Counter, deque
 from contextlib import suppress
 from datetime import datetime, timezone
@@ -57,6 +58,29 @@ def volume(megabytes):
 
 def plain(text):
     return unescape(re.sub(r"</?[a-z]+>", "", text))
+
+
+def rich(text):
+    """The text as HTML of a rich message, the only kind that can have tables."""
+    # Every second part is a table.
+    parts = re.split(r"(<table>.*?</table>)", text)
+    for i, part in enumerate(parts):
+        if i % 2:
+            # Numbers are in all columns but the first.
+            parts[i] = re.sub(r"(?<=</t[hd]>)<(t[hd])>", r'<\1 align="right">', part.replace("<table>", "<table bordered striped>"))
+        else:
+            parts[i] = "".join(f"<p>{paragraph.replace(chr(10), '<br>')}</p>" for paragraph in part.strip().split("\n\n") if paragraph)
+    return "".join(parts)
+
+
+def aligned(text):
+    """The text for an ordinary message: tables become columns of a monospaced font."""
+    def columns(table):
+        rows = [re.findall(r"<t[hd]>(.*?)</t[hd]>", row) for row in re.findall(r"<tr>(.*?)</tr>", table[0])]
+        widths = [max(map(len, column)) for column in zip(*rows)]
+        return "<pre>" + "\n".join("  ".join([row[0].ljust(widths[0]), *(cell.rjust(width) for cell, width in zip(row[1:], widths[1:]))])
+                                   .rstrip() for row in rows) + "</pre>"
+    return re.sub(r"<table>.*?</table>", columns, text)
 
 
 def duration(seconds):
@@ -431,9 +455,17 @@ class Telegram:
         return f"<b>{escape(self.name, quote=False)}</b> · {text}" if self.name else text
 
     def deliver(self, text):
-        params = dict(chat_id=self.chat, link_preview_options={"is_disabled": True})
+        params = dict(chat_id=self.chat)
         if self.topic is not None:
             params["message_thread_id"] = self.topic
+        if "<table>" in text:
+            try:
+                return self.call("sendRichMessage", rich_message=dict(html=rich(text), skip_entity_detection=True), **params)
+            except Rejected as error:
+                # If the reason is not the table, the ordinary message is refused too.
+                logging.warning("Telegram cannot show a table: %s", error)
+            text = aligned(text)
+        params["link_preview_options"] = {"is_disabled": True}
         # Cutting a long text could break its tags.
         if len(text) <= 4000:
             try:

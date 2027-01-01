@@ -59,11 +59,10 @@ def totals(attacks):
             f"Пик: {peak(waves)}", *dropped(waves)]
 
 
-def table(*rows):
-    """Aligned columns, the numbers to the right. Narrow enough for a phone."""
-    widths = [max(map(len, column)) for column in zip(*rows)]
-    return "<pre>" + "\n".join("  ".join([row[0].ljust(widths[0]), *(cell.rjust(width) for cell, width in zip(row[1:], widths[1:]))])
-                               .rstrip() for row in rows) + "</pre>"
+def table(head, *rows):
+    """One line for rich() and aligned() in notify.py. Narrow enough for a phone."""
+    return "<table>" + "".join("<tr>" + "".join(f"<{tag}>{cell}</{tag}>" for cell in row) + "</tr>"
+                               for tag, row in [("th", head), *(("td", row) for row in rows)]) + "</table>"
 
 
 def figures(attacks):
@@ -71,25 +70,30 @@ def figures(attacks):
     return (number(max(1, sum(map(length, attacks)) / 60)), number(max(w["peak_mbps"] for waves in attacks for w in waves)))
 
 
-def listed(attacks, since, zone):
-    """A table of attacks, with the date of one that began before `since`."""
-    rows = []
-    for waves in attacks[-ROWS:]:
+def listed(attacks, since, zone, gone=None):
+    """A table of attacks, with the date of one that began before `since`. `gone` counts
+    the players who left, see summary() in notify.py."""
+    rows, shown = [], attacks[-ROWS:]
+    left = [gone and gone(waves[0]["start"], waves[-1]["end"]) for waves in shown]
+    # Without the journal there is nothing to put into the column.
+    known = any(left)
+    for waves, players in zip(shown, left):
         began = datetime.fromtimestamp(waves[0]["start"], zone)
         ended = datetime.fromtimestamp(waves[-1]["end"], zone)
         rows.append((began.strftime("%H:%M" if began >= since else "%d.%m %H:%M")
-                     + ("–сейчас" if waves[-1].get("active") else f"–{ended:%H:%M}"), *figures([waves])))
+                     + ("–сейчас" if waves[-1].get("active") else f"–{ended:%H:%M}"), *figures([waves]),
+                     *([str(players[0]) if players else "—"] if known else [])))
     earlier = [f"Раньше ещё {len(attacks) - ROWS}"] if len(attacks) > ROWS else []
-    return [*earlier, table(("Время", "Мин", "Мбит/с"), *rows)]
+    return [*earlier, table(("Время", "Мин", "Мбит/с", *(["Потери связи"] if known else [])), *rows)]
 
 
-def today(now, zone, incidents, status):
+def today(now, zone, incidents, status, gone=None):
     since = midnight(now, zone)
     attacks, warning = during(incidents, since.timestamp())
     title = ["<b>Атаки за сегодня</b>", clock(zone, "%d.%m", now), ""]
     if not attacks:
         return "\n".join([*title, "✅ Атак не было"])
-    return "\n".join([*title, *totals(attacks), "", *listed(attacks, since, zone), *warning])
+    return "\n".join([*title, *totals(attacks), "", *listed(attacks, since, zone, gone), *warning])
 
 
 def week(now, zone, incidents, status):
@@ -159,13 +163,14 @@ def current(now, zone, incidents, status):
     return "\n".join([*lines, "", *(filter(None, (game(server, now) for server in status["servers"])))]).rstrip()
 
 
-def digest(until, zone, incidents, online, troubles):
+def digest(until, zone, incidents, online, troubles, gone=None):
     """The summary of the day that ended at this moment. `online` is the highest number of players
-    with its time, `troubles` are lost connections and servers that fell silent, None if unknown."""
+    with its time, `troubles` are lost connections and servers that fell silent, None if unknown,
+    `gone` counts the players who left during an attack."""
     since = day_before(until, zone)
     attacks, warning = during(incidents, since.timestamp(), until)
     lines = ["📊 <b>Сводка за сутки</b>", clock(zone, "%d.%m %H:%M", since.timestamp(), until), ""]
-    lines += [*totals(attacks), "", *listed(attacks, since, zone), *warning, ""] if attacks else ["✅ Атак не было", ""]
+    lines += [*totals(attacks), "", *listed(attacks, since, zone, gone), *warning, ""] if attacks else ["✅ Атак не было", ""]
     if online:
         lines.append(f"Больше всего игроков: <b>{online[0]}</b> в {datetime.fromtimestamp(online[1], zone):%H:%M}"
                      if online[0] else "Игроков не было")
@@ -227,7 +232,7 @@ def answer(name, now, zone, incidents, status, gone=None):
         return "\n".join(["<b>Команды</b>", "", *(f"/{command} — {text}" for command, text in COMMANDS.items())])
     if not status:
         return "Панель только что запустилась, повторите через несколько секунд"
-    return dict(today=today, week=week, last=partial(last, gone=gone), status=current)[name](now, zone, incidents, status)
+    return dict(today=partial(today, gone=gone), week=week, last=partial(last, gone=gone), status=current)[name](now, zone, incidents, status)
 
 
 def requested(message, bot, me):

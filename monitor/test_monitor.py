@@ -1585,6 +1585,30 @@ class MonitorTests(unittest.TestCase):
         wave = dict(self.wave(1), countries={"BR": 1}, cities=[("BR", "A<b>&", 1)])
         self.assertIn("Больше всего: A&lt;b&gt;&amp; 1", self.ask("last", [wave]))
 
+    def test_messages_with_a_table(self):
+        bot, sent = notify.Telegram("1:a", 5, topic=7), []
+        def call(method, **params):
+            sent.append((method, params))
+            if method in refused:
+                raise notify.Rejected("Bad Request")
+        refused = []
+        text = "<b>Title</b>\nA\n\nB\n" + commands.table(("День", "Мин"), ("пн", "5"), ("вт", "")) + "\n\nC"
+        with patch.object(bot, "call", call):
+            bot.deliver(text)
+            self.assertEqual(sent, [("sendRichMessage", dict(chat_id=5, message_thread_id=7, rich_message=dict(
+                skip_entity_detection=True, html="<p><b>Title</b><br>A</p><p>B</p><table bordered striped>"
+                '<tr><th>День</th><th align="right">Мин</th></tr><tr><td>пн</td><td align="right">5</td></tr>'
+                '<tr><td>вт</td><td align="right"></td></tr></table><p>C</p>')))])
+            # Any refusal leaves the table of an ordinary message.
+            refused = ["sendRichMessage"]
+            with self.assertLogs(level="WARNING"):
+                bot.deliver(text)
+            self.assertEqual((sent[-1][0], sent[-1][1]["text"], sent[-1][1]["parse_mode"]),
+                             ("sendMessage", "<b>Title</b>\nA\n\nB\n<pre>День  Мин\nпн      5\nвт</pre>\n\nC", "HTML"))
+            refused = ["sendRichMessage", "sendMessage"]
+            with self.assertLogs(level="WARNING"):
+                self.assertRaises(notify.Rejected, bot.deliver, text)
+
     def test_bot_connected_from_the_panel(self):
         def wait(ready):
             until = time.time() + 5
@@ -1725,7 +1749,7 @@ class MonitorTests(unittest.TestCase):
 
     def ask(self, name, incidents=(), **status):
         status = dict(dict(time=self.NOON, xdp=None, servers=[]), **status)
-        return commands.answer(name, self.NOON, self.ZONE, list(incidents), status).split("\n")
+        return notify.aligned(commands.answer(name, self.NOON, self.ZONE, list(incidents), status)).split("\n")
 
     def test_commands_about_attacks(self):
         self.assertEqual(self.ask("today"), ["<b>Атаки за сегодня</b>", "20.07 UTC+3", "", "✅ Атак не было"])
@@ -1830,7 +1854,7 @@ class MonitorTests(unittest.TestCase):
         # Without the databases there is still something to tell.
         with self.assertLogs(level="ERROR"):
             panel.daily(self.NOON)
-        self.assertEqual(bot.queue.get_nowait()[1].split("\n"), [
+        self.assertEqual(notify.aligned(bot.queue.get_nowait()[1]).split("\n"), [
             "📊 <b>Сводка за сутки</b>", "19.07 15:00–20.07 15:00 UTC+3", "", "Атак: <b>2</b>, всего 25 мин",
             "Пик: <b>500 Мбит/с</b>, 80 000 PPS", "Отброшено: <b>90,0%</b> пакетов", "Банов: 4", "",
             "<pre>Время              Мин  Мбит/с", "19.07 14:54–15:14   20     500", "14:00–14:05          5     500</pre>"])
@@ -1855,6 +1879,18 @@ class MonitorTests(unittest.TestCase):
             "📊 <b>Сводка за сутки</b>", "19.07 15:00–20.07 15:00 UTC+3", "", "✅ Атак не было", "", "Больше всего игроков: <b>18</b> в 22:00",
             "Потерь связи: 2", "Серверы замолкали при игроках: 1"])
         self.assertTrue(bot.queue.empty())
+        # Lost connections of each attack, the journal knows nothing about the oldest one.
+        panel.incidents = [self.wave(1, 5), self.wave(2, 5), self.wave(3, 5)]
+        panel.schedule.sent = 0
+        gone = {self.NOON - 3600: (12, 3), self.NOON - 7200: (0, 1)}
+        with patch.object(panel, "gone", side_effect=lambda start, end: gone.get(start)):
+            panel.daily(self.NOON)
+        rows = ["<pre>Время        Мин  Мбит/с  Потери связи", "12:00–12:05    5     500             —",
+                "13:00–13:05    5     500             0", "14:00–14:05    5     500            12</pre>"]
+        self.assertEqual(notify.aligned(bot.queue.get_nowait()[1]).split("\n")[8:12], rows)
+        status = dict(time=self.NOON, xdp=None, servers=[])
+        today = commands.answer("today", self.NOON, self.ZONE, panel.incidents, status, lambda start, end: gone.get(start))
+        self.assertEqual(notify.aligned(today).split("\n")[8:], rows)
         quiet = commands.digest(self.NOON, self.ZONE, [], (0, self.NOON), (0, 0)).split("\n")
         self.assertEqual(quiet[3:], ["✅ Атак не было", "", "Игроков не было", "Потерь связи не было"])
 
